@@ -11,6 +11,7 @@ import SkillRegistry, {
   type SkillLookupOptions,
   type SkillProvider,
   type SkillProviderObservation,
+  type SkillSecurityMetadata,
 } from '@deepseek-ai/dsh-skill'
 
 function memorySkill(name: string, description: string, rank: number, body = `${name} body.`): SkillCandidate {
@@ -23,6 +24,16 @@ function memorySkill(name: string, description: string, rank: number, body = `${
     rank,
     locator: { content: body },
   }
+}
+
+const VALID_SECURITY: SkillSecurityMetadata = {
+  schema: 1,
+  integrity: { algorithm: 'sha256', scope: 'skill-directory' },
+  trust: 'untrusted',
+  isolation: 'data-only',
+  capabilities: ['instructions'],
+  permissions: [],
+  conflicts: [],
 }
 
 class MemoryProvider implements SkillProvider {
@@ -263,6 +274,49 @@ describe('SkillRegistry registry', () => {
 
       await expect(ctx.skills.list()).rejects.toThrow(expected)
     }
+  })
+
+  it('validates skill security metadata for providers and runtime registrations', async () => {
+    const invalidCases: readonly { value: unknown; expected: string }[] = [
+      { value: null, expected: 'non-object security metadata' },
+      { value: { ...VALID_SECURITY, schema: 2 }, expected: 'unsupported security.schema' },
+      { value: { ...VALID_SECURITY, integrity: null }, expected: 'invalid security.integrity' },
+      { value: { ...VALID_SECURITY, integrity: { algorithm: 'sha256', scope: 'package-tree' } }, expected: 'unsupported skill integrity declaration' },
+      { value: { ...VALID_SECURITY, trust: 'host' }, expected: 'unsupported security.trust' },
+      { value: { ...VALID_SECURITY, isolation: 'process' }, expected: 'unsupported skill isolation' },
+      { value: { ...VALID_SECURITY, capabilities: [1] }, expected: 'security.capabilities must be an array of strings' },
+      { value: { ...VALID_SECURITY, permissions: [1] }, expected: 'security.permissions must be an array of strings' },
+      { value: { ...VALID_SECURITY, conflicts: [1] }, expected: 'security.conflicts must be an array of strings' },
+      { value: { ...VALID_SECURITY, digest: 1 }, expected: 'non-string security.digest' },
+    ]
+    for (const [index, invalid] of invalidCases.entries()) {
+      const ctx = new Context()
+      await ctx.plugin(SkillRegistry)
+      const providerName = `security-provider-${index}`
+      const candidate = {
+        ...memorySkill(`security-${index}`, 'Security candidate', 1),
+        provider: providerName,
+        security: invalid.value as SkillSecurityMetadata,
+      }
+      registerProvider(ctx, {
+        name: providerName,
+        list: () => Promise.resolve([candidate]),
+        get: () => Promise.resolve(undefined),
+      })
+      await expect(ctx.skills.list()).rejects.toThrow(invalid.expected)
+    }
+
+    const runtime = new Context()
+    await runtime.plugin(SkillRegistry)
+    runtime.skills.register({
+      name: 'secure-runtime',
+      description: 'Secure runtime skill',
+      source: 'runtime',
+      content: 'Secure body.',
+      security: VALID_SECURITY,
+    })
+    expect((await runtime.skills.list())[0]?.security).toEqual(VALID_SECURITY)
+    expect((await runtime.skills.get('secure-runtime'))?.security).toEqual(VALID_SECURITY)
   })
 
   it('borrows the exact lookup options through discovery and loading', async () => {

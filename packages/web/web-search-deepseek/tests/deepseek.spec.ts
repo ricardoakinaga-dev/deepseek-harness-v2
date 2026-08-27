@@ -14,12 +14,30 @@ import {
 import * as deepseekPlugin from '@deepseek-ai/dsh-web-search-deepseek'
 import { citationSnippets, mapAnthropicResponse } from '../src/provider.ts'
 import type { AnthropicResponse } from '@deepseek-ai/dsh-web-search-deepseek/src/types.ts'
+import type { WebTransport } from '@deepseek-ai/dsh-web-transport'
 
 /** Construct the provider over a fixed options value; production passes a live thunk. */
 import type { DeepSeekSearchProviderOptions } from '@deepseek-ai/dsh-web-search-deepseek'
 
 const searchProvider = (options: DeepSeekSearchProviderOptions): DeepSeekSearchProvider =>
   new DeepSeekSearchProvider(() => options)
+
+/** Deterministic adapter: production code never reaches platform fetch directly. */
+const testTransport: WebTransport = {
+  request: async (input, signal) => await fetch(input.url, {
+    method: input.method,
+    headers: input.headers,
+    ...input.body === undefined ? {} : { body: input.body },
+    redirect: 'error',
+    ...signal === undefined ? {} : { signal },
+  }),
+}
+
+function contextWithTransport(): Context {
+  const ctx = new Context()
+  ctx.provide('webTransport', testTransport)
+  return ctx
+}
 
 const options = {
   apiKey: 'ds-key',
@@ -28,6 +46,7 @@ const options = {
   apiVersion: '2023-06-01',
   maxTokens: 4096,
   maxUses: 5,
+  webTransport: testTransport,
 }
 
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
@@ -234,6 +253,12 @@ describe('DeepSeekSearchProvider settings changes mid-search', () => {
 })
 
 describe('DeepSeekSearchProvider error handling', () => {
+  it('fails closed when the hardened transport is absent', async () => {
+    const { webTransport: _webTransport, ...withoutTransport } = options
+    await expect(searchProvider(withoutTransport).search({ query: 'q' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_UNAVAILABLE' }))
+  })
+
   it('does not start credential resolution or dispatch for a pre-aborted call', async () => {
     const resolveApiKey = vi.fn(async () => 'late-key')
     const recordRequest = vi.fn()
@@ -402,7 +427,7 @@ describe('DeepSeekSearchProvider error handling', () => {
 describe('web-search-deepseek plugin registration', () => {
   it('registers the provider into ctx.web (HMR-safe)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(searchResponse())))
-    const ctx = new Context()
+    const ctx = contextWithTransport()
     await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
     const fiber = await ctx.plugin(deepseekPlugin, { apiKey: 'ds-key' })
     await expect(ctx.web.search({ query: 'q' })).resolves.toMatchObject({ truncated: false })
@@ -412,21 +437,21 @@ describe('web-search-deepseek plugin registration', () => {
   })
 
   it('rejects maxTokens: 0 at plugin construction', async () => {
-    const ctx = new Context()
+    const ctx = contextWithTransport()
     await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
     await expect(ctx.plugin(deepseekPlugin, { apiKey: 'ds-key', maxTokens: 0 }))
       .rejects.toThrow(/maxTokens expected number >= 1/)
   })
 
   it('rejects maxUses: 0 at plugin construction', async () => {
-    const ctx = new Context()
+    const ctx = contextWithTransport()
     await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
     await expect(ctx.plugin(deepseekPlugin, { apiKey: 'ds-key', maxUses: 0 }))
       .rejects.toThrow(/maxUses expected number >= 1/)
   })
 
   it('rejects a fractional maxUses at plugin construction', async () => {
-    const ctx = new Context()
+    const ctx = contextWithTransport()
     await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
     await expect(ctx.plugin(deepseekPlugin, { apiKey: 'ds-key', maxUses: 1.5 }))
       .rejects.toThrow(/maxUses expected number multiple of 1/)
@@ -443,13 +468,13 @@ describe('web-search-deepseek plugin registration', () => {
     const unwrapped = loader.unwrapExports(deepseekPlugin) as Record<string, unknown>
     expect(unwrapped).toBe(deepseekPlugin)
     expect(unwrapped.name).toBe('web-search-deepseek')
-    expect(unwrapped.inject).toEqual(['web'])
+    expect(unwrapped.inject).toEqual(['web', 'webTransport'])
     expect(typeof unwrapped.apply).toBe('function')
   })
 
   it('boots over ctx.web through the unwrapped module without an inject error', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(searchResponse())))
-    const ctx = new Context()
+    const ctx = contextWithTransport()
     await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
     const loader = Object.create(Loader.prototype) as Loader
     const unwrapped = loader.unwrapExports(deepseekPlugin) as Parameters<Context['plugin']>[0]
@@ -465,7 +490,7 @@ describe('web-search-deepseek plugin registration', () => {
     try {
       const fetchMock = vi.fn(async () => jsonResponse(searchResponse()))
       vi.stubGlobal('fetch', fetchMock)
-      const ctx = new Context()
+      const ctx = contextWithTransport()
       await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
       deepseekPlugin.apply(ctx, {})
       await ctx.web.search({ query: 'q' })
@@ -486,7 +511,7 @@ describe('web-search-deepseek plugin registration', () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-web-search-credentials-'))
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse(searchResponse()))
     vi.stubGlobal('fetch', fetchMock)
-    const ctx = new Context()
+    const ctx = contextWithTransport()
     try {
       await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
       await ctx.plugin(LocalCredentialProvider, { path: join(dir, '.credentials.yaml'), watch: false })
@@ -515,7 +540,7 @@ describe('web-search-deepseek plugin registration', () => {
     const prev = process.env.DEEPSEEK_API_KEY
     delete process.env.DEEPSEEK_API_KEY
     try {
-      const ctx = new Context()
+      const ctx = contextWithTransport()
       await ctx.plugin(WebRuntime, { searchProvider: DEEPSEEK_PROVIDER_ID })
       await ctx.plugin(deepseekPlugin, {})
       let caught: unknown

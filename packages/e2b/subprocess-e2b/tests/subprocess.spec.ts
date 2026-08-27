@@ -460,14 +460,14 @@ describe('E2BSubprocessHandle', () => {
     await expect(handle.waitForExit()).resolves.toBe(true)
   })
 
-  it('rejects an unrepresentable graceMs before any remote work', () => {
+  it('rejects an unrepresentable graceMs before any remote work', async () => {
     const ctx = new Context()
     const service = Object.create(E2BSubprocessRuntime.prototype) as E2BSubprocessRuntime
     Reflect.set(service, 'disposing', false)
     Reflect.set(service, 'ctx', ctx)
     for (const graceMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => service.spawn(spec({ graceMs }))).toThrow('graceMs must be a positive finite number')
-      void expect(service.spawnTerminal({
+      await expect(service.spawnTerminal({
         argv: ['bash'], cwd: '/w', rows: 24, cols: 80, graceMs,
       })).rejects.toThrow('graceMs must be a positive finite number')
     }
@@ -1379,7 +1379,7 @@ describe('E2BSubprocessHandle', () => {
     invalidGroup.delaysKill = true
     invalidGroup.sdkKillStops = false
     invalidGroup.afterProbe = () => { invalidGroup.alive = false }
-    const invalid = testHandle(runtime(invalidGroup), spec(), '/runtime/invalid-group')
+    const invalid = testHandle(runtime(invalidGroup), spec({ graceMs: 100 }), '/runtime/invalid-group')
     await expect(invalid.done).rejects.toThrow(/invalid process-group id/)
     expect(invalidGroup.handle.kills).toBe(1)
     expect(invalidGroup.commandsSeen).toContain('kill -KILL -- -4242')

@@ -10,16 +10,31 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-web'
-import { HttpFetchProvider } from './provider.ts'
+import { HttpFetchProvider, NodeHardenedHttpClient } from './provider.ts'
 import type { HttpFetchLimits } from './provider.ts'
+import { resolveEgressPolicy } from './policy.ts'
+import type { EgressPolicyInput } from './policy.ts'
+import type {} from '@deepseek-ai/dsh-web-transport'
 
 const MAX_NODE_TIMER_DELAY_MS = 2_147_483_647
 
 export {
   LOCAL_FETCH_PROVIDER_ID,
   HttpFetchProvider,
+  NodeHardenedHttpClient,
 } from './provider.ts'
-export type { HttpFetchLimits } from './provider.ts'
+export type {
+  HardenedHttpClient,
+  HardenedHttpRequest,
+  HttpFetchAuditEvent,
+  HttpFetchAuditSink,
+  HttpFetchLimits,
+} from './provider.ts'
+export {
+  DEFAULT_EGRESS_POLICY,
+  resolveEgressPolicy,
+} from './policy.ts'
+export type { EgressPolicy, EgressPolicyInput, ResolvedAddress } from './policy.ts'
 
 /** Default `User-Agent`: an explicit product agent, never a browser disguise. */
 export const DEFAULT_USER_AGENT = 'deepseek-harness/0.0.1 (+https://github.com/deepseek-ai)'
@@ -30,7 +45,7 @@ export const name = 'web-fetch-http'
 /** The web seam this provider registers into. */
 export const inject = ['web']
 
-/** Plugin config: the provider's transport and size limits plus its `User-Agent` (all defaulted). */
+/** Plugin config: the provider's transport, size, egress, and `User-Agent` limits. */
 export interface Config {
   /** Maximum accepted request URL length. */
   maxUrlLength?: number
@@ -44,7 +59,18 @@ export interface Config {
   maxRedirects?: number
   /** `User-Agent` header sent on every request. */
   userAgent?: string
+  /** Public/private destination policy; omitted fields use the secure defaults. */
+  egressPolicy?: EgressPolicyInput
 }
+
+const EgressPolicyConfig: z<EgressPolicyInput> = z.object({
+  allowPublicInternet: z.boolean().default(true),
+  allowPrivateNetworks: z.boolean().default(false),
+  allowedHosts: z.array(z.string()).default([]),
+  blockedHosts: z.array(z.string()).default([]),
+  allowedCidrs: z.array(z.string()).default([]),
+  blockedCidrs: z.array(z.string()).default([]),
+})
 
 export const Config: z<Config> = z.object({
   maxUrlLength: z.number().default(2048),
@@ -53,6 +79,7 @@ export const Config: z<Config> = z.object({
   timeoutMs: z.number().default(30_000),
   maxRedirects: z.number().default(5),
   userAgent: z.string().default(DEFAULT_USER_AGENT),
+  egressPolicy: EgressPolicyConfig.default({}),
 })
 
 /** Complete config after schemastery applies every field default. */
@@ -96,6 +123,13 @@ export function apply(ctx: Context, config: Config): void {
     timeoutMs: resolved.timeoutMs,
     maxRedirects: resolved.maxRedirects,
     userAgent: resolved.userAgent,
+    egressPolicy: resolveEgressPolicy(resolved.egressPolicy),
   }
-  ctx.web.registerFetchProvider(new HttpFetchProvider(limits))
+  const auditLogger = ctx.logger('web-fetch-http')
+  ctx.web.registerFetchProvider(new HttpFetchProvider(limits, (event) => {
+    auditLogger.info('fetch/audit', event)
+  }))
+  ctx.provide('webTransport', new NodeHardenedHttpClient(limits, (event) => {
+    auditLogger.info('transport/audit', event)
+  }))
 }

@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-This reference defines the profile, web-alias, plugin-management, and config-dump command modes. Argv is parsed once through [`src/args.ts`](../src/args.ts), and [`src/bin.ts`](../src/bin.ts) dynamically imports only the selected runner.
+This reference defines the profile, web-alias, plugin-management, read-only inventory, and config-dump command modes. Argv is parsed once through [`src/args.ts`](../src/args.ts), and [`src/bin.ts`](../src/bin.ts) dynamically imports only the selected runner.
 
 ## Profile boot
 
@@ -28,6 +28,73 @@ The shipped apps own these command lines:
 | `headless` | the task text, as the positional argument |
 
 A one-shot task (`dsh --profile headless "run the tests"`) creates one fresh persisted Agent through the core registry, submits the task, waits for quiescence, and flushes the Session before deriving the last non-empty assistant text and final `turn/end` reason from its durable interval. It prints the text on stdout and exits 0 for `completed`, else 1. An invocation with no task is a usage error from that app. The shipped headless profile mounts no ApiProxy, Host, HTTP server, Web runtime, or browser client; a successful run writes nothing to stderr and opens no listening port.
+
+## Profile status
+
+`dsh status --profile <name>` reads one profile's effective configured plugin inventory without booting the Loader tree. `--format human` is the default stable labeled output; `--format json` and `--json` print a machine-readable payload with `schemaVersion: 1`. Inspection failures exit 1 and write a stable safe diagnostic to stderr; loader exception text is not exposed.
+
+The command reads the profile manifest, the listed Bundle patch layers, the profile `cordis.patch.yml`, and the home-level `$DSH_HOME/cordis.patch.yml`. It composes those layers with the same `composeEntries` operation used by profile boot and excludes structural group rows from the inventory. An absent shipped `web` or `headless` profile is inspected from its shipped template and remains absent on disk; an absent custom profile fails with the `dsh plugin` creation hint.
+
+Status never boots or initializes a profile. It does not create `cordis.yml`, write a manifest or patch, heal `$DSH_HOME/profiles/node_modules`, evaluate app command-line providers, or report live Fiber phases. The inventory is the configured composition at read time, not a process-wide runtime snapshot.
+
+The JSON payload has these stable top-level fields:
+
+| Field | Meaning |
+|---|---|
+| `schemaVersion` | Numeric payload version; the current value is `1`. |
+| `profile` | Requested profile name. |
+| `profileDirectory` | Absolute profile directory. |
+| `initialized` / `source` | Whether `package.json` exists and whether the source is `profile` or an uninitialized `template`. |
+| `manifest` | Manifest path and presence. |
+| `bundles` | Bundle package names in composition order. |
+| `patches` | Profile and home patch paths and presence. |
+| `entries` | Non-group configured rows as `{ id, module, enabled }`. |
+
+## Doctor
+
+`dsh doctor` checks launcher prerequisites without booting a profile. It reports the supported Node range, whether pnpm is available for plugin management, whether the symbolic Harness home exists, whether the built launcher artifact is present, and — with `--profile <name>` — whether that profile's static composition resolves. It does not create the Harness home, initialize a template, heal module links, evaluate app flags, or start Cordis.
+
+Warnings are advisory and keep the exit code at 0. An unsupported Node runtime or a profile-composition failure makes the command exit 1. Human output uses stable check ids and remediation lines; JSON output has `schemaVersion: 1`, `ok`, an optional `profile`, and `checks` with `{ id, status, message, remediation? }`. The home is represented as `~/.dsh` or `$DSH_HOME`; absolute machine paths are not included in the doctor projection.
+
+```sh
+dsh doctor
+dsh doctor --profile web
+dsh doctor --profile web --format json
+dsh doctor --profile web --json
+```
+
+## Operational inventory
+
+The inventory commands are read-only and do not boot a profile. They use the owning durable or static projection, dispose any temporary provider context before returning, and write a nonzero result when a requested identifier is absent. `--format human` is the default; `--format json` and `--json` produce a versioned payload with `schemaVersion: 1`.
+
+```sh
+dsh agent list
+dsh agent inspect <session-id> --json
+dsh session list --json
+dsh session export <session-id> --json
+dsh session replay <session-id> --json
+dsh skill list --cwd . --json
+dsh skill inspect <skill-name> --cwd .
+dsh skill validate <skill-name> --cwd . --json
+dsh plugin --profile web list --json
+dsh plugin --profile web inspect workflow-worker-thread --json
+dsh plugin --profile web validate workflow-worker-thread --json
+dsh workflow list --profile web --json
+```
+
+`agent` is an alias for the durable session listing and inspection used by the agent registry. `session export` and `session replay` read the persisted event projection; neither re-runs a model, tool, workflow, or skill. Session inspection redacts recognized sensitive values in the presentation output, while the canonical model-visible session record remains unchanged for faithful replay.
+
+`skill list` discovers project, user, and shipped skill metadata through `dsh-skill-filesystem`; it does not execute skill instructions. `skill inspect` returns the selected metadata and `skill validate` uses the same registry resolution and validation path, returning 1 when the skill is missing. `plugin list` reuses profile status. `plugin inspect` and `plugin validate` select one configured row and return 1 when its id is absent. `workflow` reports only configured workflow rows and marks the engine active when an enabled worker-thread engine row is present; it never starts workflow scripts or a worker.
+
+The launcher inventory is intentionally limited to durable records and static composition. Live Fiber state, process control, workflow execution, plugin installation/removal, and provider-specific management remain owned by the application command plugins.
+
+Example:
+
+```sh
+dsh status --profile web
+dsh status --profile web --format json
+dsh status --profile web --json
+```
 
 Inspect the composed tree without booting it:
 
@@ -88,7 +155,7 @@ New sessions default to the `workspace-write` permission preset. Bash and filesy
 
 The base bundle mounts the native DeepSeek adapter, settings and credential providers, stable `web_search`, and disabled session telemetry. Provider credentials resolve from the inherited environment, `$DSH_HOME/.credentials.yaml`, the invoking directory's `.env`, then `$DSH_HOME/.env`; the managed document is never materialized into `process.env`, while both `.env` files are ordinary launch environment layers. Search uses `DEEPSEEK_API_KEY` and accepts `DEEPSEEK_SEARCH_BASE_URL`; `web_fetch` is disabled unless a patch layer inserts a provider and enables it.
 
-Session telemetry stays local by default. `DSH_TELEMETRY_MODE=FULL` streams every projected session event as OTLP/HTTP logs, while `DSH_TELEMETRY_MODE=FEEDBACK_ONLY` uploads a session-log suffix only when feedback is recorded. `DSH_TELEMETRY_OTLP_URL` selects another collector, and any non-empty `DSH_TELEMETRY_DISABLED` remains an authoritative hard opt-out. The shipped base has no telemetry redaction rule, so explicitly enabled exports can contain message text, tool arguments and results, and workspace paths; the [default-off Agent Note](../../../.agents/notes/implemented/feature/2026-08-10-telemetry-default-off.md) owns that deployment decision.
+Session telemetry stays local by default. `DSH_TELEMETRY_MODE=FULL` streams every projected session event as OTLP/HTTP logs, while `DSH_TELEMETRY_MODE=FEEDBACK_ONLY` uploads a session-log suffix only when feedback is recorded. `DSH_TELEMETRY_OTLP_URL` selects another collector, and any non-empty `DSH_TELEMETRY_DISABLED` remains an authoritative hard opt-out. Explicitly enabled exports pass through the shared heuristic redactor for recognized credential fields, headers, query parameters, JWTs, and common provider-key forms; deployment-specific `session-telemetry/record` rules are still needed for unlabeled secrets, and the canonical model-visible session log is not rewritten. The [default-off Agent Note](../../../.agents/notes/implemented/feature/2026-08-10-telemetry-default-off.md) owns the deployment decision.
 
 Install external plugin bundles through `dsh plugin --profile <name> add <package-or-git-spec>`. The installed package owns its dependencies and contributes its declared `cordis.patch.yml` layer. The CLI also ships `@deepseek-ai/dsh-mcp-client` as a dependency for patch layers, but no MCP server is enabled by default because each server command is trusted executable code outside the agent sandbox.
 

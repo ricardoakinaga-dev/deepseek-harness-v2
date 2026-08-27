@@ -44,6 +44,12 @@ export const name = 'acp'
 /** The bridge creates and owns agents; every other concern is carried by the agent composition. */
 export const inject = ['agents']
 
+// ACP is a process-level stdio server: one process owns one stdin/stdout pair.
+// Cache the Node-to-Web adapters so a context reload does not add another
+// permanent `end` listener to the process stdin socket.
+const STDIO_OUTPUT = Writable.toWeb(process.stdout) as WritableStream<Uint8Array>
+const STDIO_INPUT = Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>
+
 /**
  * The single continuable-subagent teardown the bridge needs. Declared
  * structurally so this package does not depend on the subagent seam for one
@@ -442,8 +448,8 @@ export function apply(ctx: Context, config: AcpConfig): void {
 
   /* v8 ignore next 4 -- production stdio wiring; tests inject config.stream. */
   const stream: Stream = config.stream ?? ndJsonStream(
-    Writable.toWeb(process.stdout) as WritableStream<Uint8Array>,
-    Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
+    STDIO_OUTPUT,
+    STDIO_INPUT,
   )
   conn = new AgentSideConnection(makeAgent, stream)
 

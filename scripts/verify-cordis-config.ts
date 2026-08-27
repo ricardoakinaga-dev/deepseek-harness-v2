@@ -14,6 +14,7 @@ import { globSync, readFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { Script } from 'node:vm'
 import ts from 'typescript'
+import { parseExtensionSecurity } from '../packages/util/extension-security/src/index.ts'
 import { cordisConfigFiles } from './cordis-config-files.ts'
 import { isCordisGroupEntry, isJsExpr, loadCordisYaml } from './cordis-yaml.ts'
 
@@ -21,7 +22,7 @@ export interface PackageManifest {
   name?: string
   dependencies?: Record<string, string>
   optionalDependencies?: Record<string, string>
-  dsh?: { bundle?: { patch?: string } }
+  dsh?: { bundle?: { patch?: string; security?: unknown } }
 }
 
 export interface PluginReference {
@@ -269,6 +270,7 @@ function validateAppResolution(): string[] {
   for (const manifestPath of bundleManifests) {
     const bundleDir = manifestPath.replace(/\/package\.json$/, '')
     const manifest = readManifest(manifestPath)
+    violations.push(...bundleSecurityErrors(manifestPath, manifest))
     const patch = manifest.dsh?.bundle?.patch
     if (typeof patch !== 'string') continue
     const patchFile = relative(root, resolve(root, bundleDir, patch)).replaceAll('\\', '/')
@@ -276,6 +278,25 @@ function validateAppResolution(): string[] {
     violations.push(...bundlePluginDependencyErrors(manifestPath, manifest, references))
   }
   return violations
+}
+
+/**
+ * Validate the required security envelope of one workspace bundle manifest.
+ * The loader repeats this check at runtime for profile-local packages; this
+ * gate catches a shipped package omission before its patch is composed.
+ * @param manifestPath - repository-relative package manifest path.
+ * @param manifest - parsed package manifest.
+ * @returns one diagnostic when the envelope is missing or invalid.
+ */
+export function bundleSecurityErrors(manifestPath: string, manifest: PackageManifest): string[] {
+  if (typeof manifest.dsh?.bundle?.patch !== 'string') return []
+  try {
+    parseExtensionSecurity(manifest.dsh.bundle.security, 'package-tree')
+    return []
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    return [`${manifestPath}: invalid dsh.bundle.security: ${detail}`]
+  }
 }
 
 /**

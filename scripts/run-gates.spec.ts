@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   defaultConcurrency,
   formatGateResultReason,
+  gateProcessBudgetFromEnv,
+  GATE_CLEANUP_TIMEOUT_ENV,
+  GATE_STARTUP_TIMEOUT_ENV,
+  GATE_TIMEOUT_ENV,
   gatesForMode,
   runGate,
   runGates,
@@ -52,6 +56,55 @@ function withEnv<T>(name: string, value: string | undefined, action: () => T): T
     if (previous === undefined) Reflect.deleteProperty(process.env, name)
     else process.env[name] = previous
   }
+}
+
+async function withEnvAsync<T>(name: string, value: string | undefined, action: () => Promise<T>): Promise<T> {
+  const previous = process.env[name]
+  if (value === undefined) Reflect.deleteProperty(process.env, name)
+  else process.env[name] = value
+  try {
+    return await action()
+  } finally {
+    if (previous === undefined) Reflect.deleteProperty(process.env, name)
+    else process.env[name] = previous
+  }
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error: unknown) {
+    return !(error instanceof Error && 'code' in error && error.code === 'ESRCH')
+  }
+}
+
+async function waitForProcessExit(pid: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (processAlive(pid)) {
+    if (Date.now() >= deadline) return false
+    await new Promise(resolve => setTimeout(resolve, 25))
+  }
+  return true
+}
+
+async function runDescendantTimeout(id: string, teardownMs: number, windowsHide: boolean): Promise<GateResult> {
+  const childOptions = windowsHide ? "{ stdio: 'ignore', windowsHide: true }" : "{ stdio: 'ignore' }"
+  return await runGate(gate(id, {
+    args: ['-e', [
+      "const { spawn } = require('node:child_process')",
+      `const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], ${childOptions})`,
+      'process.stdout.write(String(helper.pid))',
+      'setInterval(() => {}, 1000)',
+    ].join(';')],
+  }), { startupMs: 1_000, executionMs: 1_000, teardownMs })
+}
+
+async function expectDescendantCleanup(result: GateResult, detail: string): Promise<void> {
+  const helperPid = Number.parseInt(result.output.map(chunk => chunk.text).join(''), 10)
+  expect(Number.isSafeInteger(helperPid)).toBe(true)
+  expect(result.cleanup).toMatchObject({ phase: 'teardown', status: 'completed', detail })
+  await expect(waitForProcessExit(helperPid, 1_000)).resolves.toBe(true)
 }
 
 describe('gate graph validation', () => {
@@ -363,12 +416,13 @@ describe('Node 24 lane ownership', () => {
     const subject = withPnpmEntrypoint(() => gatesForMode('ci-consumers'))
 
     expect(defaultConcurrency('ci-consumers', subject.length, 4)).toEqual({
-      workers: 10,
+      workers: 11,
       source: 'ci-consumers gate count',
     })
     expect(subject.map(item => item.id)).toEqual([
       'build',
       'node-compat',
+      'consumer-build',
       'publint',
       'built-package-invariants',
       'lint-and-duplication',
@@ -378,14 +432,16 @@ describe('Node 24 lane ownership', () => {
       'node-next-types',
       'built-bin-smoke',
     ])
-    expect(subject.find(item => item.id === 'publint')?.needs).toEqual(['build'])
+    expect(subject.find(item => item.id === 'publint')?.needs).toEqual(['consumer-build'])
     expect(subject.find(item => item.id === 'build')?.env).toEqual({
       DSH_BUILD_CLIENT_PROFILE: 'official',
     })
     expect(subject.find(item => item.id === 'node-compat')?.env).toEqual({
       DSH_BUILD_CLIENT_PROFILE: 'official',
     })
-    expect(subject.find(item => item.id === 'built-package-invariants')?.needs).toEqual(['build'])
+    expect(subject.find(item => item.id === 'node-compat')?.needs).toEqual(['build'])
+    expect(subject.find(item => item.id === 'consumer-build')?.needs).toEqual(['node-compat'])
+    expect(subject.find(item => item.id === 'built-package-invariants')?.needs).toEqual(['consumer-build'])
     expect(subject.find(item => item.id === 'lint-and-duplication')?.needs).toEqual(['built-package-invariants'])
     for (const id of [
       'snapshot',
@@ -427,6 +483,101 @@ describe('Linux primary graph', () => {
 })
 
 describe('gate process outcomes', () => {
+  it('accepts and applies a validated process budget while preserving gate env and output', async () => {
+    const result = await runGate(gate('successful', {
+      args: ['-e', "process.stdout.write(process.env.DSH_RUN_GATES_TEST ?? ''); process.stderr.write('stderr')"],
+      env: { DSH_RUN_GATES_TEST: 'stdout' },
+    }), { startupMs: 1_000, executionMs: 1_000, teardownMs: 100 })
+
+    expect(result.status).toBe('passed')
+    expect(result.output).toEqual([
+      { stream: 'stdout', text: 'stdout' },
+      { stream: 'stderr', text: 'stderr' },
+    ])
+    expect(result.timedOut).toBeUndefined()
+  })
+
+  it('labels an execution timeout and retains the process output', async () => {
+    const result = await runGate(gate('timed-out', {
+      args: ['-e', "process.stdout.write('before-timeout'); setInterval(() => {}, 1000)"],
+    }), { startupMs: 1_000, executionMs: 1_000, teardownMs: 2_000 })
+
+    expect(result.status).toBe('failed')
+    expect(result.timedOut).toBe(true)
+    expect(result.timeoutPhase).toBe('execution')
+    expect(result.output.map(chunk => chunk.text).join('')).toContain('before-timeout')
+    expect(result.cleanup).toMatchObject({ phase: 'teardown', status: 'completed' })
+    expect(formatGateResultReason(result)).toContain('execution phase timed out after 1000ms')
+    expect(formatGateResultReason(result)).toContain('teardown phase completed')
+  })
+
+  it('reports a spawn failure without converting it into a timeout', async () => {
+    const command = process.platform === 'win32'
+      ? 'Z:\\dsh-run-gates-command-that-does-not-exist.exe'
+      : '/dsh-run-gates-command-that-does-not-exist'
+    const result = await runGate(gate('spawn-failure', { command }), {
+      startupMs: 1_000,
+      executionMs: 1_000,
+      teardownMs: 100,
+    })
+
+    expect(result.status).toBe('failed')
+    expect(result.error).toContain('failed to start command:')
+    expect(result.phase).toBe('startup')
+    expect(result.timedOut).toBeUndefined()
+    expect(result.cleanup).toBeUndefined()
+  })
+
+  it('cleans descendants in the owned process group and reports teardown facts', async () => {
+    if (process.platform === 'win32') return
+    const result = await runDescendantTimeout('tree-timeout', 2_000, false)
+
+    await expectDescendantCleanup(result, 'process tree terminated')
+    expect(formatGateResultReason(result)).toContain('teardown phase completed: process tree terminated')
+  })
+
+  it('confirms Windows descendants are gone after forced cleanup', async () => {
+    if (process.platform !== 'win32') return
+    const result = await runDescendantTimeout('windows-tree-timeout', 5_000, true)
+
+    await expectDescendantCleanup(result, 'process tree confirmed gone after taskkill /T /F')
+  })
+
+  it('rejects invalid wallclock and cleanup budgets before spawning', () => {
+    expect(() => withEnv(GATE_TIMEOUT_ENV, '0', () => gateProcessBudgetFromEnv()))
+      .toThrow(`run-gates: ${GATE_TIMEOUT_ENV} must be a positive integer`)
+    expect(() => withEnv(GATE_TIMEOUT_ENV, '2147483648', () => gateProcessBudgetFromEnv()))
+      .toThrow(`run-gates: ${GATE_TIMEOUT_ENV} must be no greater than 2147483647`)
+    expect(() => withEnv(GATE_CLEANUP_TIMEOUT_ENV, '1.5', () => gateProcessBudgetFromEnv()))
+      .toThrow(`run-gates: ${GATE_CLEANUP_TIMEOUT_ENV} must be a positive integer`)
+    expect(() => withEnv(GATE_STARTUP_TIMEOUT_ENV, '-1', () => gateProcessBudgetFromEnv()))
+      .toThrow(`run-gates: ${GATE_STARTUP_TIMEOUT_ENV} must be a positive integer`)
+  })
+
+  it('rejects an invalid supplied process budget before spawning', async () => {
+    await expect(runGate(gate('invalid-budget'), {
+      startupMs: 0,
+      executionMs: 1_000,
+      teardownMs: 1_000,
+    })).rejects.toThrow(`run-gates: ${GATE_STARTUP_TIMEOUT_ENV} must be a positive integer`)
+    await expect(runGate(gate('oversized-budget'), {
+      startupMs: 1_000,
+      executionMs: 2_147_483_648,
+      teardownMs: 1_000,
+    })).rejects.toThrow(`run-gates: ${GATE_TIMEOUT_ENV} must be no greater than 2147483647`)
+  })
+
+  it('reads the wallclock budget from the runner environment', async () => {
+    const result = await withEnvAsync(GATE_STARTUP_TIMEOUT_ENV, '1000', () =>
+      withEnvAsync(GATE_TIMEOUT_ENV, '500', () =>
+        withEnvAsync(GATE_CLEANUP_TIMEOUT_ENV, '1000', () => runGate(gate('env-timeout', {
+          args: ['-e', 'setInterval(() => {}, 1000)'],
+        })))))
+
+    expect(result.timedOut).toBe(true)
+    expect(result.timeoutMs).toBe(500)
+  })
+
   it('streams selected gate output without retaining it', async () => {
     const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
     try {

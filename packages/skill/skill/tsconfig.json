@@ -19,6 +19,9 @@
       "path": "../../core/scope"
     },
     {
+      "path": "../../util/extension-security"
+    },
+    {
       "path": "../../llm/llm"
     },
     {

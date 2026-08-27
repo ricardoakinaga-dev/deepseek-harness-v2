@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest'
 import {
   bundleManifestPaths,
   bundlePluginDependencyErrors,
+  bundleSecurityErrors,
   metadataExpressionErrors,
 } from './verify-cordis-config.ts'
 
@@ -84,5 +85,30 @@ describe('workspace Bundle discovery and product dependency closures', () => {
     ])).toEqual([
       `${file}: @deepseek-ai/dsh-missing-plugin must be declared in ${manifestPath} dependencies`,
     ])
+  })
+
+  it('requires a closed package-tree security envelope for workspace Bundles', () => {
+    const manifest = {
+      name: '@deepseek-ai/dsh-subagent-example',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+    }
+    expect(bundleSecurityErrors('packages/subagent/example/package.json', manifest)).toEqual([
+      'packages/subagent/example/package.json: invalid dsh.bundle.security: security must be an object',
+    ])
+    expect(bundleSecurityErrors('packages/subagent/example/package.json', {
+      ...manifest,
+      dsh: { bundle: {
+        patch: './cordis.patch.yml',
+        security: {
+          schema: 1,
+          integrity: { algorithm: 'sha256', scope: 'package-tree' },
+          trust: 'system',
+          isolation: 'in-process',
+          capabilities: ['tool'],
+          permissions: [],
+          conflicts: [],
+        },
+      } },
+    })).toEqual([])
   })
 })

@@ -584,16 +584,26 @@ async function waitForPersistedChildTurnEnd(
   timeoutMs = DEFAULT_WAIT_TIMEOUT_MS,
   minimumTurn = 1,
 ): Promise<void> {
-  await vi.waitFor(async () => {
-    const log = (await harvestSessionLogs(root))[child]
-    if (log === undefined || !latestTurnIsClosed(log.content)
-      || !hasRequestHeaderAfterDescriptor(log.content)
-      || !hasClosedTurn(log.content, minimumTurn)) {
-      throw new Error(
-        `snapshot-harness: subagent child #${child} did not persist closed turn ${minimumTurn} within ${timeoutMs}ms`,
-      )
-    }
-  }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+  let lastFailure: unknown
+  try {
+    await vi.waitFor(async () => {
+      try {
+        const log = (await harvestSessionLogs(root))[child]
+        if (log === undefined || !latestTurnIsClosed(log.content)
+          || !hasRequestHeaderAfterDescriptor(log.content)
+          || !hasClosedTurn(log.content, minimumTurn)) {
+          throw new Error(
+            `snapshot-harness: subagent child #${child} did not persist closed turn ${minimumTurn} within ${timeoutMs}ms`,
+          )
+        }
+      } catch (error) {
+        lastFailure = error
+        throw error
+      }
+    }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+  } catch (error) {
+    throw lastFailure ?? error
+  }
 }
 
 /** Whether a raw session log contains the requested closed turn. */
@@ -611,16 +621,26 @@ async function waitForPersistedGoalPhase(
   phase: string,
   timeoutMs = DEFAULT_WAIT_TIMEOUT_MS,
 ): Promise<void> {
-  await vi.waitFor(async () => {
-    const content = (await harvestSessionLogs(root)).find(log => log.id === sessionId)?.content
-    const matched = content?.split('\n').filter(Boolean).some((line) => {
-      const event = JSON.parse(line) as { type?: unknown; data?: { goal?: { phase?: unknown } } }
-      return event.type === 'goal/change' && event.data?.goal?.phase === phase
-    }) ?? false
-    if (!matched) {
-      throw new Error(`snapshot-harness: session "${sessionId}" did not persist goal phase "${phase}" within ${timeoutMs}ms`)
-    }
-  }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+  let lastFailure: unknown
+  try {
+    await vi.waitFor(async () => {
+      try {
+        const content = (await harvestSessionLogs(root)).find(log => log.id === sessionId)?.content
+        const matched = content?.split('\n').filter(Boolean).some((line) => {
+          const event = JSON.parse(line) as { type?: unknown; data?: { goal?: { phase?: unknown } } }
+          return event.type === 'goal/change' && event.data?.goal?.phase === phase
+        }) ?? false
+        if (!matched) {
+          throw new Error(`snapshot-harness: session "${sessionId}" did not persist goal phase "${phase}" within ${timeoutMs}ms`)
+        }
+      } catch (error) {
+        lastFailure = error
+        throw error
+      }
+    }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+  } catch (error) {
+    throw lastFailure ?? error
+  }
 }
 
 /** Wait until an inserted inbox message contains scenario-owned text. */

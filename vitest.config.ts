@@ -228,6 +228,9 @@ export default defineConfig({
         // only in lib; the post-build built-bin smoke executes both entries.
         'packages/api/remotes/src/index.ts',
         'packages/api/remotes/src/client/index.ts',
+        // Published only as the artifact-plane `./testing` helper; its one
+        // delegation is exercised by built fixture imports, not product runtime.
+        'packages/web/web-fetch-http/src/artifact-testing.ts',
         // Slash/command/input round: per-file gaps deferred with the same
         // client-lane debt. TODO(gui): cover and remove with the lane above.
         'packages/client/connection/src/client/fixture.ts',

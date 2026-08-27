@@ -821,7 +821,7 @@ export function SubagentHeaderLineage({
   if (parentId === undefined) {
     return (
       <CatalogDropdown
-        key={lineageSessionId}
+        key={`${lineageSessionId}:switcher`}
         rootSessionId={lineageSessionId}
         variant="count"
         separator
@@ -842,7 +842,7 @@ export function SubagentHeaderLineage({
       />
       {openTitle === undefined && (
         <CatalogDropdown
-          key={lineageSessionId}
+          key={`${lineageSessionId}:count`}
           rootSessionId={lineageSessionId}
           variant="count"
           {...shared}

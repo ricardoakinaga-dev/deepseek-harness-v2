@@ -187,6 +187,31 @@ describe('SubagentHeaderLineage', () => {
     expect(translate).toHaveBeenCalledWith('count.total.one', { count: 1 })
   })
 
+  it('selects the plural running count key for multiple active descendants', () => {
+    const sibling = 'child-2' as SessionId
+    const input = props(catalog({ entries: [
+      {
+        kind: 'child', id: CHILD, mode: 'continuable', label: 'worker',
+        activity: 'running', hasChildren: false,
+      },
+      {
+        kind: 'child', id: sibling, mode: 'one-shot', label: 'reviewer',
+        activity: 'running', hasChildren: false,
+      },
+    ] }), {}, {
+      [CHILD]: {
+        ...summary(CHILD, Date.now()), parentId: PARENT, origin: 'subagent', running: true,
+      },
+      [sibling]: {
+        ...summary(sibling, Date.now()), parentId: PARENT, origin: 'subagent', running: true,
+      },
+    })
+    const translate = vi.fn(input.t)
+    render(<SubagentHeaderLineage {...input} t={translate} />)
+
+    expect(translate).toHaveBeenCalledWith('count.running.other', { count: 2 })
+  })
+
   it('removes the disclosure column from branchless catalog levels', () => {
     const input = props(catalog({
       entries: [{
@@ -240,6 +265,8 @@ describe('SubagentHeaderLineage', () => {
     await vi.advanceTimersByTimeAsync(1)
     const tree = screen.getByRole('tree')
     fireEvent.resize(window)
+    fireEvent(window, new Event('resize'))
+    fireEvent(document, new Event('scroll'))
     fireEvent.mouseLeave(trigger.parentElement!)
     fireEvent.mouseEnter(tree)
     await vi.advanceTimersByTimeAsync(120)
@@ -255,6 +282,20 @@ describe('SubagentHeaderLineage', () => {
     fireEvent.mouseLeave(trigger.parentElement!)
     view.unmount()
     await vi.advanceTimersByTimeAsync(120)
+  })
+
+  it('repositions an open catalog after viewport and document scroll events', async () => {
+    vi.useFakeTimers()
+    render(<SubagentHeaderLineage {...props(catalog())} />)
+    const trigger = screen.getByRole('button', { name: /2 个子代理/ })
+    fireEvent.mouseEnter(trigger.parentElement!)
+    await act(async () => { await vi.advanceTimersByTimeAsync(150) })
+
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'))
+      document.dispatchEvent(new Event('scroll'))
+    })
+    expect(screen.getByRole('tree')).toBeTruthy()
   })
 
   it('cancels a pending hover when the trigger becomes hidden', async () => {

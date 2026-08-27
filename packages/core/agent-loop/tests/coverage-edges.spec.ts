@@ -66,11 +66,11 @@ describe('tool JSON parse', () => {
     send(agent, 'use tool')
     await waitForIdle(ctx, agent)
 
-    // tool/call event should have recorded the raw arguments string
+    // tool/call events fail closed when no safe argument projector is declared
     const callEvent = agent.session.events.find(e => e.type === 'tool/call')
     expect(callEvent).toBeDefined()
     if (callEvent!.type === 'tool/call') {
-      expect(callEvent!.data.arguments).toBe('not json')
+      expect(callEvent!.data.arguments).toBe('{"redacted":true}')
     }
     // the loop did not crash — a result was produced
     expect(agent.session.events.some(e => e.type === 'tool/result')).toBe(true)

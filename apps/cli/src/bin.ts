@@ -47,6 +47,21 @@ switch (invocation.mode) {
     runDumpConfig(invocation.profile, invocation.defaultOnly, invocation.patches)
     break
   }
+  case 'status': {
+    const { runStatus } = await import('./status.ts')
+    process.exit(runStatus(invocation.profile, invocation.format))
+    break
+  }
+  case 'doctor': {
+    const { runDoctor } = await import('./doctor.ts')
+    process.exit(runDoctor(invocation.profile, invocation.format))
+    break
+  }
+  case 'inventory': {
+    const { runInventory } = await import('./inventory.ts')
+    process.exit(await runInventory(invocation))
+    break
+  }
   default:
     invocation satisfies never
     throw new Error(`dsh: unhandled invocation mode ${JSON.stringify(invocation)}`)

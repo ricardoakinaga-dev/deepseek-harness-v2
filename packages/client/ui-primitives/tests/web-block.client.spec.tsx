@@ -88,7 +88,15 @@ describe('WebBlock search card', () => {
     expect(anchor.getAttribute('rel')).toBe('noopener noreferrer')
   })
 
-  it('renders a non-http url as plain text with no href, and its raw text label when unparseable', () => {
+  it('strips credentials, query, and fragment from a raw source link', () => {
+    const view = render(<WebBlock kind="search" truncated={false} sources={[
+      { url: 'https://user:password@example.com/a?foo=fixture-secret#fragment', title: 'Titled' },
+    ]} />)
+    const anchor = view.getByText('Titled') as HTMLAnchorElement
+    expect(anchor.getAttribute('href')).toBe('https://example.com/a')
+  })
+
+  it('renders a non-http url as plain text with no href, and a fixed label when unparseable', () => {
     const view = render(<WebBlock kind="search" truncated={false} sources={[
       { url: 'javascript:alert(1)', title: 'Dangerous' },
       { url: 'not a url' },
@@ -96,9 +104,8 @@ describe('WebBlock search card', () => {
     const unsafe = view.getByText('Dangerous')
     expect(unsafe.tagName).toBe('SPAN')
     expect(unsafe.getAttribute('href')).toBeNull()
-    // An unparseable url is not a link and cannot yield a hostname, so its raw
-    // text is the label.
-    const raw = view.getByText('not a url')
+    // An unparseable URL gets a fixed label so malformed input cannot echo secrets.
+    const raw = view.getByText('[invalid URL]')
     expect(raw.tagName).toBe('SPAN')
   })
 
@@ -154,6 +161,12 @@ describe('WebBlock fetch card', () => {
     expect(anchor.getAttribute('target')).toBe('_blank')
     expect(anchor.getAttribute('rel')).toBe('noopener noreferrer')
     expect(view.getByText('HTTP 200')).toBeTruthy()
+  })
+
+  it('does not display or link raw query values from a replayed fetch view', () => {
+    const view = render(<WebBlock kind="fetch" url="https://example.com/page?foo=fixture-secret#fragment" statusCode={200} truncated={false} />)
+    const anchor = view.getByText('https://example.com/page') as HTMLAnchorElement
+    expect(anchor.getAttribute('href')).toBe('https://example.com/page')
   })
 
   it('renders a non-http fetch url as plain text with no href', () => {

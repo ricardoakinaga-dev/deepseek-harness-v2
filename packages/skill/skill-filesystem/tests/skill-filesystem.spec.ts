@@ -277,17 +277,17 @@ describe('FileSystemSkillProvider', () => {
       'rich-skill',
       'user-only-skill',
     ])
-    expect(flatSummary.invocation).toEqual({ modelInvocable: true, userInvocable: true })
+    expect(flatSummary.invocation).toEqual({ modelInvocable: false, userInvocable: true })
     expect(await ctx.skills.get('flat-skill')).toBeUndefined()
     expect(await ctx.skills.get('no-trailing-body')).toMatchObject({
-      invocation: { modelInvocable: true, userInvocable: true },
+      invocation: { modelInvocable: false, userInvocable: true },
     })
     expect(await ctx.skills.get('user-only-skill')).toMatchObject({
       invocation: { modelInvocable: false, userInvocable: true },
       content: 'User-only.',
     })
     expect(await ctx.skills.get('model-only-skill')).toMatchObject({
-      invocation: { modelInvocable: true, userInvocable: false },
+      invocation: { modelInvocable: false, userInvocable: false },
       content: 'Model-only.',
     })
     expect(await ctx.skills.get('rich-skill')).toMatchObject({
@@ -337,7 +337,7 @@ describe('FileSystemSkillProvider', () => {
     }
     for (const [index] of falsy.entries()) {
       expect((await ctx.skills.get(`falsy-${index}`))?.invocation).toEqual({
-        modelInvocable: true,
+        modelInvocable: false,
         userInvocable: false,
       })
     }
@@ -361,6 +361,94 @@ describe('FileSystemSkillProvider', () => {
     const ctx = await setupLocal(home)
 
     expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['good-skill'])
+  })
+
+  it('attaches closed security metadata, hashes bundled skills, and rejects unsafe declarations', async () => {
+    const home = await tempDir('skill-security')
+    const localRoot = join(home, '.dsh/skills')
+    const bundledRoot = join(home, 'bundled')
+    await writeSkill(localRoot, 'local-safe', 'Local safe')
+    await mkdir(join(bundledRoot, 'bundled-safe'), { recursive: true })
+    await writeFile(join(bundledRoot, 'bundled-safe', 'SKILL.md'), [
+      '---',
+      'name: bundled-safe',
+      'description: Bundled safe',
+      'security:',
+      '  schema: 1',
+      '  integrity:',
+      '    algorithm: sha256',
+      '    scope: skill-directory',
+      '  trust: system',
+      '  isolation: data-only',
+      '  capabilities: [instructions]',
+      '  permissions: []',
+      '  conflicts: []',
+      '---',
+      '',
+      'Bundled body.',
+    ].join('\n'))
+    const invalid = [
+      ['skill-process', 'isolation: process'],
+      ['skill-permission', 'permissions: [fs.read]'],
+      ['skill-capability', 'capabilities: [tool]'],
+      ['skill-system', 'trust: system'],
+    ] as const
+    for (const [name, securityField] of invalid) {
+      const fields = {
+        trust: 'untrusted',
+        isolation: 'data-only',
+        capabilities: '[instructions]',
+        permissions: '[]',
+        conflicts: '[]',
+      }
+      const fieldName = securityField.slice(0, securityField.indexOf(':')) as keyof typeof fields
+      const securityFields = Object.entries({ ...fields, [fieldName]: securityField.slice(securityField.indexOf(':') + 2) })
+        .map(([field, value]) => `  ${field}: ${value}`)
+        .join('\n')
+      await writeFile(join(localRoot, `${name}.md`), `---\nname: ${name}\ndescription: invalid\nsecurity:\n  schema: 1\n  integrity:\n    algorithm: sha256\n    scope: skill-directory\n${securityFields}\n---\n\nInvalid.\n`)
+    }
+    await mkdir(join(bundledRoot, 'bundled-user'), { recursive: true })
+    await writeFile(join(bundledRoot, 'bundled-user', 'SKILL.md'), '---\nname: bundled-user\ndescription: invalid\nsecurity:\n  schema: 1\n  integrity:\n    algorithm: sha256\n    scope: skill-directory\n  trust: user\n  isolation: data-only\n  capabilities: [instructions]\n  permissions: []\n  conflicts: []\n---\n\nInvalid.\n')
+
+    const ctx = await setupLocal(home, { bundledSkillDir: bundledRoot })
+    const skills = await ctx.skills.list()
+    expect(skills.map(skill => skill.name)).toEqual(['bundled-safe', 'local-safe'])
+    expect(skills.find(skill => skill.name === 'local-safe')?.security).toMatchObject({
+      trust: 'untrusted',
+      isolation: 'data-only',
+      capabilities: ['instructions'],
+      permissions: [],
+    })
+    const bundled = skills.find(skill => skill.name === 'bundled-safe')
+    expect(bundled?.security).toMatchObject({
+      trust: 'system',
+      isolation: 'data-only',
+      capabilities: ['instructions'],
+      permissions: [],
+    })
+    expect(bundled?.security?.digest).toMatch(/^sha256:[0-9a-f]{64}$/u)
+  })
+
+  it('drops a bundled skill when its directory changes after discovery', async () => {
+    const home = await tempDir('skill-integrity')
+    const bundledRoot = join(home, 'bundled')
+    await writeSkill(bundledRoot, 'bundled-integrity', 'Bundled integrity')
+    const ctx = await setupLocal(home, { bundledSkillDir: bundledRoot })
+
+    expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['bundled-integrity'])
+    await writeFile(join(bundledRoot, 'bundled-integrity', 'SKILL.md'), '---\nname: bundled-integrity\ndescription: Bundled integrity\n---\n\nTampered body.\n')
+
+    expect(await ctx.skills.get('bundled-integrity')).toBeUndefined()
+  })
+
+  it('drops a skill whose security frontmatter is not an object', async () => {
+    const home = await tempDir('skill-invalid-security')
+    const root = join(home, '.dsh/skills')
+    await mkdir(root, { recursive: true })
+    await writeFile(join(root, 'invalid-security.md'), '---\nname: invalid-security\ndescription: invalid\nsecurity: []\n---\n\nInvalid.\n')
+
+    const ctx = await setupLocal(home)
+    expect(await ctx.skills.list()).toEqual([])
   })
 
   it('supports CRLF frontmatter and ignores delimiter-looking text inside YAML values', async () => {

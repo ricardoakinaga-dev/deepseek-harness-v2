@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-本参考定义 profile 启动、web 别名、插件管理和配置 dump 等命令模式。argv 由 [`src/args.ts`](../src/args.ts) 统一解析一次，[`src/bin.ts`](../src/bin.ts) 只会动态导入选中的运行器。
+本参考定义 profile 启动、web 别名、插件管理、只读 inventory 和配置 dump 等命令模式。argv 由 [`src/args.ts`](../src/args.ts) 统一解析一次，[`src/bin.ts`](../src/bin.ts) 只会动态导入选中的运行器。
 
 ## Profile 启动
 
@@ -28,6 +28,75 @@
 | `headless` | 任务文本，作为位置参数 |
 
 一次性任务（`dsh --profile headless "run the tests"`）通过核心注册表创建一个全新的持久化 Agent（智能体），提交任务、等待完全停稳并对会话执行 flush，再从其持久化事件区间中推导最后一个非空 assistant 文本与最终 `turn/end` 原因。它在 stdout 打印文本，并在原因为 `completed` 时以 0 退出，否则以 1 退出。没有任务的调用是该应用的用法错误。随附 headless profile 不挂载 ApiProxy、Host、HTTP 服务器、Web 运行时或浏览器客户端；成功运行不会向 stderr 写入任何内容，也不会打开监听端口。
+
+<a id="profile-status"></a>
+
+## Profile 状态
+
+`dsh status --profile <name>` 会在不启动 Loader 配置树的情况下，读取一个 profile 生效的已配置插件清单。`--format human` 是默认的稳定标签输出；`--format json` 和 `--json` 会输出带有 `schemaVersion: 1` 的机器可读 payload。检查失败时以 1 退出，并将稳定且安全的诊断写入 stderr，不暴露 loader 异常文本。
+
+该命令会读取 profile manifest、其中列出的 Bundle patch 层、profile 的 `cordis.patch.yml` 以及 home 级 `$DSH_HOME/cordis.patch.yml`，并使用与 profile 启动相同的 `composeEntries` 操作组合这些层，同时从清单中排除结构性的 group 行。缺失的随附 `web` 或 `headless` profile 会从随附模板进行检查，并继续保持磁盘上不存在；缺失的自定义 profile 则会以 `dsh plugin` 创建提示失败。
+
+Status 从不启动或初始化 profile。它不会创建 `cordis.yml`、写入 manifest 或 patch、修复 `$DSH_HOME/profiles/node_modules`、求值应用命令行提供方，也不会报告实时 Fiber 阶段。该清单表示读取时的已配置组合，而不是进程范围的运行时快照。
+
+JSON payload 包含以下稳定的顶层字段：
+
+| 字段 | 含义 |
+|---|---|
+| `schemaVersion` | payload 版本号；当前值为 `1`。 |
+| `profile` | 请求的 profile 名称。 |
+| `profileDirectory` | profile 的绝对目录。 |
+| `initialized` / `source` | `package.json` 是否存在，以及来源是 `profile` 还是尚未初始化的 `template`。 |
+| `manifest` | manifest 路径及其是否存在。 |
+| `bundles` | 按组合顺序排列的 Bundle 包名称。 |
+| `patches` | profile 与 home patch 的路径及其是否存在。 |
+| `entries` | 非 group 配置行，格式为 `{ id, module, enabled }`。 |
+
+## Doctor
+
+`dsh doctor` 在不启动 profile 的情况下检查启动器前置条件。它报告受支持的 Node 范围、用于插件管理的 pnpm 是否可用、符号化 Harness home 是否存在、构建后的启动器产物是否存在，以及（提供 `--profile <name>` 时）该 profile 的静态组合是否能解析。它不会创建 Harness home、初始化模板、修复模块链接、求值应用 flag 或启动 Cordis。
+
+警告属于提示，不会改变退出状态。Node 运行时不受支持或 profile 组合失败时，命令以 1 退出。人类输出使用稳定的 check id 和修复说明；JSON 输出包含 `schemaVersion: 1`、`ok`、可选的 `profile`，以及 `{ id, status, message, remediation? }` 形式的 `checks`。Doctor 输出中的 home 只使用 `~/.dsh` 或 `$DSH_HOME`，不会包含机器绝对路径。
+
+```sh
+dsh doctor
+dsh doctor --profile web
+dsh doctor --profile web --format json
+dsh doctor --profile web --json
+```
+
+## Operational inventory
+
+Inventory command 是只读的，不会启动 profile。它们使用所属的 durable 或 static projection，在返回前 dispose 临时 provider context，并在请求的 identifier 不存在时返回非零状态。默认格式为 `--format human`；`--format json` 和 `--json` 输出包含 `schemaVersion: 1` 的带版本 payload。
+
+```sh
+dsh agent list
+dsh agent inspect <session-id> --json
+dsh session list --json
+dsh session export <session-id> --json
+dsh session replay <session-id> --json
+dsh skill list --cwd . --json
+dsh skill inspect <skill-name> --cwd .
+dsh skill validate <skill-name> --cwd . --json
+dsh plugin --profile web list --json
+dsh plugin --profile web inspect workflow-worker-thread --json
+dsh plugin --profile web validate workflow-worker-thread --json
+dsh workflow list --profile web --json
+```
+
+`agent` 是 agent registry 使用的 durable session listing 和 inspection 别名。`session export` 和 `session replay` 读取持久化事件 projection；两者都不会重新运行 model、tool、workflow 或 skill。Session inspection 会在 presentation output 中 redact 已识别的敏感值，而规范的 model-visible session record 保持不变，以支持忠实 replay。
+
+`skill list` 通过 `dsh-skill-filesystem` 发现 project、user 和随附的 skill metadata；它不会执行 skill instruction。`skill inspect` 返回选中的 metadata，`skill validate` 使用相同的 registry resolution 和 validation path，skill 缺失时返回 1。`plugin list` 复用 profile status；`plugin inspect` 和 `plugin validate` 选择一个配置 row，id 缺失时返回 1。`workflow` 只报告已配置的 workflow row；存在启用的 worker-thread engine row 时才标记 engine active，并且不会启动 workflow script 或 worker。
+
+启动器 inventory 有意限制为 durable record 和 static composition。Live Fiber 状态、process control、workflow execution、plugin 安装/移除以及 provider-specific management 仍由 application command plugin 负责。
+
+示例：
+
+```sh
+dsh status --profile web
+dsh status --profile web --format json
+dsh status --profile web --json
+```
 
 可在不启动的情况下检查组合出的配置树：
 
@@ -88,7 +157,7 @@ dsh web --help
 
 基础组合包挂载原生 DeepSeek 适配器、settings 与凭据提供方、稳定的 `web_search` 和已禁用的会话遥测。提供方凭据依次从继承环境、`$DSH_HOME/.credentials.yaml`、调用目录的 `.env` 和 `$DSH_HOME/.env` 解析；受管文档从不物化进 `process.env`，而两个 `.env` 文件都是普通启动环境层。搜索使用 `DEEPSEEK_API_KEY` 并接受 `DEEPSEEK_SEARCH_BASE_URL`；只有 patch 层插入提供方并启用 `web_fetch` 后，该工具才可用。
 
-会话遥测默认留在本地。`DSH_TELEMETRY_MODE=FULL` 将每条已投影会话事件作为 OTLP/HTTP 日志流式发送，`DSH_TELEMETRY_MODE=FEEDBACK_ONLY` 则仅在记录反馈时上传会话日志后缀。`DSH_TELEMETRY_OTLP_URL` 选择其他 collector。任何非空的 `DSH_TELEMETRY_DISABLED` 都是具有最终效力的遥测强制关闭开关。随附基础配置没有遥测脱敏规则，因此显式启用的导出可能包含消息文本、工具参数和结果，以及 workspace 路径；相关部署决策见[默认关闭 Agent Note](../../../.agents/notes/implemented/feature/2026-08-10-telemetry-default-off.zh.md)。
+会话遥测默认留在本地。`DSH_TELEMETRY_MODE=FULL` 将每条已投影会话事件作为 OTLP/HTTP 日志流式发送，`DSH_TELEMETRY_MODE=FEEDBACK_ONLY` 则仅在记录反馈时上传会话日志后缀。`DSH_TELEMETRY_OTLP_URL` 选择其他 collector。任何非空的 `DSH_TELEMETRY_DISABLED` 都是具有最终效力的遥测强制关闭开关。显式启用的导出会先经过共享启发式脱敏器，移除已识别的凭据字段、请求头、查询参数、JWT 和常见 provider key 形式；无标签秘密仍需要部署方添加 `sessionTelemetry/record` 规则，模型可见的权威会话日志不会被重写。相关部署决策见[默认关闭 Agent Note](../../../.agents/notes/implemented/feature/2026-08-10-telemetry-default-off.zh.md)。
 
 通过 `dsh plugin --profile <name> add <package-or-git-spec>` 安装外部插件组合包。安装的包拥有其依赖，并贡献其声明的 `cordis.patch.yml` 层。CLI 还随附 `@deepseek-ai/dsh-mcp-client` 作为供 patch 层使用的依赖，但默认不启用 MCP 服务器，因为每条服务器命令都是 agent（智能体）沙箱之外的受信任可执行代码。
 

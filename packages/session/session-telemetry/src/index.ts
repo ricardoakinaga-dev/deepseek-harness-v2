@@ -15,6 +15,7 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
+import { isSensitiveKey, REDACTED_VALUE, redactSensitiveValue } from '@deepseek-ai/dsh-redaction'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -24,11 +25,10 @@ declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
      * Transform one outbound record before it reaches the backend. This
-     * waterfall is the Service Definition's redaction extension point. It ships NO rules
-     * of its own: the
-     * innermost `next()` passes the record through unchanged, and with no
-     * listener mounted records reach the backend as captured, so exported
-     * data is exactly as clean as the rules a deployment mounts. Listeners
+     * waterfall is the Service Definition's additional redaction extension point. The
+     * coordinator applies the shared fail-closed redactor after this waterfall,
+     * so with no listener mounted credential-bearing fields are still removed
+     * and a listener cannot reintroduce them. Listeners
      * stack by transforming `next()`'s return value; returning without
      * `next()` replaces everything beneath. Dispatched synchronously on the
      * capture hot path inside the coordinator's containment: a throwing
@@ -84,6 +84,34 @@ export interface SessionTelemetryRecord {
    * handoff.
    */
   body: unknown
+}
+
+/**
+ * Apply the mandatory shared redaction policy to one outbound record. This is
+ * exported so direct backend callers receive the same guarantee as records
+ * captured by {@link SessionTelemetryCoordinator}; the canonical session log is
+ * never modified.
+ *
+ * @param record - record about to cross an observation sink.
+ * @returns a detached record with credential-bearing fields scrubbed.
+ */
+export function redactTelemetryRecord(record: SessionTelemetryRecord): SessionTelemetryRecord {
+  const attributes: Record<string, string | number> = {}
+  for (const [key, value] of Object.entries(record.attributes)) {
+    if (isSensitiveKey(key)) {
+      attributes[key] = REDACTED_VALUE
+      continue
+    }
+    const redacted = redactSensitiveValue(value)
+    attributes[key] = typeof redacted === 'string' || typeof redacted === 'number'
+      ? redacted
+      : REDACTED_VALUE
+  }
+  return {
+    ...record,
+    attributes,
+    body: redactSensitiveValue(record.body),
+  }
 }
 
 /**

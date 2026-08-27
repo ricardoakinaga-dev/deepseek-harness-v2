@@ -35,6 +35,9 @@ const WEB_TITLES: Record<string, string> = {
 export function WebRow({ toolName, block, inspect, t }: WebRowProps) {
   const model = toolRowModel(toolName, block)
   const web = webCardModel(block)
+  const summary = 'kind' in block && block.resultView?.card === 'web' && block.resultView.kind === 'fetch'
+    ? block.resultView.url
+    : model.summary
   // Web search uses a globe; local grep/glob keep the magnifier family.
   const icon = toolName === 'web_fetch' ? <IconBrowseOutline16 size={14} /> : <IconGlobeOutline14 size={14} />
   return (
@@ -44,7 +47,7 @@ export function WebRow({ toolName, block, inspect, t }: WebRowProps) {
       toolName={toolName}
       icon={icon}
       title={WEB_TITLES[toolName] ?? model.title}
-      summary={model.summary}
+      summary={summary}
       body={null}
       output={model.output}
       errorSummary={model.errorSummary}

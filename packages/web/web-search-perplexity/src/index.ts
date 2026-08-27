@@ -26,7 +26,7 @@ export type { PerplexityRecency, PerplexitySearchProviderOptions } from './provi
 export const name = 'web-search-perplexity'
 
 /** The web seam this provider registers into. */
-export const inject = ['web']
+export const inject = ['web', 'webTransport']
 
 /** Plugin config (all optional — `apply` fills env-var and constant defaults). */
 export interface Config {
@@ -60,5 +60,6 @@ export function apply(ctx: Context, config: Config): void {
     model: config.model ?? PERPLEXITY_DEFAULT_MODEL,
     maxTokens: config.maxTokens ?? PERPLEXITY_DEFAULT_MAX_TOKENS,
     ...config.searchRecency !== undefined ? { searchRecency: config.searchRecency } : {},
+    webTransport: ctx.webTransport,
   }))
 }

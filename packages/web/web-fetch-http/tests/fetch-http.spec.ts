@@ -1,12 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { AddressInfo } from 'node:net'
+import type { LookupAddress } from 'node:dns'
 import { Context } from '@deepseek-ai/cordis'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import { HttpFetchProvider, LOCAL_FETCH_PROVIDER_ID } from '@deepseek-ai/dsh-web-fetch-http'
 import type { HttpFetchLimits } from '@deepseek-ai/dsh-web-fetch-http'
 import * as fetchPlugin from '@deepseek-ai/dsh-web-fetch-http'
-import { classifyContentType, decoderForCharset, isSameOrigin, parseCharset, validateFetchUrl } from '../src/policy.ts'
+import { createHttpFetchProviderForTests } from '../src/provider.ts'
+import type { HttpFetchAuditEvent, HttpFetchProviderOptions, HttpFetchTransportRequest } from '../src/provider.ts'
+import {
+  classifyContentType,
+  decoderForCharset,
+  isAllowedPeerAddress,
+  isSameOrigin,
+  parseCharset,
+  resolveEgressPolicy,
+  validateFetchUrl,
+  validateResolvedAddresses,
+} from '../src/policy.ts'
 
 const limits: HttpFetchLimits = {
   maxUrlLength: 2048,
@@ -16,6 +28,9 @@ const limits: HttpFetchLimits = {
   maxRedirects: 5,
   userAgent: 'test-agent/1.0',
 }
+
+const FIXTURE_HOST = 'fixture.test'
+const FIXTURE_ADDRESS = '93.184.216.34'
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void
 
@@ -28,7 +43,7 @@ beforeEach(async () => {
   server = createServer((req, res) => { handler(req, res) })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const { port } = server.address() as AddressInfo
-  base = `http://127.0.0.1:${port}`
+  base = `http://${FIXTURE_HOST}:${port}`
 })
 
 afterEach(async () => {
@@ -37,7 +52,24 @@ afterEach(async () => {
 })
 
 function provider(overrides: Partial<HttpFetchLimits> = {}): HttpFetchProvider {
-  return new HttpFetchProvider({ ...limits, ...overrides })
+  return createHttpFetchProviderForTests({ ...limits, ...overrides }, fixtureOptions())
+}
+
+function fixtureOptions(overrides: Partial<HttpFetchProviderOptions> = {}): HttpFetchProviderOptions {
+  return {
+    resolveHost: async (hostname): Promise<readonly LookupAddress[]> => [{
+      address: hostname === FIXTURE_HOST ? FIXTURE_ADDRESS : '93.184.216.35',
+      family: 4,
+    }],
+    transport: {
+      request: async ({ url, headers, signal }: HttpFetchTransportRequest): Promise<Response> => {
+        const local = new URL(url)
+        local.hostname = '127.0.0.1'
+        return await fetch(local, { method: 'GET', redirect: 'manual', headers, signal })
+      },
+    },
+    ...overrides,
+  }
 }
 
 describe('policy helpers', () => {
@@ -47,6 +79,61 @@ describe('policy helpers', () => {
     expect(() => validateFetchUrl('not a url', 2048)).toThrow(expect.objectContaining({ code: 'WEB_INVALID_URL' }))
     expect(() => validateFetchUrl('https://user:pass@example.com', 2048)).toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
     expect(() => validateFetchUrl(`https://example.com/${'a'.repeat(3000)}`, 2048)).toThrow(expect.objectContaining({ code: 'WEB_INVALID_URL' }))
+  })
+
+  it.each([
+    'http://localhost/',
+    'http://127.0.0.1/',
+    'http://10.0.0.1/',
+    'http://169.254.169.254/',
+    'http://168.63.129.16/',
+    'http://100.100.100.200/',
+    'http://224.0.0.1/',
+    'http://0.0.0.0/',
+    'http://[::1]/',
+    'http://[::]/',
+    'http://[fc00::1]/',
+    'http://[fd00:ec2::254]/',
+    'http://[fe80::1]/',
+    'http://[ff02::1]/',
+    'http://[::ffff:127.0.0.1]/',
+    'http://[2001:db8::1]/',
+    'http://2130706433/',
+    'http://0x7f000001/',
+    'http://0177.0.0.1/',
+  ])('blocks known local, special, metadata, mapped, and encoded-IP URL %s', (url) => {
+    expect(() => validateFetchUrl(url, 2048)).toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
+  })
+
+  it('does not expose URL credentials or query values in validation errors', () => {
+    const error = (() => {
+      try {
+        validateFetchUrl('http://user:pass@fixture.test/path?token=secret-value', 2048)
+        return undefined
+      } catch (value: unknown) {
+        return value as Error
+      }
+    })()
+    expect(error?.message).toBe('credentials in URLs are not allowed')
+    expect(error?.message).not.toContain('secret-value')
+    expect(error?.message).not.toContain('user')
+  })
+
+  it('rejects every special address in a resolver answer, including mixed answers', () => {
+    expect(() => validateResolvedAddresses([
+      { address: FIXTURE_ADDRESS, family: 4 },
+      { address: '192.168.1.1', family: 4 },
+    ])).toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
+    expect(() => validateResolvedAddresses([{ address: 'not-an-ip', family: 4 }]))
+      .toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
+  })
+
+  it('checks the connected peer against the pinned public address', () => {
+    const expected = { address: FIXTURE_ADDRESS, family: 4 as const }
+    expect(isAllowedPeerAddress(expected, FIXTURE_ADDRESS)).toBe(true)
+    expect(isAllowedPeerAddress(expected, `::ffff:${FIXTURE_ADDRESS}`)).toBe(true)
+    expect(isAllowedPeerAddress(expected, '127.0.0.1')).toBe(false)
+    expect(isAllowedPeerAddress(expected, '93.184.216.35')).toBe(false)
   })
 
   it('classifies content types', () => {
@@ -79,6 +166,33 @@ describe('policy helpers', () => {
 })
 
 describe('HttpFetchProvider success', () => {
+  it('emits structured audit facts without URL query values', async () => {
+    const events: HttpFetchAuditEvent[] = []
+    const audited = createHttpFetchProviderForTests(limits, fixtureOptions({ audit: event => events.push(event) }))
+    const result = await audited.fetch({ url: `${base}/?token=fixture-secret#fragment-secret` })
+    expect(result.statusCode).toBe(200)
+    expect(events.map(event => event.phase)).toEqual(['start', 'destination', 'complete'])
+    expect(events[0]).toMatchObject({
+      phase: 'start', decision: 'allow', url: `${base}/?token=REDACTED#REDACTED`,
+    })
+    expect(events[1]).toMatchObject({
+      phase: 'destination', decision: 'allow', hostname: FIXTURE_HOST,
+      resolvedAddresses: [FIXTURE_ADDRESS],
+    })
+    expect(events[2]).toMatchObject({ phase: 'complete', statusCode: 200, responseBytes: 7 })
+    expect(JSON.stringify(events)).not.toContain('fixture-secret')
+    expect(JSON.stringify(events)).not.toContain('fragment-secret')
+  })
+
+  it('keeps retrieval successful when an audit sink throws', async () => {
+    const audited = createHttpFetchProviderForTests(limits, fixtureOptions({
+      audit: () => { throw new Error('audit sink unavailable') },
+    }))
+    await expect(audited.fetch({ url: base })).resolves.toMatchObject({
+      body: { content: 'default' },
+    })
+  })
+
   it('fetches a text body', async () => {
     handler = (_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('hello world') }
     const result = await provider().fetch({ url: base })
@@ -175,15 +289,30 @@ describe('HttpFetchProvider redirects', () => {
       if (req.url === '/start') { res.writeHead(302, { location: '/end' }); res.end() }
       else { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('arrived') }
     }
-    const result = await provider().fetch({ url: `${base}/start` })
+    const events: HttpFetchAuditEvent[] = []
+    const result = await createHttpFetchProviderForTests(limits, fixtureOptions({ audit: event => events.push(event) }))
+      .fetch({ url: `${base}/start` })
     expect(result.body.content).toBe('arrived')
     expect(result.url).toBe(`${base}/end`)
+    expect(events.find(event => event.phase === 'redirect')).toMatchObject({
+      phase: 'redirect',
+      decision: 'allow',
+      hostname: FIXTURE_HOST,
+      resolvedAddresses: [FIXTURE_ADDRESS],
+      sourceUrl: `${base}/start`,
+      targetUrl: `${base}/end`,
+      redirectHop: 1,
+      redirectStatusCode: 302,
+      url: `${base}/end`,
+    })
   })
 
   it('blocks a cross-origin redirect with WEB_REDIRECT_BLOCKED', async () => {
-    handler = (_req, res) => { res.writeHead(302, { location: 'https://example.com/' }); res.end() }
+    let requests = 0
+    handler = (_req, res) => { requests++; res.writeHead(302, { location: 'https://example.com/' }); res.end() }
     await expect(provider().fetch({ url: base }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_REDIRECT_BLOCKED' }))
+    expect(requests).toBe(1)
   })
 
   it('re-validates a redirect target, rejecting same-origin credentials in the Location', async () => {
@@ -271,9 +400,93 @@ describe('HttpFetchProvider redirects', () => {
     const result = await provider().fetch({ url: `${base}/a` })
     expect(result.body.content).toBe('landed')
   })
+
+  it('re-resolves a same-origin redirect and blocks a DNS-rebound private answer', async () => {
+    let requests = 0
+    handler = (req, res) => {
+      requests++
+      if (req.url === '/start') { res.writeHead(302, { location: '/end' }); res.end() }
+      else { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('should not arrive') }
+    }
+    const resolveHost = vi.fn<NonNullable<HttpFetchProviderOptions['resolveHost']>>()
+      .mockResolvedValueOnce([{ address: FIXTURE_ADDRESS, family: 4 }])
+      .mockResolvedValueOnce([{ address: '127.0.0.1', family: 4 }])
+    const fixtureTransport = fixtureOptions().transport!
+    const transport = { request: vi.fn((options: HttpFetchTransportRequest) => fixtureTransport.request(options)) }
+    await expect(createHttpFetchProviderForTests(limits, { resolveHost, transport }).fetch({ url: `${base}/start` }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
+    expect(resolveHost).toHaveBeenCalledTimes(2)
+    expect(transport.request).toHaveBeenCalledTimes(1)
+    expect(requests).toBe(1)
+  })
 })
 
 describe('HttpFetchProvider invalid URLs and abort', () => {
+  it('applies the configured egress policy before invoking the transport', async () => {
+    const transport = { request: vi.fn(async () => new Response('unexpected', { headers: { 'content-type': 'text/plain' } })) }
+    const resolveHost = vi.fn(async (): Promise<readonly LookupAddress[]> => [{ address: FIXTURE_ADDRESS, family: 4 }])
+    const blocked = createHttpFetchProviderForTests({
+      ...limits,
+      egressPolicy: resolveEgressPolicy({ blockedCidrs: ['93.184.216.0/24'] }),
+    }, { resolveHost, transport })
+    await expect(blocked.fetch({ url: `http://${FIXTURE_HOST}/` }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
+    expect(resolveHost).toHaveBeenCalledTimes(1)
+    expect(transport.request).not.toHaveBeenCalled()
+  })
+
+  it('supports an explicitly enabled private range without enabling metadata', async () => {
+    const transport = { request: vi.fn(async () => new Response('private', { headers: { 'content-type': 'text/plain' } })) }
+    const privateProvider = createHttpFetchProviderForTests({
+      ...limits,
+      egressPolicy: resolveEgressPolicy({ allowPrivateNetworks: true }),
+    }, {
+      resolveHost: async (): Promise<readonly LookupAddress[]> => [{ address: '192.168.1.10', family: 4 }],
+      transport,
+    })
+    await expect(privateProvider.fetch({ url: 'http://private.test/' })).resolves.toMatchObject({
+      body: { content: 'private' },
+    })
+    expect(transport.request).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects a literal private URL before resolver, transport, or loopback handler access', async () => {
+    let requests = 0
+    handler = (_req, res) => { requests++; res.writeHead(200, { 'content-type': 'text/plain' }); res.end('unexpected') }
+    const resolveHost = vi.fn(async (): Promise<readonly LookupAddress[]> => [{ address: FIXTURE_ADDRESS, family: 4 }])
+    const transport = { request: vi.fn(async () => new Response('unexpected', { headers: { 'content-type': 'text/plain' } })) }
+    await expect(createHttpFetchProviderForTests(limits, { resolveHost, transport }).fetch({ url: 'http://127.0.0.1/' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
+    expect(resolveHost).not.toHaveBeenCalled()
+    expect(transport.request).not.toHaveBeenCalled()
+    expect(requests).toBe(0)
+  })
+
+  it('fails before the transport or loopback handler for blocked destinations', async () => {
+    let requests = 0
+    handler = (_req, res) => { requests++; res.writeHead(200, { 'content-type': 'text/plain' }); res.end('unexpected') }
+    const transport = { request: vi.fn(async () => new Response('unexpected', { headers: { 'content-type': 'text/plain' } })) }
+    const resolveHost = vi.fn(async (): Promise<readonly LookupAddress[]> => [{ address: '127.0.0.1', family: 4 }])
+    const blocked = createHttpFetchProviderForTests(limits, { resolveHost, transport })
+    await expect(blocked.fetch({ url: 'http://private.test/' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
+    expect(resolveHost).toHaveBeenCalledTimes(1)
+    expect(transport.request).not.toHaveBeenCalled()
+    expect(requests).toBe(0)
+  })
+
+  it('fails closed on a mixed public/private hostname answer without contacting the transport', async () => {
+    const transport = { request: vi.fn(async () => new Response('unexpected', { headers: { 'content-type': 'text/plain' } })) }
+    const resolveHost = vi.fn(async (): Promise<readonly LookupAddress[]> => [
+      { address: FIXTURE_ADDRESS, family: 4 },
+      { address: '10.0.0.1', family: 4 },
+    ])
+    const blocked = createHttpFetchProviderForTests(limits, { resolveHost, transport })
+    await expect(blocked.fetch({ url: 'http://mixed.test/' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
+    expect(transport.request).not.toHaveBeenCalled()
+  })
+
   it('rejects a non-http scheme before any network access', async () => {
     await expect(provider().fetch({ url: 'ftp://example.com' }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_INVALID_URL' }))
@@ -320,8 +533,8 @@ describe('HttpFetchProvider invalid URLs and abort', () => {
   })
 
   it('maps a connection failure to WEB_PROVIDER_ERROR', async () => {
-    // Port 1 on loopback is not listening: a real connection failure (not abort).
-    await expect(provider().fetch({ url: 'http://127.0.0.1:1/' }))
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('synthetic connection failure') }))
+    await expect(provider().fetch({ url: `${base}/` }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
   })
 
@@ -345,7 +558,7 @@ describe('HttpFetchProvider body cancellation on error paths', () => {
   it('cancels the body when a cross-origin redirect is blocked', async () => {
     const { response, cancelled } = fakeResponse({ status: 302, headers: {}, location: 'https://elsewhere.test/' })
     vi.stubGlobal('fetch', vi.fn(async () => response))
-    await expect(provider().fetch({ url: 'http://127.0.0.1:9/' }))
+    await expect(provider().fetch({ url: `${base}/` }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_REDIRECT_BLOCKED' }))
     expect(cancelled()).toBe(true)
   })
@@ -353,7 +566,7 @@ describe('HttpFetchProvider body cancellation on error paths', () => {
   it('cancels the body when an unsupported charset is rejected', async () => {
     const { response, cancelled } = fakeResponse({ status: 200, headers: { 'content-type': 'text/plain; charset=not-a-charset' } })
     vi.stubGlobal('fetch', vi.fn(async () => response))
-    await expect(provider().fetch({ url: 'http://127.0.0.1:9/' }))
+    await expect(provider().fetch({ url: `${base}/` }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_UNSUPPORTED_CONTENT_TYPE' }))
     expect(cancelled()).toBe(true)
   })
@@ -361,7 +574,7 @@ describe('HttpFetchProvider body cancellation on error paths', () => {
   it('cancels the body when a redirect has no Location header', async () => {
     const { response, cancelled } = fakeResponse({ status: 302, headers: {} })
     vi.stubGlobal('fetch', vi.fn(async () => response))
-    await expect(provider().fetch({ url: 'http://127.0.0.1:9/' }))
+    await expect(provider().fetch({ url: `${base}/` }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR' }))
     expect(cancelled()).toBe(true)
   })
@@ -372,11 +585,22 @@ describe('web-fetch-http plugin registration', () => {
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { fetchProvider: LOCAL_FETCH_PROVIDER_ID })
     const fiber = await ctx.plugin(fetchPlugin, {})
-    await expect(ctx.web.fetch({ url: `${base}/` }))
-      .resolves.toMatchObject({ statusCode: 200 })
+    await expect(ctx.web.fetch({ url: 'ftp://example.com/' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_INVALID_URL' }))
     await fiber.dispose()
     await expect(ctx.web.fetch({ url: `${base}/` }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_CONFIGURED_MISSING' }))
+  })
+
+  it('registers the authenticated transport with the same observational audit sink', async () => {
+    const ctx = new Context()
+    await ctx.plugin(WebRuntime, { fetchProvider: LOCAL_FETCH_PROVIDER_ID })
+    const fiber = await ctx.plugin(fetchPlugin, {})
+    const transport = ctx.get('webTransport')
+    expect(transport).toBeDefined()
+    await expect(transport!.request({ url: 'http://127.0.0.1/', method: 'GET', headers: {} }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
+    await fiber.dispose()
   })
 
   it('has no default export (namespace plugin export shape)', () => {
@@ -422,8 +646,8 @@ describe('web-fetch-http plugin registration', () => {
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { fetchProvider: LOCAL_FETCH_PROVIDER_ID })
     const fiber = await ctx.plugin(fetchPlugin, { maxRedirects: 0 })
-    await expect(ctx.web.fetch({ url: `${base}/` }))
-      .resolves.toMatchObject({ statusCode: 200 })
+    await expect(ctx.web.fetch({ url: 'http://127.0.0.1/' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
     await fiber.dispose()
   })
 })

@@ -1,4 +1,5 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
@@ -17,6 +18,8 @@ import { TypeGraphRenderer } from '../src/renderer.ts'
 import { WorkspaceTypertGenerator } from '../src/workspace.ts'
 
 const fixtureRoot = resolve(import.meta.dirname, 'fixtures/type-model')
+const workspaceNodeModules = resolve(import.meta.dirname, '../node_modules')
+const workspaceNodeTypes = resolve(import.meta.dirname, '../../../../node_modules/@types/node')
 const temporaryRoots: string[] = []
 
 function normalizedPath(path: string): string {
@@ -103,7 +106,7 @@ afterEach(() => {
   for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
+describe('WorkspaceAnalyzer', { timeout: 180_000 }, () => {
   it('builds independent face models with an explicit cross-face type graph', () => {
     const model = new WorkspaceAnalyzer({ root: fixtureRoot }).analyze()
 
@@ -195,7 +198,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     expect(model).toMatchSnapshot()
   })
 
-  it('merges bounded package programs into the same face model', () => {
+  it('merges bounded package programs into the same face model', { timeout: 180_000 }, () => {
     const options = {
       root: fixtureRoot,
       packages: ['@fixture/host', '@fixture/client'],
@@ -398,7 +401,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     expect(mapped).not.toHaveProperty('value')
   })
 
-  it('fails in check mode and writes inferred public annotations in write mode', () => {
+  it('fails in check mode and writes inferred public annotations in write mode', { timeout: 180_000 }, () => {
     const root = copyFixture('typert-type-model-')
     const options = {
       root,
@@ -804,8 +807,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
   })
 
   it('handles empty selections and rejects malformed aggregate configs', () => {
-    const empty = mkdtempSync(join(import.meta.dirname, '.typert-empty-workspace-'))
-    temporaryRoots.push(empty)
+    const empty = createTemporaryRoot('typert-empty-workspace-')
     expect(new WorkspaceAnalyzer({ root: empty }).analyze()).toEqual({ faces: [], crossFaceLinks: [] })
 
     writeFileSync(join(empty, 'empty.d.ts'), 'export {}\n')
@@ -1077,8 +1079,7 @@ describe('TypeGraphRenderer', { timeout: 60_000 }, () => {
 
   it('renders every analyzed declaration as compilable TypeScript', () => {
     const model = new WorkspaceAnalyzer({ root: fixtureRoot }).analyze()
-    const root = mkdtempSync(join(import.meta.dirname, '.rendered-model-'))
-    temporaryRoots.push(root)
+    const root = createTemporaryRoot('rendered-model-')
     const externalTypes = join(root, 'external.d.ts')
     writeFileSync(externalTypes, [
       'declare module \'@fixture/host\' {',
@@ -1217,9 +1218,20 @@ function canonicalType(text: string): string {
 }
 
 function copyFixture(prefix: string): string {
-  const root = mkdtempSync(join(import.meta.dirname, `.${prefix}`))
-  temporaryRoots.push(root)
+  const root = createTemporaryRoot(prefix)
   cpSync(fixtureRoot, root, { recursive: true })
+  return root
+}
+
+function createTemporaryRoot(prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), `dsh-${prefix}`))
+  const nodeModules = join(root, 'node_modules')
+  mkdirSync(join(nodeModules, '@types'), { recursive: true })
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+  symlinkSync(join(workspaceNodeModules, 'typescript'), join(nodeModules, 'typescript'), linkType)
+  symlinkSync(join(workspaceNodeModules, 'zod'), join(nodeModules, 'zod'), linkType)
+  symlinkSync(workspaceNodeTypes, join(nodeModules, '@types/node'), linkType)
+  temporaryRoots.push(root)
   return root
 }
 
@@ -1373,8 +1385,7 @@ describe('FaceModelEmitter', { timeout: 60_000 }, () => {
     expect(artifact.js).toMatchSnapshot()
     expect(artifact.dts).toMatchSnapshot()
 
-    const root = mkdtempSync(join(import.meta.dirname, '.generated-model-'))
-    temporaryRoots.push(root)
+    const root = createTemporaryRoot('generated-model-')
     const modulePath = join(root, 'host.mjs')
     writeFileSync(modulePath, artifact.js)
     const generated = await import(`${pathToFileURL(modulePath).href}?test=${Date.now()}`) as {

@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { WEB_SEARCH_MAX_RESULTS } from '@deepseek-ai/dsh-tool-web'
+import type { WebTransport } from '@deepseek-ai/dsh-web-transport'
 import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden, fixtureUserPrompts,
   launchWebScaffold, recordFixture, watchConsole, webSnapshotMode, type WebScaffold,
@@ -133,6 +134,27 @@ async function startSearchServer(captured: CapturedSearchRequest[]): Promise<{ s
   return { server, baseURL: `http://127.0.0.1:${address.port}` }
 }
 
+/** Route this scenario's synthetic public endpoint to its loopback test server. */
+function localSearchTransport(baseURL: string): WebTransport {
+  return {
+    request: async (input, signal) => {
+      const requested = new URL(input.url)
+      const expected = new URL(baseURL)
+      if (requested.origin !== expected.origin) {
+        throw new Error(`web search e2e transport rejected unexpected origin ${requested.origin}`)
+      }
+      requested.hostname = '127.0.0.1'
+      return await fetch(requested, {
+        method: input.method,
+        headers: input.headers,
+        ...input.body === undefined ? {} : { body: input.body },
+        redirect: 'manual',
+        ...signal === undefined ? {} : { signal },
+      })
+    },
+  }
+}
+
 describe('web e2e: shipped default web search', () => {
   let scaffold: WebScaffold
   let browser: Browser
@@ -152,6 +174,7 @@ describe('web e2e: shipped default web search', () => {
         baseURL: search.baseURL,
         apiKeyEnv: SEARCH_CREDENTIAL_REF,
       },
+      webTransport: localSearchTransport(search.baseURL),
       ...(MODE === 'record' ? {} : { replayFixture: FIXTURE, paceMs: 15 }),
     })
     await scaffold.ctx.credentials.set(SEARCH_CREDENTIAL_REF, SEARCH_CREDENTIAL)

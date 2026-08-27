@@ -4,13 +4,15 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { execa } from 'execa'
 import { describe, expect, it } from 'vitest'
-import { LOADER_SMOKE_TEST_TIMEOUT_MS, resolveExampleLaunch } from '@deepseek-ai/dsh-loader-smoke'
+import { resolveExampleLaunch } from '@deepseek-ai/dsh-loader-smoke'
 
 const dshBinScript = fileURLToPath(new URL('../src/bin.ts', import.meta.url))
 const tsconfigPath = fileURLToPath(new URL('../../../tsconfig.json', import.meta.url))
 const neverDisposePlugin = pathToFileURL(
   fileURLToPath(new URL('./fixtures/never-dispose.mjs', import.meta.url)),
 ).href
+const HEADLESS_PTY_TIMEOUT_MS = 60_000
+const HEADLESS_SHUTDOWN_TEST_TIMEOUT_MS = HEADLESS_PTY_TIMEOUT_MS + 15_000
 
 const POSIX_HEADLESS_PTY_DRIVER = String.raw`
 import errno, json, os, pty, select, signal, sys, time
@@ -93,7 +95,9 @@ async function runHeadlessPtySmoke(): Promise<string> {
         DSH_TEST_SHUTDOWN_ARM_FILE: join(cwd, 'shutdown-armed'),
       },
     })
-    const timeoutMs = 15_000
+    // The PTY path boots the complete source-mode profile. Give it a bounded
+    // budget that remains usable when the host is contended.
+    const timeoutMs = HEADLESS_PTY_TIMEOUT_MS
     const result = await execa('python3', [
       '-c',
       POSIX_HEADLESS_PTY_DRIVER,
@@ -127,5 +131,5 @@ describe.skipIf(process.platform === 'win32')('headless process shutdown (real L
     expect(output).not.toContain('dsh: observing at ')
     expect(output).toContain('dsh-test: never-dispose ready')
     expect(output).toContain('dsh-test: never-dispose started')
-  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+  }, HEADLESS_SHUTDOWN_TEST_TIMEOUT_MS)
 })

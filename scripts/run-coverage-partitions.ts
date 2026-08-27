@@ -2,8 +2,10 @@
 import { resolve } from 'node:path'
 import {
   COVERAGE_PARTITIONS_ENV,
+  COVERAGE_COORDINATOR_TIMEOUT_ENV,
   COVERAGE_TEST_TIMEOUT_ENV,
   CoveragePartitionCoordinator,
+  coverageCoordinatorTimeoutMs,
   coverageTestTimeoutArgs,
   forwardedCoverageArgs,
   parseCoveragePartitionCount,
@@ -22,6 +24,7 @@ const coordinator = new CoveragePartitionCoordinator({
   root: resolve(import.meta.dirname, '..'),
   partitions,
   pnpmEntrypoint,
+  timeoutMs: coverageCoordinatorTimeoutMs(process.env[COVERAGE_COORDINATOR_TIMEOUT_ENV]),
   vitestArgs: [
     ...coverageTestTimeoutArgs(process.env[COVERAGE_TEST_TIMEOUT_ENV]),
     ...forwardedCoverageArgs(process.argv.slice(2)),

@@ -130,7 +130,7 @@ Selection never depends on registration, config, or HMR order: a capability has 
 
 ## The service
 
-`WebRuntime` registers search and fetch providers, rejects duplicate ids with `WEB_DUPLICATE_PROVIDER`, and resolves providers at execution time with structured selection errors. The local fetch backend accepts only HTTP(S), rejects credentials, caps redirects, bytes, characters, and time, revalidates every same-origin redirect hop, and decodes the body; the tool owns presentation. The local backend does not block private-network targets; do not enable `web_fetch` where it can reach sensitive internal ones.
+`WebRuntime` registers search and fetch providers, rejects duplicate ids with `WEB_DUPLICATE_PROVIDER`, and resolves providers at execution time with structured selection errors. The local fetch backend accepts only HTTP(S), rejects credentials, applies its resolved egress policy after complete DNS resolution, pins and checks the connected peer, caps redirects, bytes, characters, and time, revalidates every same-origin redirect hop, and decodes the body; the tool owns presentation. Credentialed search providers use the same `ctx.webTransport` capability, which applies the DNS/egress/peer/timeout/byte policy and rejects redirects before an API adapter can follow them. Search and fetch display projections redact URL query and fragment values before model text, persisted presentation metadata, or UI links use them.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -197,4 +197,22 @@ async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchRes
 ```
 
 Source: [`packages/web/web/src/index.ts`](../../packages/web/web/src/index.ts)
+
+<a id="ctxwebtransport--webtransport"></a>
+
+### `ctx.webTransport` — `WebTransport`
+
+Transport capability. A request must be validated, bounded, and complete before this promise resolves; a redirect response is an error for credential-bearing calls and is never followed automatically.
+
+```ts cordis-catalog
+/**
+ * Execute one request through the mounted egress policy.
+ * @param input - bounded request fields and provider-owned headers.
+ * @param signal - optional cancellation signal for the request.
+ * @returns the complete response returned by the transport.
+ */
+request(input: WebTransportRequest, signal?: AbortSignal): Promise<Response>
+```
+
+Source: [`packages/web/web-transport/src/index.ts`](../../packages/web/web-transport/src/index.ts)
 <!-- END GENERATED cordis-surface -->

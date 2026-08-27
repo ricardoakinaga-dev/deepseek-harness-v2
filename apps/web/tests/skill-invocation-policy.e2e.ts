@@ -34,7 +34,7 @@ const SKILLS: readonly SeedSkill[] = [
   {
     name: 'policy-shared',
     description: 'Available to both model and user invocation',
-    frontmatter: '',
+    frontmatter: 'disable-model-invocation: off\n',
   },
   {
     name: 'policy-model-only',

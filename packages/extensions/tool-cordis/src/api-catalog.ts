@@ -2116,6 +2116,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the definition the scope resolves, or undefined when none is visible.',
       },
       {
+        signature: 'logArguments(name: string, args: unknown, rawArguments: string, scope?: ScopeKey): string',
+        description: 'Project one model call\'s arguments for durable session and replay records. Execution keeps the caller\'s original arguments. A tool without an explicit projector is passed through the shared structural redactor. An unregistered name fails closed because its argument schema is unknown. A projector\'s JSON output is redacted again, so it cannot accidentally reintroduce a secret.',
+        parameters: [{ name: 'name', description: 'the tool name as registered.' }, { name: 'args', description: 'parsed arguments, or the raw text when parsing failed.' }, { name: 'rawArguments', description: 'the exact argument text emitted by the model.' }, { name: 'scope', description: 'the viewing scope whose effective definition executed.' }],
+        returns: 'a JSON object string safe for durable logging; an unmodified raw object is retained when the shared redactor proves it contains no secret.',
+      },
+      {
         signature: 'schemas(scope?: ScopeKey): ToolSchema[]',
         description: 'Project visible definitions onto the allowlisted model-facing schema fields, excluding execution and presentation callbacks.',
         parameters: [{ name: 'scope', description: 'the viewing scope (the agent); omitted = the global view.' }],
@@ -2296,6 +2302,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Render one index.html body: the structured injection table first, then the raw `tapIndex` transforms over the result.',
         parameters: [{ name: 'html', description: 'the raw index.html body.' }],
         returns: 'the transformed body.',
+      },
+    ],
+  },
+  {
+    key: 'webTransport',
+    summary: 'Transport capability.',
+    description: 'Transport capability. A request must be validated, bounded, and complete before this promise resolves; a redirect response is an error for credential-bearing calls and is never followed automatically.',
+    methods: [
+      {
+        signature: 'request(input: WebTransportRequest, signal?: AbortSignal): Promise<Response>',
+        description: 'Execute one request through the mounted egress policy.',
+        parameters: [{ name: 'input', description: 'bounded request fields and provider-owned headers.' }, { name: 'signal', description: 'optional cancellation signal for the request.' }],
+        returns: 'the complete response returned by the transport.',
       },
     ],
   },
@@ -2626,7 +2645,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
     mode: 'waterfall',
     signature: '\'session-telemetry/record\'(record: SessionTelemetryRecord, next: () => SessionTelemetryRecord): SessionTelemetryRecord',
     summary: 'Transform one outbound record before it reaches the backend.',
-    description: 'Transform one outbound record before it reaches the backend. This waterfall is the Service Definition\'s redaction extension point. It ships NO rules of its own: the innermost `next()` passes the record through unchanged, and with no listener mounted records reach the backend as captured, so exported data is exactly as clean as the rules a deployment mounts. Listeners stack by transforming `next()`\'s return value; returning without `next()` replaces everything beneath. Dispatched synchronously on the capture hot path inside the coordinator\'s containment: a throwing listener withholds that one record (fail-closed) and never reaches the agent loop. Live capture dispatches at append time; on-demand capture dispatches while reading the canonical log. Redaction applies to the exported copy only; the canonical session log is never rewritten.',
+    description: 'Transform one outbound record before it reaches the backend. This waterfall is the Service Definition\'s additional redaction extension point. The coordinator applies the shared fail-closed redactor after this waterfall, so with no listener mounted credential-bearing fields are still removed and a listener cannot reintroduce them. Listeners stack by transforming `next()`\'s return value; returning without `next()` replaces everything beneath. Dispatched synchronously on the capture hot path inside the coordinator\'s containment: a throwing listener withholds that one record (fail-closed) and never reaches the agent loop. Live capture dispatches at append time; on-demand capture dispatches while reading the canonical log. Redaction applies to the exported copy only; the canonical session log is never rewritten.',
     parameters: [{ name: 'record', description: 'the candidate record, already the coordinator\'s own deep copy; listeners return a (possibly new) record and must not mutate it.' }],
   },
   {
@@ -3336,6 +3355,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'EpochHeader',
     declaration: 'export interface EpochHeader {\n    config: LlmCallConfig;\n    adapterDefaults?: LlmCallConfigAdapterDefaults;\n    system?: string;\n    tools?: ToolSchema[];\n}',
+  },
+  {
+    name: 'ExtensionCapability',
+    declaration: 'export type ExtensionCapability = \'tool\' | \'llm\' | \'fs\' | \'shell\' | \'subprocess\' | \'web\' | \'credentials\' | \'session\' | \'skill\' | \'instructions\';',
+  },
+  {
+    name: 'ExtensionIsolation',
+    declaration: 'export type ExtensionIsolation = \'in-process\' | \'process\' | \'data-only\';',
+  },
+  {
+    name: 'ExtensionPermission',
+    declaration: 'export type ExtensionPermission = \'fs.read\' | \'fs.write\' | \'shell.exec\' | \'process.spawn\' | \'network.connect\' | \'credentials.read\' | \'session.write\';',
+  },
+  {
+    name: 'ExtensionTrust',
+    declaration: 'export type ExtensionTrust = \'system\' | \'user\' | \'untrusted\';',
   },
   {
     name: 'FileDiff',
@@ -4410,12 +4445,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SkillResourceBase = {\n    readonly kind: \'directory\';\n    readonly path: string;\n} | {\n    readonly kind: \'url\';\n    readonly url: string;\n} | {\n    readonly kind: \'opaque\';\n    readonly description: string;\n};',
   },
   {
+    name: 'SkillSecurityMetadata',
+    declaration: 'export interface SkillSecurityMetadata {\n    readonly schema: 1;\n    readonly integrity: {\n        readonly algorithm: \'sha256\';\n        readonly scope: \'skill-directory\';\n    };\n    readonly trust: ExtensionTrust;\n    readonly isolation: Extract<ExtensionIsolation, \'data-only\'>;\n    readonly capabilities: readonly ExtensionCapability[];\n    readonly permissions: readonly ExtensionPermission[];\n    readonly conflicts: readonly string[];\n    readonly digest?: string;\n}',
+  },
+  {
     name: 'SkillSource',
     declaration: 'export type SkillSource = \'project-dsh\' | \'project-agents\' | \'runtime\' | \'user-dsh\' | \'user-agents\' | \'custom\' | \'bundled\' | (string & {});',
   },
   {
     name: 'SkillSummary',
-    declaration: 'export interface SkillSummary {\n    readonly name: string;\n    readonly description: string;\n    readonly whenToUse?: string;\n    readonly invocation: SkillInvocationPolicy;\n    readonly source: SkillSource;\n    readonly provider: string;\n    readonly resourceBase?: SkillResourceBase;\n}',
+    declaration: 'export interface SkillSummary {\n    readonly name: string;\n    readonly description: string;\n    readonly whenToUse?: string;\n    readonly invocation: SkillInvocationPolicy;\n    readonly source: SkillSource;\n    readonly provider: string;\n    readonly resourceBase?: SkillResourceBase;\n    readonly security?: SkillSecurityMetadata;\n}',
   },
   {
     name: 'SkillViewOptions',
@@ -4755,7 +4794,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolDefinition',
-    declaration: 'export interface ToolDefinition extends ToolSchema {\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}',
+    declaration: 'export interface ToolDefinition extends ToolSchema {\n    readonly output: ToolOutputDefinition;\n    logArguments?(args: unknown, rawArguments: string): string;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}',
   },
   {
     name: 'ToolDispatchExecution',
@@ -4843,7 +4882,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolRuntime',
-    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode): () => void;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n}',
+    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode): () => void;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    logArguments(name: string, args: unknown, rawArguments: string, scope?: ScopeKey): string;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n}',
   },
   {
     name: 'ToolRuntimeScheduler',
@@ -5000,6 +5039,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WebSource',
     declaration: 'export interface WebSource {\n    url: string;\n    title?: string;\n    snippet?: string;\n    publishedAt?: string;\n}',
+  },
+  {
+    name: 'WebTransportRequest',
+    declaration: 'export interface WebTransportRequest {\n    readonly url: string;\n    readonly method: \'GET\' | \'POST\';\n    readonly headers: Readonly<Record<string, string>>;\n    readonly body?: string;\n}',
   },
   {
     name: 'WebUpgradeRoute',

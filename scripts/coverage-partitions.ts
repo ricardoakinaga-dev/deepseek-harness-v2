@@ -13,6 +13,12 @@ export const COVERAGE_PARTITION_MODE_ENV = 'DSH_COVERAGE_PARTITION_MODE'
 /** Environment variable overriding instrumented test and polling timeouts. */
 export const COVERAGE_TEST_TIMEOUT_ENV = 'DSH_COVERAGE_TEST_TIMEOUT_MS'
 
+/** Environment variable overriding the total partition coordinator deadline. */
+export const COVERAGE_COORDINATOR_TIMEOUT_ENV = 'DSH_COVERAGE_COORDINATOR_TIMEOUT_MS'
+
+/** Default total deadline for partitioned coverage, including merge. */
+const DEFAULT_COVERAGE_COORDINATOR_TIMEOUT_MS = 30 * 60 * 1_000
+
 /** One child command owned by the coverage coordinator. */
 export interface CoverageCommand {
   /** Diagnostic identity. */
@@ -42,7 +48,7 @@ export interface CoverageCommandResult {
 }
 
 /** Execute one coordinator command with inherited output. */
-export type CoverageCommandRunner = (command: CoverageCommand) => Promise<CoverageCommandResult>
+export type CoverageCommandRunner = (command: CoverageCommand, signal?: AbortSignal) => Promise<CoverageCommandResult>
 
 /** Construction inputs for {@link CoveragePartitionCoordinator}. */
 export interface CoveragePartitionCoordinatorOptions {
@@ -54,6 +60,8 @@ export interface CoveragePartitionCoordinatorOptions {
   pnpmEntrypoint: string
   /** Additional arguments shared by every partition. */
   vitestArgs?: string[]
+  /** Total deadline for partitions and the merged report. */
+  timeoutMs?: number
   /** Child executor, injectable for scheduler tests. */
   runCommand?: CoverageCommandRunner
 }
@@ -78,6 +86,16 @@ export function coverageTestTimeoutArgs(raw: string | undefined): string[] {
   return [`--testTimeout=${raw}`, `--expect.poll.timeout=${raw}`]
 }
 
+/** Resolve the total coordinator deadline from its environment override. */
+export function coverageCoordinatorTimeoutMs(raw: string | undefined): number {
+  if (raw === undefined || raw === '') return DEFAULT_COVERAGE_COORDINATOR_TIMEOUT_MS
+  const parsed = Number.parseInt(raw, 10)
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || String(parsed) !== raw) {
+    throw new Error(`${COVERAGE_COORDINATOR_TIMEOUT_ENV} must be a positive integer, got ${JSON.stringify(raw)}.`)
+  }
+  return parsed
+}
+
 /** Remove pnpm's package-script separator before forwarding Vitest arguments. */
 export function forwardedCoverageArgs(args: readonly string[]): string[] {
   return [...args.slice(args[0] === '--' ? 1 : 0)]
@@ -89,6 +107,7 @@ export class CoveragePartitionCoordinator {
   private readonly partitions: number
   private readonly pnpmEntrypoint: string
   private readonly vitestArgs: string[]
+  private readonly timeoutMs: number
   private readonly runCommand: CoverageCommandRunner
   private readonly temporaryRoot: string
   private readonly blobsRoot: string
@@ -102,6 +121,10 @@ export class CoveragePartitionCoordinator {
     this.partitions = options.partitions
     this.pnpmEntrypoint = options.pnpmEntrypoint
     this.vitestArgs = options.vitestArgs ?? []
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_COVERAGE_COORDINATOR_TIMEOUT_MS
+    if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1) {
+      throw new Error(`coverage coordinator timeout must be a positive integer, got ${String(this.timeoutMs)}.`)
+    }
     this.runCommand = options.runCommand ?? runCoverageCommand
     this.temporaryRoot = join(this.root, 'coverage', '.partitioned')
     this.blobsRoot = join(this.temporaryRoot, 'blobs')
@@ -114,6 +137,12 @@ export class CoveragePartitionCoordinator {
   public async run(): Promise<number> {
     await removeOwnedTree(join(this.root, 'coverage'))
     await mkdir(this.blobsRoot, { recursive: true })
+    const controller = new AbortController()
+    const deadlineTimer = setTimeout(() => {
+      controller.abort(new Error(`coverage coordinator exceeded ${this.timeoutMs}ms`))
+    }, this.timeoutMs)
+    deadlineTimer.unref()
+    const coordinatorTimedOut = (): boolean => controller.signal.aborted
 
     try {
       const commands = Array.from(
@@ -122,7 +151,11 @@ export class CoveragePartitionCoordinator {
       )
       const results = await Promise.all(commands.map(async (command) => {
         console.log(`coverage-partitions: start ${command.label}`)
-        const result = await this.runCommand(command)
+        const result = await this.runCommand(command, controller.signal).catch((error: unknown): CoverageCommandResult => ({
+          exitCode: null,
+          signalCode: null,
+          error: error instanceof Error ? error.message : String(error),
+        }))
         if (commandFailed(result)) {
           console.error(`coverage-partitions: FAIL ${command.label} (${commandFailureReason(result)})`)
           if (result.outputTail !== undefined && result.outputTail !== '') {
@@ -131,13 +164,26 @@ export class CoveragePartitionCoordinator {
         }
         return result
       }))
+      if (coordinatorTimedOut()) {
+        console.error(`coverage-partitions: FAIL coordinator deadline (${this.timeoutMs}ms)`)
+        return 1
+      }
       await this.assertCompleteBlobSet(commands)
 
       const mergeCommand = this.mergeCommand()
       console.log(`coverage-partitions: start ${mergeCommand.label}`)
-      const mergeResult = await this.runCommand(mergeCommand)
+      const mergeResult = await this.runCommand(mergeCommand, controller.signal).catch((error: unknown): CoverageCommandResult => ({
+        exitCode: null,
+        signalCode: null,
+        error: error instanceof Error ? error.message : String(error),
+      }))
+      if (coordinatorTimedOut()) {
+        console.error(`coverage-partitions: FAIL coordinator deadline during merge (${this.timeoutMs}ms)`)
+        return 1
+      }
       return results.some(commandFailed) || commandFailed(mergeResult) ? 1 : 0
     } finally {
+      clearTimeout(deadlineTimer)
       await removeOwnedTree(this.temporaryRoot)
     }
   }
@@ -208,9 +254,12 @@ export class CoveragePartitionCoordinator {
 }
 
 /** Spawn one pnpm-backed command without a platform shell. */
-function runCoverageCommand(command: CoverageCommand): Promise<CoverageCommandResult> {
+function runCoverageCommand(command: CoverageCommand, signal?: AbortSignal): Promise<CoverageCommandResult> {
   return new Promise((resolveCommand) => {
     let outputTail = ''
+    let settled = false
+    let aborted = false
+    let forceKillTimer: NodeJS.Timeout | undefined
     const env = { ...process.env }
     for (const [name, value] of Object.entries(command.env)) {
       if (value === undefined) Reflect.deleteProperty(env, name)
@@ -220,7 +269,26 @@ function runCoverageCommand(command: CoverageCommand): Promise<CoverageCommandRe
       cwd: command.cwd,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
     })
+    const removeAbortListener = (): void => {
+      if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+    }
+    const finish = (result: CoverageCommandResult): void => {
+      if (settled) return
+      settled = true
+      if (forceKillTimer !== undefined) clearTimeout(forceKillTimer)
+      removeAbortListener()
+      resolveCommand(result)
+    }
+    const onAbort = (): void => {
+      aborted = true
+      terminateCoverageChild(child, 'SIGTERM')
+      forceKillTimer = setTimeout(() => { terminateCoverageChild(child, 'SIGKILL') }, 1_000)
+      forceKillTimer.unref()
+    }
+    if (signal?.aborted) onAbort()
+    else signal?.addEventListener('abort', onAbort, { once: true })
     child.stdout.setEncoding('utf8')
     child.stderr.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
@@ -232,12 +300,23 @@ function runCoverageCommand(command: CoverageCommand): Promise<CoverageCommandRe
       outputTail = appendOutputTail(outputTail, chunk)
     })
     child.once('error', (error: Error) => {
-      resolveCommand({ exitCode: null, signalCode: null, error: error.message, outputTail })
+      finish({ exitCode: null, signalCode: null, error: aborted ? 'coverage command aborted' : error.message, outputTail })
     })
     child.once('close', (exitCode, signalCode) => {
-      resolveCommand({ exitCode, signalCode, outputTail })
+      finish({ exitCode, signalCode, ...aborted ? { error: 'coverage command aborted' } : {}, outputTail })
     })
   })
+}
+
+/** Terminate a coordinator-owned child and its Unix process group. */
+function terminateCoverageChild(child: ReturnType<typeof spawn>, signal: NodeJS.Signals): void {
+  if (child.pid === undefined) return
+  try {
+    if (process.platform === 'win32') child.kill(signal)
+    else process.kill(-child.pid, signal)
+  } catch {
+    // The child may have exited between the close check and the group signal.
+  }
 }
 
 function appendOutputTail(previous: string, chunk: string): string {

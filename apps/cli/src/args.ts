@@ -11,7 +11,10 @@
  * and `dsh --profile web -h` prints the web app's help, not this one's.
  *
  * `web` is a hardcoded alias for `--profile web`; `plugin` manages a profile's
- * plugin dependencies by forwarding to pnpm.
+ * plugin dependencies by forwarding to pnpm; `status` reads one profile's
+ * effective configured plugin inventory without booting it; the agent, skill,
+ * session, and workflow commands expose read-only operational inventories;
+ * `doctor` checks launcher prerequisites and an optional profile without booting it.
  * @module @deepseek-ai/dsh/args
  */
 
@@ -44,8 +47,39 @@ interface PluginInvocation {
   args: string[]
 }
 
+/** Inspect one profile's effective configured plugin inventory without booting it. */
+interface StatusInvocation {
+  mode: 'status'
+  profile: string
+  format: 'human' | 'json'
+}
+
+/** Check launcher prerequisites and an optional profile without booting it. */
+interface DoctorInvocation {
+  mode: 'doctor'
+  profile?: string
+  format: 'human' | 'json'
+}
+
+/** Read-only operational inventory command. */
+interface InventoryInvocation {
+  mode: 'inventory'
+  resource: 'agent' | 'plugin' | 'skill' | 'session' | 'workflow'
+  action: 'list' | 'inspect' | 'export' | 'replay' | 'validate'
+  id?: string
+  profile?: string
+  cwd?: string
+  format: 'human' | 'json'
+}
+
 /** The resolved `dsh` invocation. Help, version, and errors exit inside {@link parseDshArgs}. */
-export type DshInvocation = ProfileInvocation | DumpConfigInvocation | PluginInvocation
+export type DshInvocation =
+  | ProfileInvocation
+  | DumpConfigInvocation
+  | PluginInvocation
+  | StatusInvocation
+  | DoctorInvocation
+  | InventoryInvocation
 
 /** Launcher flags shared by the default command and the `web` alias. */
 interface BootOptions {
@@ -69,6 +103,15 @@ Examples:
   dsh --profile tui --resume <session>       arguments after the launcher flags reach the app
   dsh --profile web --help                   the web app's own flags and help
   dsh plugin --profile tui add <package>     install a plugin into the tui profile
+  dsh plugin --profile web list               inspect configured plugins
+  dsh agent list                             inspect persisted agent sessions
+  dsh skill list                             inspect local and shipped skills
+  dsh session list                           inspect persisted sessions
+  dsh workflow list --profile web             inspect workflow capability rows
+  dsh status --profile web                   inspect a profile without booting it
+  dsh status --profile web --format json     print the profile status as JSON
+  dsh doctor                                  check launcher prerequisites without booting a profile
+  dsh doctor --profile web --format json     check a profile and print machine-readable diagnostics
 `
 
 /**
@@ -137,6 +180,9 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
       // `dsh -h` (no profile to hand it to) must print.
       if (options.profile === undefined) {
         if (args.some(argument => argument === '-h' || argument === '--help')) program.help()
+        if (args.length === 0 && options.dumpConfig !== true && options.dumpDefaultConfig !== true && options.patch === undefined) {
+          program.help()
+        }
         program.error('error: --profile <name> is required')
       }
       const profile = options.profile
@@ -170,15 +216,138 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
 
   const plugin = program.command('plugin').description('manage a profile\'s plugins by forwarding the remaining arguments to pnpm in the profile directory')
   plugin
-    .requiredOption('--profile <name>', 'the profile whose plugins to manage (initialized on first use)')
+    .option('--profile <name>', 'the profile whose plugins to manage (initialized on first use)')
+    .option('-h, --help', 'display help for command')
     .allowUnknownOption()
     .argument('[args...]', 'pnpm arguments, forwarded verbatim (add <pkg>, remove <pkg>, why <pkg>, ...)')
-    .action((args: string[], options: { profile: string }) => {
+    .action((args: string[], options: { profile?: string; help?: boolean }) => {
       rejectParentOptions('plugin')
+      if (options.help === true) plugin.help()
+      if (options.profile === undefined) program.error('error: plugin requires --profile <name>')
       if (options.profile === '') program.error('error: --profile needs a name')
       if (args.length === 0) program.error('error: plugin needs pnpm arguments to forward (e.g. add <package>)')
+      const semantic = resolvePluginInventory(program, options.profile, args)
+      if (semantic !== undefined) {
+        resolved = semantic
+        return
+      }
       resolved = { mode: 'plugin', profile: options.profile, args }
     })
+
+  /** Add the stable output selectors shared by read-only inventory commands. */
+  const addFormatOptions = (command: Command): Command => command
+    .option('--format <format>', 'output format: human or json', 'human')
+    .option('--json', 'shorthand for --format json')
+
+  /** Resolve one inventory command's output selector. */
+  const readFormat = (command: Command, options: { format: string; json?: boolean }): 'human' | 'json' => {
+    const format = options.json === true ? 'json' : options.format
+    if (format !== 'human' && format !== 'json') {
+      command.error(`error: --format must be human or json, got ${JSON.stringify(format)}`)
+    }
+    return format
+  }
+
+  const agent = program.command('agent').description('inspect persisted agents; creation and execution remain profile-owned')
+  const agentList = addFormatOptions(agent.command('list').description('list persisted agent sessions'))
+  agentList.action((options: { format: string; json?: boolean }) => {
+    rejectParentOptions('agent')
+    resolved = { mode: 'inventory', resource: 'agent', action: 'list', format: readFormat(agentList, options) }
+  })
+  const agentInspect = addFormatOptions(agent.command('inspect <id>').description('inspect one persisted agent session'))
+  agentInspect.action((id: string, options: { format: string; json?: boolean }) => {
+    rejectParentOptions('agent')
+    resolved = { mode: 'inventory', resource: 'agent', action: 'inspect', id, format: readFormat(agentInspect, options) }
+  })
+  agent.action(() => agent.help())
+
+  const skill = program.command('skill').description('inspect and validate local skill catalogs')
+  const skillList = addFormatOptions(skill.command('list').description('list local and shipped skills').option('--cwd <path>', 'workspace used for project skill discovery'))
+  skillList.action((options: { cwd?: string; format: string; json?: boolean }) => {
+    rejectParentOptions('skill')
+    resolved = {
+      mode: 'inventory',
+      resource: 'skill',
+      action: 'list',
+      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+      format: readFormat(skillList, options),
+    }
+  })
+  for (const action of ['inspect', 'validate'] as const) {
+    const command = addFormatOptions(skill.command(`${action} <id>`).description(`${action} one skill without executing it`).option('--cwd <path>', 'workspace used for project skill discovery'))
+    command.action((id: string, options: { cwd?: string; format: string; json?: boolean }) => {
+      rejectParentOptions('skill')
+      resolved = {
+        mode: 'inventory',
+        resource: 'skill',
+        action,
+        id,
+        ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+        format: readFormat(command, options),
+      }
+    })
+  }
+  skill.action(() => skill.help())
+
+  const session = program.command('session').description('inspect durable sessions without booting a profile')
+  const sessionList = addFormatOptions(session.command('list').description('list persisted sessions'))
+  sessionList.action((options: { format: string; json?: boolean }) => {
+    rejectParentOptions('session')
+    resolved = { mode: 'inventory', resource: 'session', action: 'list', format: readFormat(sessionList, options) }
+  })
+  for (const action of ['inspect', 'export', 'replay'] as const) {
+    const command = addFormatOptions(session.command(`${action} <id>`).description(`${action} one persisted session safely`))
+    command.action((id: string, options: { format: string; json?: boolean }) => {
+      rejectParentOptions('session')
+      resolved = { mode: 'inventory', resource: 'session', action, id, format: readFormat(command, options) }
+    })
+  }
+  session.action(() => session.help())
+
+  const workflow = program.command('workflow').description('inspect workflow capability configuration without running scripts')
+  const workflowList = addFormatOptions(workflow.command('list').description('list configured workflow capability rows').option('--profile <name>', 'profile to inspect', 'web'))
+  workflowList.action((options: { profile: string; format: string; json?: boolean }) => {
+    rejectParentOptions('workflow')
+    if (options.profile === '') program.error('error: workflow --profile needs a name')
+    resolved = { mode: 'inventory', resource: 'workflow', action: 'list', profile: options.profile, format: readFormat(workflowList, options) }
+  })
+  const workflowInspect = addFormatOptions(workflow.command('inspect').description('inspect configured workflow capability rows').option('--profile <name>', 'profile to inspect', 'web'))
+  workflowInspect.action((options: { profile: string; format: string; json?: boolean }) => {
+    rejectParentOptions('workflow')
+    if (options.profile === '') program.error('error: workflow --profile needs a name')
+    resolved = { mode: 'inventory', resource: 'workflow', action: 'inspect', profile: options.profile, format: readFormat(workflowInspect, options) }
+  })
+  workflow.action(() => workflow.help())
+
+  const status = program.command('status').description('inspect a profile\'s configured plugin inventory without booting it')
+    .requiredOption('--profile <name>', 'the profile to inspect')
+    .option('--format <format>', 'output format: human or json', 'human')
+    .option('--json', 'shorthand for --format json')
+  status.action((options: { profile: string; format: string; json?: boolean }) => {
+    rejectParentOptions('status')
+    if (options.profile === '') program.error('error: --profile needs a name')
+    const format = options.json === true ? 'json' : options.format
+    if (format !== 'human' && format !== 'json') {
+      program.error(`error: status --format must be human or json, got ${JSON.stringify(format)}`)
+    }
+    resolved = { mode: 'status', profile: options.profile, format }
+  })
+
+  const doctor = program.command('doctor').description('check launcher prerequisites and an optional profile without booting it')
+    .option('--profile <name>', 'the profile to validate')
+    .option('--format <format>', 'output format: human or json', 'human')
+    .option('--json', 'shorthand for --format json')
+  doctor.action((options: { profile?: string; format: string; json?: boolean }) => {
+    rejectParentOptions('doctor')
+    if (options.profile === '') program.error('error: doctor --profile needs a name')
+    const format = options.json === true ? 'json' : options.format
+    if (format !== 'human' && format !== 'json') {
+      program.error(`error: doctor --format must be human or json, got ${JSON.stringify(format)}`)
+    }
+    resolved = options.profile === undefined
+      ? { mode: 'doctor', format }
+      : { mode: 'doctor', profile: options.profile, format }
+  })
 
   try {
     program.parse(argv, { from: 'user' })
@@ -188,4 +357,57 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
   /* v8 ignore next -- an action resolves or Commander throws */
   if (resolved === undefined) throw new Error('dsh: no invocation resolved')
   return resolved
+}
+
+/**
+ * Recognize the read-only plugin subcommands while preserving every other
+ * argument as a pnpm command. This keeps existing `add`, `remove`, `why`, and
+ * future pnpm verbs unchanged.
+ * @param program - launcher command used for parse errors.
+ * @param profile - profile selected by the plugin command.
+ * @param args - raw arguments after the plugin command's options.
+ * @returns an inventory invocation, or undefined for the pnpm forwarder.
+ */
+function resolvePluginInventory(
+  program: Command,
+  profile: string,
+  args: readonly string[],
+): DshInvocation | undefined {
+  const action = args[0]
+  if (action !== 'list' && action !== 'inspect' && action !== 'validate') return undefined
+  let format: 'human' | 'json' = 'human'
+  let id: string | undefined
+  for (const argument of args.slice(1)) {
+    if (argument === '--json' || argument === '--format=json') {
+      format = 'json'
+      continue
+    }
+    if (argument.startsWith('--format=')) {
+      const value = argument.slice('--format='.length)
+      if (value !== 'human' && value !== 'json') {
+        program.error(`error: plugin --format must be human or json, got ${JSON.stringify(value)}`)
+      }
+      format = value
+      continue
+    }
+    if (id === undefined && !argument.startsWith('-')) {
+      id = argument
+      continue
+    }
+    program.error(`error: plugin ${action} accepts only an optional id and --json/--format`)
+  }
+  if (action === 'list' && id !== undefined) {
+    program.error('error: plugin list takes no id')
+  }
+  if ((action === 'inspect' || action === 'validate') && id === undefined) {
+    program.error(`error: plugin ${action} requires an id`)
+  }
+  return {
+    mode: 'inventory',
+    resource: 'plugin',
+    action,
+    ...(id === undefined ? {} : { id }),
+    profile,
+    format,
+  }
 }

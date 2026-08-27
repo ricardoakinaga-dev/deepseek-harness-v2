@@ -4,7 +4,8 @@
  * capture paths apply the fixed chunk projection, build logical records, and
  * run each through the
  * `session-telemetry/record` waterfall (deployment-mounted redaction rules;
- * pass-through when none), then hands the result to the backend. Live capture
+ * pass-through when none), applies the shared redactor to the final projection,
+ * then hands the result to the backend. Live capture
  * follows the session firehose; on-demand capture replays the canonical log
  * only when requested. Every synchronous handler is self-contained so a
  * failing backend can never starve other subscribers (cordis `emit` is
@@ -17,6 +18,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { redactTelemetryRecord } from './index.ts'
 import type { SessionTelemetrySink, SessionTelemetryRecord, SessionTelemetrySeverity } from './index.ts'
 
 /** Whether capture follows live events or reads the canonical log only when requested. */
@@ -120,7 +122,7 @@ export class SessionTelemetryCoordinator {
       try {
         await this.backend.shutdown()
       } catch (error) {
-        this.ctx.logger.warn(`telemetry: backend shutdown failed: ${String(error)}`)
+        this.ctx.logger.warn(`telemetry: backend shutdown failed: ${redactError(error)}`)
       }
     }, 'telemetry capture')
   }
@@ -203,15 +205,16 @@ export class SessionTelemetryCoordinator {
   }
 
   /**
-   * Run the `session-telemetry/record` waterfall at capture time. The innermost `next`
-   * passes the record through unchanged — this package ships no rules; exported
-   * data is as clean as the listeners a deployment mounts. Callers run inside
-   * {@link contain}, so a throwing rule withholds the record instead of
-   * reaching the loop (fail-closed). On-demand capture invokes this waterfall
-   * while reading the canonical session log, not when the event was appended.
+   * Run the `session-telemetry/record` waterfall at capture time, then apply the
+   * shared redactor to the listener's final projection. A deployment rule can
+   * choose its own safe marker, while a rule cannot reintroduce a credential
+   * after the final built-in pass. Callers run inside {@link contain}, so a
+   * throwing listener withholds the record instead of reaching the loop
+   * (fail-closed). On-demand capture invokes this waterfall while reading the
+   * canonical session log, not when the event was appended.
    */
   private redact(record: SessionTelemetryRecord): SessionTelemetryRecord {
-    return this.ctx.waterfall('session-telemetry/record', record, () => record)
+    return redactTelemetryRecord(this.ctx.waterfall('session-telemetry/record', record, () => record))
   }
 
   /** Hand one redacted record to the backend, then advance its ledger cursor. */
@@ -262,7 +265,7 @@ export class SessionTelemetryCoordinator {
     try {
       step()
     } catch (error) {
-      this.ctx.logger.warn(`telemetry: capture step failed: ${String(error)}`)
+      this.ctx.logger.warn(`telemetry: capture step failed: ${redactError(error)}`)
     }
   }
 }
@@ -299,7 +302,19 @@ function severityOf(event: SessionEvent): SessionTelemetrySeverity {
 /** Normalize the live bus's arbitrary thrown value into the stable operational-record shape. */
 function errorDetail(error: unknown): { name: string; message: string } {
   const normalized = error instanceof Error ? error : new Error(String(error))
-  return { name: normalized.name, message: normalized.message }
+  return { name: normalized.name, message: redactError(normalized.message) }
+}
+
+/** Convert a contained failure into text without copying credential material to logs. */
+function redactError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  return redactTelemetryRecord({
+    channel: 'ops',
+    time: 0,
+    severity: 'error',
+    attributes: {},
+    body: message,
+  }).body as string
 }
 
 /** Build the minimal identity attributes: envelope plus self-contained header facts. */

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
+import { computeDirectoryDigest } from '@deepseek-ai/dsh-extension-security'
 import { execa } from 'execa'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -13,6 +14,32 @@ const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
 const cliVersion = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
 const dshBin = join(repoRoot, 'apps/cli/lib/bin.js')
 const invalidProvider = fileURLToPath(new URL('./fixtures/invalid-provider.cordis.yml', import.meta.url))
+
+const USER_BUNDLE_SECURITY = {
+  schema: 1,
+  integrity: { algorithm: 'sha256', scope: 'package-tree' },
+  trust: 'user',
+  isolation: 'in-process',
+  capabilities: ['tool'],
+  permissions: [],
+  conflicts: [],
+}
+
+function userBundlePolicy(packageName: string, version: string, packageDir: string) {
+  return {
+    schema: 1,
+    default: 'deny',
+    allow: {
+      trust: ['user'],
+      isolation: ['in-process'],
+      capabilities: ['tool'],
+      permissions: [],
+    },
+    pins: {
+      [`${packageName}@${version}`]: computeDirectoryDigest(packageDir),
+    },
+  }
+}
 
 async function runBuiltBin(
   args: readonly string[] = [],
@@ -106,16 +133,10 @@ function createProfileLifecycleFixture(): ProfileLifecycleFixture {
     name: 'dsh-lifecycle-bundle',
     version: '0.0.0',
     type: 'module',
-    dsh: { bundle: { patch: './cordis.patch.yml' } },
+    dsh: { bundle: { patch: './cordis.patch.yml', security: USER_BUNDLE_SECURITY } },
   }, undefined, 2))
   const profileDir = join(home, 'profiles', 'lifecycle')
   mkdirSync(join(profileDir, 'node_modules'), { recursive: true })
-  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
-    name: 'dsh-profile-lifecycle',
-    private: true,
-    dependencies: {},
-    dsh: { profile: { bundles: ['dsh-lifecycle-bundle'] } },
-  }, undefined, 2))
   // Hand-place the "installed" bundle where profile resolution finds it.
   writeFileSync(join(profileDir, 'cordis.patch.yml'), '[]\n')
   const linkTarget = join(profileDir, 'node_modules', 'dsh-lifecycle-bundle')
@@ -128,6 +149,17 @@ function createProfileLifecycleFixture(): ProfileLifecycleFixture {
   for (const file of ['package.json', 'cordis.patch.yml', 'plugin.mjs']) {
     writeFileSync(join(linkTarget, file), readFileSync(join(bundleDir, file)))
   }
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-lifecycle',
+    private: true,
+    dependencies: {},
+    dsh: {
+      profile: {
+        bundles: ['dsh-lifecycle-bundle'],
+        security: userBundlePolicy('dsh-lifecycle-bundle', '0.0.0', linkTarget),
+      },
+    },
+  }, undefined, 2))
   return { home, ready, settled, disposed, interrupt }
 }
 
@@ -276,13 +308,18 @@ function createStartupFixture(): StartupFixture {
     name: 'dsh-startup-bundle',
     version: '0.0.0',
     type: 'module',
-    dsh: { bundle: { patch: './cordis.patch.yml' } },
+    dsh: { bundle: { patch: './cordis.patch.yml', security: USER_BUNDLE_SECURITY } },
   }, undefined, 2))
   writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
     name: 'dsh-profile-startup',
     private: true,
     dependencies: {},
-    dsh: { profile: { bundles: ['dsh-startup-bundle'] } },
+    dsh: {
+      profile: {
+        bundles: ['dsh-startup-bundle'],
+        security: userBundlePolicy('dsh-startup-bundle', '0.0.0', bundleDir),
+      },
+    },
   }, undefined, 2))
   writeFileSync(join(profileDir, 'cordis.patch.yml'), '[]\n')
   return {
@@ -310,11 +347,12 @@ function startStartupProfile(fixture: StartupFixture, args: readonly string[]) {
 }
 
 describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', () => {
-  it('requires --profile and rejects removed commands', async () => {
+  it('prints launcher help without a profile and rejects removed commands', async () => {
     const bare = await runBuiltBin()
-    expect(bare.code).toBe(1)
-    expect(bare.stdout).toBe('')
-    expect(bare.stderr).toContain('--profile <name> is required')
+    expect(bare.code).toBe(0)
+    expect(bare.stderr).toBe('')
+    expect(bare.stdout).toContain('dsh --profile web')
+    expect(bare.stdout).toContain('dsh doctor')
     const help = await runBuiltBin(['--help'])
     expect(help.code).toBe(0)
     expect(help.stdout).toContain('dsh --profile web')
@@ -323,6 +361,27 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
     for (const removed of [['tui'], ['--config', 'x.yml'], ['-p', 'task'], ['run', 'task']]) {
       const result = await runBuiltBin(removed)
       expect(result.code).toBe(1)
+    }
+  }, 30_000)
+
+  it('projects read-only workflow inventory through the published launcher', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-built-inventory-'))
+    try {
+      const result = await runBuiltBin(['workflow', 'list', '--profile', 'web', '--json'], { DSH_HOME: home })
+      expect(result.code, result.stderr).toBe(0)
+      expect(result.stderr).toBe('')
+      expect(JSON.parse(result.stdout) as unknown).toMatchObject({
+        schemaVersion: 1,
+        profile: 'web',
+        engineConfigured: false,
+        configuredEntries: [
+          { id: 'workflow-worker-thread', enabled: false },
+          { id: 'tool-workflow', enabled: false },
+          { id: 'ui-workflow-run', enabled: true },
+        ],
+      })
+    } finally {
+      rmSync(home, { recursive: true, force: true })
     }
   }, 30_000)
 

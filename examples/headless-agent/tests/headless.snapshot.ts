@@ -61,6 +61,11 @@ const headlessSessionExpected = join(snapshotsDir, 'headless-profile', 'session.
 const headlessFailureExpected = join(snapshotsDir, 'headless-profile', 'stderr.expected.txt')
 const cliMockLlmPluginPath = fileURLToPath(new URL('./fixtures/cli-mock-llm.ts', import.meta.url))
 const refreshing = process.env.DSH_SNAPSHOT === 'refresh'
+// The failure path still boots the complete product profile through tsx. Keep
+// enough process budget for cold startup when this file runs beside other
+// subprocess-heavy snapshot workers.
+const MODEL_FAILURE_PROCESS_TIMEOUT_MS = 45_000
+const MODEL_FAILURE_TEST_TIMEOUT_MS = MODEL_FAILURE_PROCESS_TIMEOUT_MS + 15_000
 
 interface JsonObject {
   [key: string]: unknown
@@ -291,11 +296,12 @@ describe('headless stream-json snapshots', () => {
         NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
       },
       prepare: prepareCliMockFixture,
+      processTimeoutMs: MODEL_FAILURE_PROCESS_TIMEOUT_MS,
     })
 
     expect(result.stdout).toBe('\n')
     await expect(result.stderr).toMatchFileSnapshot(headlessFailureExpected)
-  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+  }, MODEL_FAILURE_TEST_TIMEOUT_MS)
 
   it('prints the original Loader activation error through the assembled one-shot app', async () => {
     const result = await runLoaderSmoke({

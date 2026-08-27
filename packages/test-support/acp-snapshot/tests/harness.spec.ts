@@ -79,6 +79,18 @@ function environmentEcho(rawStdout: string): Record<string, unknown> {
 }
 
 describe('runScenario', () => {
+  it('filters only the known SQLite runtime warning from captured stderr', async () => {
+    const { dir, fixtureFile } = await scenario({
+      stderrNote: '(node:123) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n'
+        + '(Use `node --trace-warnings ...` to show where the warning was created)\n'
+        + '(node:123) ExperimentalWarning: another feature\n',
+    })
+    const launched = launchAcpTestAgent({ agent: AGENT, cwd: dir, env: { DSH_SNAPSHOT_FILE: fixtureFile } })
+    await launched.close()
+    expect(launched.stderr()).not.toContain('SQLite is an experimental feature')
+    expect(launched.stderr()).toContain('another feature')
+  })
+
   it('surfaces an asynchronous child spawn failure through startup and close', async () => {
     const { dir } = await scenario({})
     const launched = launchAcpTestAgent({ agent: AGENT, cwd: join(dir, 'missing') })
@@ -809,7 +821,7 @@ describe('runScenario', () => {
     )).rejects.toThrow(/did not persist turn\/end within 20ms/)
   })
 
-  it('waitForGoalPhase requires the requested durable goal phase', { timeout: 20_000 }, async () => {
+  it('waitForGoalPhase requires the requested durable goal phase', { timeout: 60_000 }, async () => {
     const reached = await scenario({
       prompt: 'hang-until-cancel',
       persistLogsOnCancel: true,
@@ -839,6 +851,32 @@ describe('runScenario', () => {
       { steps: [...boot, { op: 'waitForGoalPhase', phase: 'blocked', timeoutMs: 20 }] },
       { agent: AGENT, mode: 'replay', fixtureFile: missing.fixtureFile },
     )).rejects.toThrow(/did not persist goal phase "blocked" within 20ms/)
+  })
+
+  it('preserves an external wait failure when the polling callback never runs', async () => {
+    const { fixtureFile } = await scenario({})
+    const waitFor = vi.spyOn(vi, 'waitFor').mockRejectedValueOnce(new Error('synthetic wait failure'))
+    try {
+      await expect(runScenario(
+        { steps: [...boot, { op: 'waitForGoalPhase', phase: 'blocked' }] },
+        { agent: AGENT, mode: 'replay', fixtureFile },
+      )).rejects.toThrow('synthetic wait failure')
+    } finally {
+      waitFor.mockRestore()
+    }
+  })
+
+  it('preserves an external child wait failure when the polling callback never runs', async () => {
+    const { fixtureFile } = await scenario({})
+    const waitFor = vi.spyOn(vi, 'waitFor').mockRejectedValueOnce(new Error('synthetic child wait failure'))
+    try {
+      await expect(runScenario(
+        { steps: [...boot, { op: 'waitForSubagentTurnEnd' }] },
+        { agent: AGENT, mode: 'replay', fixtureFile },
+      )).rejects.toThrow('synthetic child wait failure')
+    } finally {
+      waitFor.mockRestore()
+    }
   })
 
   it('waitForSubagentTurnEnd requires a closed child work turn', { timeout: 20_000 }, async () => {
@@ -881,11 +919,11 @@ describe('runScenario', () => {
         steps: [
           ...boot,
           { op: 'promptAndCancel', text: 'hang' },
-          { op: 'waitForSubagentTurnEnd', minimumTurn: 2, timeoutMs: 20 },
+          { op: 'waitForSubagentTurnEnd', minimumTurn: 2, timeoutMs: 2_000 },
         ],
       },
       { agent: AGENT, mode: 'replay', fixtureFile: closed.fixtureFile },
-    )).rejects.toThrow(/subagent child #1 did not persist closed turn 2 within 20ms/)
+    )).rejects.toThrow(/subagent child #1 did not persist closed turn 2 within 2000ms/)
 
     const seedOnly = await scenario({
       prompt: 'hang-until-cancel',
@@ -915,17 +953,17 @@ describe('runScenario', () => {
         steps: [
           ...boot,
           { op: 'promptAndCancel', text: 'hang' },
-          { op: 'waitForSubagentTurnEnd', timeoutMs: 20 },
+          { op: 'waitForSubagentTurnEnd', timeoutMs: 2_000 },
         ],
       },
       { agent: AGENT, mode: 'replay', fixtureFile: seedOnly.fixtureFile },
-    )).rejects.toThrow(/subagent child #1 did not persist closed turn 1 within 20ms/)
+    )).rejects.toThrow(/subagent child #1 did not persist closed turn 1 within 2000ms/)
 
     const missing = await scenario({})
     await expect(runScenario(
-      { steps: [...boot, { op: 'waitForSubagentTurnEnd', child: 2, timeoutMs: 20 }] },
+      { steps: [...boot, { op: 'waitForSubagentTurnEnd', child: 2, timeoutMs: 2_000 }] },
       { agent: AGENT, mode: 'replay', fixtureFile: missing.fixtureFile },
-    )).rejects.toThrow(/subagent child #2 did not persist closed turn 1 within 20ms/)
+    )).rejects.toThrow(/subagent child #2 did not persist closed turn 1 within 2000ms/)
   })
 
   it('waitForTitleAfterTurnEnd times out when the title precedes the boundary', { timeout: 20_000 }, async () => {

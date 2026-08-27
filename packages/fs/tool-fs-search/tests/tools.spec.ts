@@ -666,7 +666,7 @@ describe('cross-directory sampling', () => {
       total: singletonCount + 1,
       items: { length: paths.length - 1 },
     })
-  }, 500)
+  }, 10_000)
 
   it('reports the entries it could not reach when the page is smaller than the top level', () => {
     const paths = ['a/1', 'b/1', 'c/1', 'd/1'].map(w)

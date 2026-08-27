@@ -4,8 +4,25 @@ import WebRuntime from '@deepseek-ai/dsh-web'
 import { ExaSearchProvider, EXA_PROVIDER_ID } from '@deepseek-ai/dsh-web-search-exa'
 import * as exaPlugin from '@deepseek-ai/dsh-web-search-exa'
 import { mapExaResponse, mapExaResult } from '../src/provider.ts'
+import type { WebTransport } from '@deepseek-ai/dsh-web-transport'
 
-const options = { apiKey: 'exa-key', baseURL: 'https://api.exa.test', searchType: 'auto' as const, highlightsPerResult: 1 }
+const testTransport: WebTransport = {
+  request: async (input, signal) => await fetch(input.url, {
+    method: input.method,
+    headers: input.headers,
+    ...input.body === undefined ? {} : { body: input.body },
+    redirect: 'error',
+    ...signal === undefined ? {} : { signal },
+  }),
+}
+
+function contextWithTransport(): Context {
+  const ctx = new Context()
+  ctx.provide('webTransport', testTransport)
+  return ctx
+}
+
+const options = { apiKey: 'exa-key', baseURL: 'https://api.exa.test', searchType: 'auto' as const, highlightsPerResult: 1, webTransport: testTransport }
 
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' }, ...init })
@@ -141,6 +158,12 @@ describe('ExaSearchProvider request mapping', () => {
 })
 
 describe('ExaSearchProvider error handling', () => {
+  it('fails closed when the hardened transport is absent', async () => {
+    const { webTransport: _webTransport, ...withoutTransport } = options
+    await expect(new ExaSearchProvider(withoutTransport).search({ query: 'q' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_UNAVAILABLE' }))
+  })
+
   it('maps an HTTP error to WEB_PROVIDER_ERROR with the provider message', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: 'bad key' }, { status: 401 })))
     await expect(new ExaSearchProvider(options).search({ query: 'q' }))
@@ -201,7 +224,7 @@ describe('ExaSearchProvider error handling', () => {
 describe('web-search-exa plugin registration', () => {
   it('registers the provider into ctx.web (HMR-safe)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ results: [] })))
-    const ctx = new Context()
+    const ctx = contextWithTransport()
     await ctx.plugin(WebRuntime, { searchProvider: EXA_PROVIDER_ID })
     const fiber = await ctx.plugin(exaPlugin, { apiKey: 'exa-key' })
     await expect(ctx.web.search({ query: 'q' })).resolves.toMatchObject({ sources: [], truncated: false })
@@ -217,7 +240,7 @@ describe('web-search-exa plugin registration', () => {
   it('threads searchType, highlightsPerResult and numResults config into the request', async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ results: [] }))
     vi.stubGlobal('fetch', fetchMock)
-    const ctx = new Context()
+    const ctx = contextWithTransport()
     await ctx.plugin(WebRuntime, { searchProvider: EXA_PROVIDER_ID })
     const fiber = await ctx.plugin(exaPlugin, { apiKey: 'exa-key', searchType: 'keyword', highlightsPerResult: 2, numResults: 9 })
     await ctx.web.search({ query: 'q' })
@@ -232,7 +255,7 @@ describe('web-search-exa plugin registration', () => {
     try {
       const fetchMock = vi.fn(async () => jsonResponse({ results: [] }))
       vi.stubGlobal('fetch', fetchMock)
-      const ctx = new Context()
+      const ctx = contextWithTransport()
       await ctx.plugin(WebRuntime, { searchProvider: EXA_PROVIDER_ID })
       const fiber = await ctx.plugin(exaPlugin, {})
       await ctx.web.search({ query: 'q' })
@@ -249,7 +272,7 @@ describe('web-search-exa plugin registration', () => {
     const prev = process.env.EXA_API_KEY
     delete process.env.EXA_API_KEY
     try {
-      const ctx = new Context()
+      const ctx = contextWithTransport()
       await ctx.plugin(WebRuntime, { searchProvider: EXA_PROVIDER_ID })
       await ctx.plugin(exaPlugin, {})
       await expect(ctx.web.search({ query: 'q' }))

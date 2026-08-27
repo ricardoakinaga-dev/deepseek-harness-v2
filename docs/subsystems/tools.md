@@ -8,7 +8,7 @@ Source: [`packages/core/tools/src/index.ts`](../../packages/core/tools/src/index
 
 ## `ToolDefinition` — a registered tool
 
-A `ToolSchema` (the model-facing fields) plus a mandatory canonical output declaration, the `execute` function, host-only scheduler metadata, an optional final-content callback, and optional UI presenters. The registry holds these; the loop dispatches calls through them. The registry's `schemas()` builds the model-facing `ToolSchema[]` by an explicit allowlist — `output`/`execute`/`finalizeContent`/`timeoutMs`/`isConcurrencySafe`/`presentCall`/`presentResult` must never leak into a model request.
+A `ToolSchema` (the model-facing fields) plus a mandatory canonical output declaration, the `execute` function, an optional durable-argument projector, host-only scheduler metadata, an optional final-content callback, and optional UI presenters. The registry holds these; the loop dispatches calls through them. The registry's `schemas()` builds the model-facing `ToolSchema[]` by an explicit allowlist — `output`/`execute`/`logArguments`/`finalizeContent`/`timeoutMs`/`isConcurrencySafe`/`presentCall`/`presentResult` must never leak into a model request.
 
 ```ts type-equiv
 /** Tool-owned canonical output contract used after the body returns a JSON value. */
@@ -27,6 +27,24 @@ interface ToolOutputDefinition {
 interface ToolDefinition extends ToolSchema {
   /** Mandatory canonical output declaration. */
   readonly output: ToolOutputDefinition
+  /**
+   * Project one model call's arguments before the agent loop writes them to a
+   * durable event or a client-facing replay. The callback receives parsed
+   * arguments and the original JSON text so a safe projection may preserve
+   * formatting when no sensitive field changed. It must return a JSON object
+   * string and must never return credentials or other values that execution
+   * needs but the session log does not. The registry replaces an invalid
+   * projection with `{ "redacted": true }`.
+   *
+   * This affects the durable copy only. The current execution still receives
+   * the original parsed arguments, and the model-facing result remains owned
+   * by the tool's output renderer.
+   *
+   * @param args - parsed model arguments, or the raw text when parsing failed.
+   * @param rawArguments - the exact JSON text emitted by the model.
+   * @returns a safe JSON object string for durable logging.
+   */
+  logArguments?(args: unknown, rawArguments: string): string
   /**
    * Run one accepted call and return only its canonical lossless-JSON value.
    * Async work must observe or forward `exec.signal` and settle only after its
@@ -93,7 +111,7 @@ interface ToolDefinition extends ToolSchema {
 }
 ```
 
-`execute` receives `args: unknown` — a raw `ToolDefinition` validates its own input. First-party tools don't write that by hand; they use `defineTool`, which validates and narrows the arguments, infers the body return from `output.schema`, and types both output projectors. `finalizeContent` deliberately receives the immutable execution instead of typed arguments because invalid-input and outer pipeline failures reach it too; it may enforce a tool-owned content bound while preserving `isError`, canonical value, structured error identity, deferred contexts, and presentation metadata.
+`execute` receives `args: unknown` — a raw `ToolDefinition` validates its own input. First-party tools don't write that by hand; they use `defineTool`, which validates and narrows the arguments, infers the body return from `output.schema`, and types the output and durable-argument projectors. `logArguments` is the producer-owned projection for durable copies only; it may remove secrets while execution keeps the original parsed value. `finalizeContent` deliberately receives the immutable execution instead of typed arguments because invalid-input and outer pipeline failures reach it too; it may enforce a tool-owned content bound while preserving `isError`, canonical value, structured error identity, deferred contexts, and presentation metadata.
 
 ## The unified JSON-value schema DSL
 
@@ -534,6 +552,22 @@ guard(guard: ToolGuard): () => void
  * @returns the definition the scope resolves, or undefined when none is visible.
  */
 get(name: string, scope?: ScopeKey): ToolDefinition | undefined
+
+/**
+ * Project one model call's arguments for durable session and replay records.
+ * Execution keeps the caller's original arguments. A tool without an explicit
+ * projector is passed through the shared structural redactor. An unregistered
+ * name fails closed because its argument schema is unknown. A projector's JSON
+ * output is redacted again, so it cannot accidentally reintroduce a secret.
+ *
+ * @param name - the tool name as registered.
+ * @param args - parsed arguments, or the raw text when parsing failed.
+ * @param rawArguments - the exact argument text emitted by the model.
+ * @param scope - the viewing scope whose effective definition executed.
+ * @returns a JSON object string safe for durable logging; an unmodified raw
+ * object is retained when the shared redactor proves it contains no secret.
+ */
+logArguments(name: string, args: unknown, rawArguments: string, scope?: ScopeKey): string
 
 /**
  * Project visible definitions onto the allowlisted model-facing schema fields,

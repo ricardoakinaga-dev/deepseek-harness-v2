@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { copyFile, mkdir, utimes, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { expect, it } from 'vitest'
@@ -91,7 +91,14 @@ const PACKED_CHUNKS_SOURCE = 'hook-cc-pretool-deny'
 async function prepareEditingCordisSkillWorkspace(cwd: string): Promise<void> {
   const target = join(cwd, '.dsh', 'skills', 'editing-cordis-compositions', 'SKILL.md')
   await mkdir(dirname(target), { recursive: true })
+  // The shipped file is system-trusted, but this scenario deliberately
+  // exercises project-root discovery. Opt the copied local fixture into the
+  // model catalog explicitly under the local-skill fail-closed default.
+  const source = await readFile(EDITING_CORDIS_SKILL, 'utf8')
+  const fixture = source.replace(/^---\n/, '---\ndisable-model-invocation: off\n')
+  if (fixture === source) throw new Error('skill-load fixture source has no YAML frontmatter')
   await copyFile(EDITING_CORDIS_SKILL, target)
+  await writeFile(target, fixture)
 }
 
 async function prepareDelimiterPathWorkspace(cwd: string): Promise<void> {

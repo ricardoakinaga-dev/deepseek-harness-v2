@@ -419,7 +419,7 @@ describe('dsh-agent-spine-demo bundle', () => {
     const agentsHome = await mkdtemp(join(tmpdir(), 'dsh-agent-spine-demo-skill-agents-'))
     const custom = await mkdtemp(join(tmpdir(), 'dsh-agent-spine-demo-skill-custom-'))
     await mkdir(custom, { recursive: true })
-    await writeFile(join(custom, 'custom-skill.md'), '---\nname: custom-skill\ndescription: Custom skill\n---\n\nCustom body.\n')
+    await writeFile(join(custom, 'custom-skill.md'), '---\nname: custom-skill\ndescription: Custom skill\ndisable-model-invocation: off\n---\n\nCustom body.\n')
     const ctx = await mount({
       agents: [],
       workspaceContext: false,
@@ -444,7 +444,7 @@ describe('dsh-agent-spine-demo bundle', () => {
     try {
       await mkdir(join(root, '.git'), { recursive: true })
       const skillPath = '.agents/skills/hot-skill/SKILL.md'
-      const skillSource = '---\nname: hot-skill\ndescription: Hot-added skill\n---\n\nUse the freshly loaded body.\n'
+      const skillSource = '---\nname: hot-skill\ndescription: Hot-added skill\ndisable-model-invocation: off\n---\n\nUse the freshly loaded body.\n'
       const adapter = new MockAdapter([
         toolCallResponse('mkdir-skill', 'bash', {
           command: 'mkdir -p .agents/skills/hot-skill',
@@ -593,7 +593,7 @@ describe('dsh-agent-spine-demo bundle', () => {
     const home = await mkdtemp(join(tmpdir(), 'dsh-agent-core-shared-home-'))
     const agentsHome = await mkdtemp(join(tmpdir(), 'dsh-agent-core-shared-agents-'))
     await mkdir(join(home, 'skills'), { recursive: true })
-    await writeFile(join(home, 'skills', 'shared-skill.md'), '---\nname: shared-skill\ndescription: Shared home skill\n---\n\nShared body.\n')
+    await writeFile(join(home, 'skills', 'shared-skill.md'), '---\nname: shared-skill\ndescription: Shared home skill\ndisable-model-invocation: off\n---\n\nShared body.\n')
 
     const ctx = await mount({
       dshHome: home,

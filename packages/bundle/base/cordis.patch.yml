@@ -396,15 +396,19 @@
     # Every mode enables the stable model-facing web_search tool. DeepSeek search
     # resolves the same DEEPSEEK_API_KEY credential the Models page manages for
     # chat, at each search; its Messages endpoint is separate from the
-    # chat-completions endpoint, so it takes its own base-URL override. Fetch stays
-    # disabled and no fetch provider is mounted: that provider defers SSRF
-    # protection and the model would choose the request target. Search is a full
-    # auxiliary model request with server-side retrieval, so this shipped DeepSeek
+    # chat-completions endpoint, so it takes its own base-URL override. The public
+    # HTTP provider is mounted here so authenticated search and optional fetch
+    # consumers share one DNS-revalidated, peer-pinned transport; the tool row
+    # below keeps anonymous fetch disabled in the base model surface. Search is a full auxiliary model request with server-side retrieval, so this shipped DeepSeek
     # route gets 60s while the provider-neutral tool default remains 30s.
     - id: web
       name: '@deepseek-ai/dsh-web'
       config:
         searchProvider: deepseek-official
+
+    - id: web-fetch-http
+      name: '@deepseek-ai/dsh-web-fetch-http'
+      config: {}
 
     - id: web-search-deepseek
       name: '@deepseek-ai/dsh-web-search-deepseek'

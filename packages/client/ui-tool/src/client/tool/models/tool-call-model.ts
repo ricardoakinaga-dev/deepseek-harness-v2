@@ -206,6 +206,12 @@ function deriveBody(variant: ToolRowVariant, argsRaw: string): string | null {
   return JSON.stringify(parsed, null, 2)
 }
 
+/** Prefer the host's display projection when a tool supplied one for the row. */
+function displaySummary(block: ToolCallBlock, fallback: string): string {
+  const call = block.callView
+  return call?.card === 'generic' && call.kind === 'fetch' ? call.title : fallback
+}
+
 /**
  * Derive the full row model from a frozen call slice.
  * @param toolName - wire tool name (dispatch-supplied; survives windowless results).
@@ -224,12 +230,13 @@ export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: strin
   const base = argsRaw === ''
     ? block.callId
     : abbreviateHomePath(relativizeToCwd(deriveSummary(variant, argsRaw), cwd), home)
+  const safeBase = displaySummary(block, base)
   const toolTitle = TOOL_TITLES[toolName]
   // Others keeps the static "Tool call" title (figma literal); the real tool
   // name rides the mutable summary slot unless the tool owns a specific title.
   const summary = variant === 'others' && toolName !== '' && toolTitle === undefined
-    ? `${toolName} · ${base}`
-    : base
+    ? `${toolName} · ${safeBase}`
+    : safeBase
   // The empty string is "no text" for both derived result fields: a settled
   // call with blank content has nothing to expand, and a blank first line
   // would erase the collapsed error row's summary slot.

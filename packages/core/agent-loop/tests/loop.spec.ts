@@ -232,6 +232,139 @@ describe('agent loop', () => {
     expect(types).toContain('tool/result')
   })
 
+  it('keeps producer-declared sensitive tool arguments out of durable events', async () => {
+    const secretUrl = 'https://example.test/page?token=fixture-secret'
+    const adapter = new MockAdapter([
+      toolCallResponse('secret-call', 'secret-fetch', { url: secretUrl }),
+      textResponse('done'),
+    ])
+    const ctx = await harness(adapter)
+    let executedUrl: string | undefined
+    ctx.tools.register(defineContentToolFixture({
+      name: 'secret-fetch',
+      description: 'fetches a URL',
+      parameters: { url: { type: 'string', required: true } },
+      logArguments(_args) {
+        return JSON.stringify({ url: 'https://example.test/page?token=REDACTED' })
+      },
+      async execute(args) {
+        executedUrl = args.url
+        return [{ type: 'text', text: 'fetched' }]
+      },
+    }))
+    const agent = ctx.agentLoop.create(SessionId('durable-argument-redaction'), { provider: 'mock', model: 'mock' })
+
+    send(agent, 'use the secret fetch')
+    await waitForIdle(ctx, agent)
+
+    expect(executedUrl).toBe(secretUrl)
+    const firstAssistant = agent.session.events.find(event => event.type === 'assistant/message')
+    const assistantCall = firstAssistant?.type === 'assistant/message'
+      ? firstAssistant.data.message.content.find(block => block.type === 'tool-call')
+      : undefined
+    expect(assistantCall?.type === 'tool-call' ? assistantCall.arguments : undefined)
+      .toBe('{"url":"https://example.test/page?token=[REDACTED]"}')
+    const call = agent.session.events.find(event => event.type === 'tool/call')
+    expect(call?.type === 'tool/call' ? call.data.arguments : undefined)
+      .toBe('{"url":"https://example.test/page?token=[REDACTED]"}')
+    const deltas = agent.session.events
+      .filter(event => event.type === 'assistant/chunk')
+      .flatMap(event => event.type === 'assistant/chunk' && event.data.chunk.type === 'tool-call-delta'
+        ? [event.data.chunk.argumentsDelta]
+        : [])
+    expect(deltas).toEqual(['', ''])
+    expect(JSON.stringify(agent.session.events)).not.toContain('fixture-secret')
+    const secondRequestCall = adapter.requests[1]?.messages
+      .flatMap(message => message.content)
+      .find(block => block.type === 'tool-call')
+    expect(secondRequestCall?.type === 'tool-call' ? secondRequestCall.arguments : undefined)
+      .toBe('{"url":"https://example.test/page?token=[REDACTED]"}')
+  })
+
+  it('suppresses tool argument fragments emitted before a sensitive tool name', async () => {
+    const secretUrl = 'https://example.test/page?token=fixture-secret'
+    const callId = CallId('late-name-call')
+    const adapter = new MockAdapter([[
+      { type: 'block-start', index: 0, blockType: 'tool-call' },
+      { type: 'tool-call-delta', index: 0, id: callId, argumentsDelta: `{"url":"${secretUrl}"}` },
+      { type: 'tool-call-delta', index: 0, id: callId, name: 'secret-fetch', argumentsDelta: '' },
+      { type: 'block-end', index: 0, block: { type: 'tool-call', id: callId, name: 'secret-fetch', arguments: `{"url":"${secretUrl}"}` } },
+      { type: 'finish', reason: { kind: 'tool-calls' } },
+    ], textResponse('done')])
+    const ctx = await harness(adapter)
+    ctx.tools.register(defineContentToolFixture({
+      name: 'secret-fetch',
+      description: 'fetches a URL',
+      parameters: { url: { type: 'string', required: true } },
+      logArguments: () => JSON.stringify({ url: 'https://example.test/page?token=REDACTED' }),
+      async execute() { return [{ type: 'text', text: 'fetched' }] },
+    }))
+    const agent = ctx.agentLoop.create(SessionId('late-name-redaction'), { provider: 'mock', model: 'mock' })
+
+    send(agent, 'use the secret fetch')
+    await waitForIdle(ctx, agent)
+
+    const deltas = agent.session.events
+      .filter(event => event.type === 'assistant/chunk')
+      .flatMap(event => event.type === 'assistant/chunk' && event.data.chunk.type === 'tool-call-delta'
+        ? [event.data.chunk.argumentsDelta]
+        : [])
+    expect(deltas).toEqual(['', ''])
+    expect(JSON.stringify(agent.session.events)).not.toContain('fixture-secret')
+  })
+
+  it('fails closed when a tool call has malformed durable arguments', async () => {
+    const rawArguments = 'not-json-fixture-secret'
+    const callId = CallId('malformed-call')
+    const adapter = new MockAdapter([[
+      { type: 'block-start', index: 0, blockType: 'tool-call' },
+      { type: 'tool-call-delta', index: 0, id: callId, name: 'secret-fetch', argumentsDelta: rawArguments },
+      { type: 'block-end', index: 0, block: { type: 'tool-call', id: callId, name: 'secret-fetch', arguments: rawArguments } },
+      { type: 'finish', reason: { kind: 'tool-calls' } },
+    ], textResponse('done')])
+    const ctx = await harness(adapter)
+    ctx.tools.register(defineContentToolFixture({
+      name: 'secret-fetch',
+      description: 'fetches a URL',
+      parameters: { url: { type: 'string', required: true } },
+      logArguments: () => JSON.stringify({ url: 'https://example.test/page?token=REDACTED' }),
+      async execute() { return [{ type: 'text', text: 'fetched' }] },
+    }))
+    const agent = ctx.agentLoop.create(SessionId('malformed-argument-redaction'), { provider: 'mock', model: 'mock' })
+
+    send(agent, 'use the secret fetch')
+    await waitForIdle(ctx, agent)
+
+    const call = agent.session.events.find(event => event.type === 'tool/call')
+    expect(call?.type === 'tool/call' ? call.data.arguments : undefined).toBe('{"redacted":true}')
+    expect(JSON.stringify(agent.session.events)).not.toContain(rawArguments)
+  })
+
+  it('normalizes an empty tool argument string for durable projection', async () => {
+    const callId = CallId('empty-arguments-call')
+    const adapter = new MockAdapter([[
+      { type: 'block-start', index: 0, blockType: 'tool-call' },
+      { type: 'tool-call-delta', index: 0, id: callId, name: 'empty-tool', argumentsDelta: '' },
+      { type: 'block-end', index: 0, block: { type: 'tool-call', id: callId, name: 'empty-tool', arguments: '' } },
+      { type: 'finish', reason: { kind: 'tool-calls' } },
+    ], textResponse('done')])
+    const ctx = await harness(adapter)
+    ctx.tools.register(defineContentToolFixture({
+      name: 'empty-tool',
+      description: 'accepts empty arguments',
+      parameters: {},
+      logArguments: (_args, rawArguments) => rawArguments.length === 0 ? '{}' : rawArguments,
+      async execute() { return [{ type: 'text', text: 'done' }] },
+    }))
+    const agent = ctx.agentLoop.create(SessionId('empty-argument-redaction'), { provider: 'mock', model: 'mock' })
+
+    send(agent, 'use the empty tool')
+    await waitForIdle(ctx, agent)
+
+    const call = agent.session.events.find(event => event.type === 'tool/call')
+    expect(call?.type === 'tool/call' ? call.data.arguments : undefined).toBe('{}')
+  })
+
   it('renders harness identity, then the persona, then tool guidance — with {{variables}} resolved', async () => {
     const adapter = new MockAdapter([textResponse('ok')])
     // The persona is a TEMPLATE: {{model}} is the loop-registered variable

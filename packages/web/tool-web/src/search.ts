@@ -10,6 +10,12 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, JsonValue, ToolResult, WebSearchResultView, WebSource } from '@deepseek-ai/dsh-tools'
 import type { WebSearchResult, WebSearchSource } from '@deepseek-ai/dsh-web'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+import { markUntrustedExternalContent, redactUrlForDisplay } from './fetch.ts'
+
+/** Redact query and fragment values in HTTP(S) URLs embedded in provider text. */
+function redactUrlsInText(input: string): string {
+  return input.replace(/https?:\/\/[^\s<>"'`]+/gi, match => redactUrlForDisplay(match))
+}
 
 /**
  * Default upper bound on returned sources (the `searchMaxResults` config).
@@ -67,22 +73,25 @@ function sourceLabel(url: string, title: string | undefined): string {
  * Format a search result as one model-facing text block.
  *
  * @param result - the seam's search outcome.
- * @returns the provider answer (when any), a markdown source list with snippet
- *   and date metadata (or `No results found.`), a refine-the-query note when
- *   truncated, and a standing cite-your-sources instruction.
+ * @returns the untrusted-content marker and instruction followed by the
+ *   provider answer (when any), a markdown source list with snippet and date
+ *   metadata (or `No results found.`), a refine-the-query note when truncated,
+ *   and a standing cite-your-sources instruction.
  */
 export function formatSearchOutput(result: WebSearchResult): string {
   const parts: string[] = []
-  if (result.content !== undefined && result.content.length > 0) parts.push(result.content)
+  if (result.content !== undefined && result.content.length > 0) parts.push(redactUrlsInText(result.content))
 
   if (result.sources.length > 0) {
     const lines = result.sources.map((source) => {
-      const label = sourceLabel(source.url, source.title)
+      const displayUrl = redactUrlForDisplay(source.url)
+      const displayTitle = source.title === undefined ? undefined : redactUrlsInText(source.title)
+      const label = sourceLabel(displayUrl, displayTitle)
       const meta: string[] = []
-      if (source.snippet !== undefined && source.snippet.length > 0) meta.push(source.snippet)
+      if (source.snippet !== undefined && source.snippet.length > 0) meta.push(redactUrlsInText(source.snippet))
       if (source.publishedAt !== undefined && source.publishedAt.length > 0) meta.push(`(${source.publishedAt})`)
       const suffix = meta.length > 0 ? ` — ${meta.join(' ')}` : ''
-      return `- [${label}](${source.url})${suffix}`
+      return `- [${label}](${displayUrl})${suffix}`
     })
     parts.push(`Sources:\n${lines.join('\n')}`)
   } else if (result.content === undefined || result.content.length === 0) {
@@ -91,7 +100,7 @@ export function formatSearchOutput(result: WebSearchResult): string {
 
   if (result.truncated) parts.push(`(Showing the first ${result.sources.length} sources. Refine the query for more.)`)
   parts.push('Cite the relevant URLs above as markdown links in your answer.')
-  return parts.join('\n\n')
+  return markUntrustedExternalContent(parts.join('\n\n'))
 }
 
 /**
@@ -114,6 +123,8 @@ export function presentSearchCall(args: WebSearchArgs): GenericCallView {
  * text cannot carry (the owning rationale is the web-result-card Agent Note).
  */
 export interface WebSearchMeta {
+  /** Structural replay marker for content retrieved from external search providers. */
+  untrustedExternalContent: true
   /** The faithful structured sources, in result order. */
   sources: WebSource[]
   /** True when the seam or multi-query merge cut the source list to honor the result cap. */
@@ -137,9 +148,9 @@ function projectSource(source: WebSearchSource): {
   publishedAt?: string
 } {
   return {
-    url: source.url,
-    ...source.title !== undefined ? { title: source.title } : {},
-    ...source.snippet !== undefined ? { snippet: source.snippet } : {},
+    url: redactUrlForDisplay(source.url),
+    ...source.title !== undefined ? { title: redactUrlsInText(source.title) } : {},
+    ...source.snippet !== undefined ? { snippet: redactUrlsInText(source.snippet) } : {},
     ...source.publishedAt !== undefined ? { publishedAt: source.publishedAt } : {},
   }
 }
@@ -149,13 +160,15 @@ function projectSource(source: WebSearchSource): {
  * presentation meta ({@link WebSearchMeta} as opaque JSON).
  *
  * @param value - the canonical `web_search` output value (the seam's result shape).
- * @returns the structured sources, the truncation flag, and the answer when present.
+ * @returns the structural untrusted-content marker, sources, truncation flag,
+ *   and answer when present.
  */
 export function searchMetaFromValue(value: WebSearchResult): JsonValue {
   return {
+    untrustedExternalContent: true,
     sources: value.sources.map(projectSource),
     truncated: value.truncated,
-    ...value.content !== undefined ? { answer: value.content } : {},
+    ...value.content !== undefined ? { answer: redactUrlsInText(value.content) } : {},
   }
 }
 
@@ -179,14 +192,20 @@ function isWebSource(value: unknown): value is WebSource {
  */
 export function searchMetaFromResult(meta: unknown): WebSearchMeta | undefined {
   if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) return undefined
-  const { sources, truncated, answer } = meta as Record<string, unknown>
-  if (!Array.isArray(sources) || !sources.every(isWebSource)) return undefined
+  const { untrustedExternalContent, sources, truncated, answer } = meta as Record<string, unknown>
+  if (untrustedExternalContent !== true || !Array.isArray(sources) || !sources.every(isWebSource)) return undefined
   if (typeof truncated !== 'boolean') return undefined
   if (answer !== undefined && typeof answer !== 'string') return undefined
   return {
-    sources,
+    untrustedExternalContent: true,
+    sources: sources.map(source => ({
+      ...source,
+      url: redactUrlForDisplay(source.url),
+      ...source.title !== undefined ? { title: redactUrlsInText(source.title) } : {},
+      ...source.snippet !== undefined ? { snippet: redactUrlsInText(source.snippet) } : {},
+    })),
     truncated,
-    ...answer !== undefined ? { answer } : {},
+    ...answer !== undefined ? { answer: redactUrlsInText(answer) } : {},
   }
 }
 

@@ -6,8 +6,9 @@
 
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { computeDirectoryDigest } from '@deepseek-ai/dsh-extension-security'
 import {
   composeEntries,
   healProfilesModuleFallback,
@@ -23,8 +24,27 @@ import {
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'dsh-profile-'))
 
+const BUNDLE_SECURITY = {
+  schema: 1,
+  integrity: { algorithm: 'sha256', scope: 'package-tree' },
+  trust: 'system',
+  isolation: 'in-process',
+  capabilities: ['tool'],
+  permissions: [],
+  conflicts: [],
+}
+
 /** Stage a fake installed app: package.json with deps and a node_modules holding bundles. */
-function stageInstallation(bundles: Record<string, { patch?: string; deps?: Record<string, string> }>): string {
+function stageInstallation(bundles: Record<string, {
+  patch?: string
+  patchPath?: string
+  declaredPatchPath?: string
+  deps?: Record<string, string>
+  security?: unknown
+  omitSecurity?: boolean
+  manifestName?: string
+  version?: string
+}>): string {
   const root = tmp()
   const appDir = join(root, 'app')
   mkdirSync(join(appDir, 'node_modules'), { recursive: true })
@@ -33,13 +53,19 @@ function stageInstallation(bundles: Record<string, { patch?: string; deps?: Reco
     appDeps[name] = '0.0.0'
     const dir = join(appDir, 'node_modules', name)
     mkdirSync(dir, { recursive: true })
+    const declaredPatchPath = spec.declaredPatchPath ?? spec.patchPath ?? './cordis.patch.yml'
     writeFileSync(join(dir, 'package.json'), JSON.stringify({
-      name,
-      version: '0.0.0',
+      name: spec.manifestName ?? name,
+      version: spec.version ?? '0.0.0',
       dependencies: spec.deps ?? {},
-      ...spec.patch === undefined ? {} : { dsh: { bundle: { patch: './cordis.patch.yml' } } },
+      ...spec.patch === undefined && spec.declaredPatchPath === undefined ? {} : {
+        dsh: { bundle: {
+          patch: declaredPatchPath,
+          ...(spec.omitSecurity ? {} : { security: spec.security ?? BUNDLE_SECURITY }),
+        } },
+      },
     }))
-    if (spec.patch !== undefined) writeFileSync(join(dir, 'cordis.patch.yml'), spec.patch)
+    if (spec.patch !== undefined) writeFileSync(join(dir, spec.patchPath ?? 'cordis.patch.yml'), spec.patch)
   }
   writeFileSync(join(appDir, 'package.json'), JSON.stringify({ name: 'dsh-app', dependencies: appDeps }))
   return join(appDir, 'package.json')
@@ -109,7 +135,7 @@ describe('resolveBundleDir', () => {
       name: 'sealed-bundle',
       version: '0.0.0',
       exports: { '.': './index.js' },
-      dsh: { bundle: { patch: './cordis.patch.yml' } },
+      dsh: { bundle: { patch: './cordis.patch.yml', security: BUNDLE_SECURITY } },
     }))
     writeFileSync(join(dir, 'index.js'), '')
     writeFileSync(join(dir, 'cordis.patch.yml'), '[]\n')
@@ -122,13 +148,14 @@ describe('loadProfile', () => {
     const anchor = stageInstallation({
       'bundle-a': { patch: '- insert:\n    - id: a\n      name: pkg-a\n' },
       'bundle-b': { patch: '- id: a\n  config:\n    v: 2\n' },
+      'bundle-c': { patch: '[]\n', security: { ...BUNDLE_SECURITY, conflicts: ['capability:tool'] } },
     })
     const home = tmp()
     const dir = resolveProfileDir('demo', home)
-    initProfile(dir, ['bundle-a', 'bundle-b'])
+    initProfile(dir, ['bundle-a', 'bundle-b', 'bundle-c'])
     writeFileSync(join(dir, PROFILE_PATCH_FILENAME), '- id: a\n  config:\n    v: 3\n')
     const profile = loadProfile('t', 'demo', anchor, home)
-    expect(profile.layers.map(layer => layer.packageName)).toEqual(['bundle-a', 'bundle-b'])
+    expect(profile.layers.map(layer => layer.packageName)).toEqual(['bundle-a', 'bundle-b', 'bundle-c'])
     expect(profile.patches).toHaveLength(1)
     const entries = composeEntries([
       ...profile.layers.map(layer => layer.patches),
@@ -194,6 +221,162 @@ describe('loadProfile', () => {
     const dir = resolveProfileDir('demo', home)
     initProfile(dir, ['not-a-bundle'])
     expect(() => loadProfile('t', 'demo', anchor, home)).toThrow('declares no dsh.bundle')
+  })
+
+  it('fails closed for missing or unsafe bundle security metadata', () => {
+    const cases = [
+      { name: 'missing', spec: { patch: '[]\n', omitSecurity: true }, message: 'invalid bundle security metadata' },
+      { name: 'identity-mismatch', spec: { patch: '[]\n', manifestName: 'different-name' }, message: 'identity mismatch' },
+      { name: 'version-missing', spec: { patch: '[]\n', version: '' }, message: 'no package version' },
+      {
+        name: 'process-bundle',
+        spec: { patch: '[]\n', security: { ...BUNDLE_SECURITY, isolation: 'process' } },
+        message: 'unsupported process isolation',
+      },
+      { name: 'traversal', spec: { patch: '[]\n', patchPath: '../outside.yml' }, message: 'patch path escapes its package' },
+      { name: 'absolute', spec: { declaredPatchPath: '/tmp/outside.yml' }, message: 'patch path must be relative' },
+      { name: 'nul', spec: { declaredPatchPath: 'bad\u0000path' }, message: 'patch path must be relative' },
+    ] as const
+    for (const testCase of cases) {
+      const anchor = stageInstallation({ [testCase.name]: testCase.spec })
+      const home = tmp()
+      const dir = resolveProfileDir('demo', home)
+      initProfile(dir, [testCase.name])
+      expect(() => loadProfile('t', 'demo', anchor, home)).toThrow(testCase.message)
+    }
+
+    const symlinkAnchor = stageInstallation({ symlink: { patch: '[]\n', patchPath: 'link.yml' } })
+    const packageDir = join(dirname(symlinkAnchor), 'node_modules', 'symlink')
+    const outside = join(dirname(symlinkAnchor), 'outside.yml')
+    writeFileSync(outside, '[]\n')
+    rmSync(join(packageDir, 'link.yml'))
+    symlinkSync(outside, join(packageDir, 'link.yml'))
+    const symlinkHome = tmp()
+    const symlinkProfile = resolveProfileDir('demo', symlinkHome)
+    initProfile(symlinkProfile, ['symlink'])
+    expect(() => loadProfile('t', 'demo', symlinkAnchor, symlinkHome)).toThrow('symbolic link')
+  })
+
+  it('rejects an invalid profile policy and a bundle denied by that policy', () => {
+    const anchor = stageInstallation({ denied: { patch: '[]\n' } })
+    const invalidHome = tmp()
+    const invalidDir = resolveProfileDir('demo', invalidHome)
+    initProfile(invalidDir, ['denied'])
+    writeProfileManifest(invalidDir, { dsh: { profile: { bundles: ['denied'], security: { schema: 1, default: 'invalid' } } } })
+    expect(() => loadProfile('t', 'demo', anchor, invalidHome)).toThrow('invalid profile security policy')
+
+    const deniedHome = tmp()
+    const deniedDir = resolveProfileDir('demo', deniedHome)
+    initProfile(deniedDir, ['denied'])
+    writeProfileManifest(deniedDir, {
+      dsh: {
+        profile: {
+          bundles: ['denied'],
+          security: {
+            schema: 1,
+            default: 'deny',
+            allow: { trust: [], isolation: [], capabilities: [], permissions: [] },
+            pins: {},
+          },
+        },
+      },
+    })
+    expect(() => loadProfile('t', 'demo', anchor, deniedHome)).toThrow('security policy rejected')
+  })
+
+  it('requires external integrity pins and rejects conflicts', () => {
+    const anchor = stageInstallation({
+      pinned: { patch: '[]\n' },
+      'conflict-a': { patch: '[]\n', security: { ...BUNDLE_SECURITY, conflicts: ['package:conflict-b'] } },
+      'conflict-b': { patch: '[]\n' },
+      'unmatched-conflict': {
+        patch: '[]\n', security: { ...BUNDLE_SECURITY, conflicts: ['package:not-installed'] },
+      },
+      'self-conflict': {
+        patch: '[]\n', security: { ...BUNDLE_SECURITY, conflicts: ['package:self-conflict'] },
+      },
+    })
+    const pinHome = tmp()
+    const pinDir = resolveProfileDir('demo', pinHome)
+    initProfile(pinDir, ['pinned'])
+    writeProfileManifest(pinDir, {
+      name: 'dsh-profile-demo',
+      dsh: {
+        profile: {
+          bundles: ['pinned'],
+          security: {
+            schema: 1,
+            default: 'allow-system',
+            pins: { 'pinned@0.0.0': `sha256:${'0'.repeat(64)}` },
+          },
+        },
+      },
+    })
+    expect(() => loadProfile('t', 'demo', anchor, pinHome)).toThrow('integrity pin mismatch')
+
+    const conflictHome = tmp()
+    const conflictDir = resolveProfileDir('demo', conflictHome)
+    initProfile(conflictDir, ['conflict-a', 'conflict-b'])
+    expect(() => loadProfile('t', 'demo', anchor, conflictHome)).toThrow('conflicts with')
+
+    const unmatchedHome = tmp()
+    const unmatchedDir = resolveProfileDir('demo', unmatchedHome)
+    initProfile(unmatchedDir, ['unmatched-conflict'])
+    expect(loadProfile('t', 'demo', anchor, unmatchedHome).layers).toHaveLength(1)
+
+    const selfHome = tmp()
+    const selfDir = resolveProfileDir('demo', selfHome)
+    initProfile(selfDir, ['self-conflict'])
+    expect(() => loadProfile('t', 'demo', anchor, selfHome)).toThrow('conflicts with')
+  })
+
+  it('distinguishes profile-local bundles from installation-owned bundles', () => {
+    const anchor = stageInstallation({})
+    const home = tmp()
+    const dir = resolveProfileDir('demo', home)
+    initProfile(dir, ['local-bundle'])
+    const packageDir = join(dir, 'node_modules', 'local-bundle')
+    mkdirSync(packageDir, { recursive: true })
+    writeFileSync(join(packageDir, 'cordis.patch.yml'), '[]\n')
+    writeFileSync(join(packageDir, 'package.json'), JSON.stringify({
+      name: 'local-bundle',
+      version: '0.0.0',
+      dsh: { bundle: { patch: './cordis.patch.yml', security: { ...BUNDLE_SECURITY, trust: 'system' } } },
+    }))
+    expect(() => loadProfile('t', 'demo', anchor, home)).toThrow('resolved source is "user"')
+
+    const validHome = tmp()
+    const validDir = resolveProfileDir('demo', validHome)
+    initProfile(validDir, ['local-bundle'])
+    const validPackageDir = join(validDir, 'node_modules', 'local-bundle')
+    mkdirSync(validPackageDir, { recursive: true })
+    writeFileSync(join(validPackageDir, 'cordis.patch.yml'), '[]\n')
+    writeFileSync(join(validPackageDir, 'package.json'), JSON.stringify({
+      name: 'local-bundle',
+      version: '0.0.0',
+      dsh: { bundle: { patch: './cordis.patch.yml', security: { ...BUNDLE_SECURITY, trust: 'user' } } },
+    }))
+    const digest = computeDirectoryDigest(validPackageDir)
+    writeProfileManifest(validDir, {
+      name: 'dsh-profile-demo',
+      dsh: {
+        profile: {
+          bundles: ['local-bundle'],
+          security: {
+            schema: 1,
+            default: 'deny',
+            allow: {
+              trust: ['user'],
+              isolation: ['in-process'],
+              capabilities: ['tool'],
+              permissions: [],
+            },
+            pins: { 'local-bundle@0.0.0': digest },
+          },
+        },
+      },
+    })
+    expect(loadProfile('t', 'demo', anchor, validHome).layers).toHaveLength(1)
   })
 })
 

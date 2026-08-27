@@ -88,12 +88,13 @@ export function launchAcpTestAgent(options: AcpTestLaunchOptions): LaunchedAcpTe
       DSH_AGENTS_HOME: join(cwd, '.agents'),
     },
   })
+  const childEnvironment = { ...process.env, ...launch.env }
   const child = spawn(
     launch.command,
     launch.args,
     {
       cwd,
-      env: { ...process.env, ...launch.env },
+      env: childEnvironment,
       stdio: ['pipe', 'pipe', 'pipe'],
     },
   )
@@ -202,7 +203,7 @@ export function launchAcpTestAgent(options: AcpTestLaunchOptions): LaunchedAcpTe
     client,
     updates,
     rawStdout: () => Buffer.concat(rawBuffers).toString('utf8'),
-    stderr: () => stderrChunks.join(''),
+    stderr: () => filterExpectedRuntimeWarnings(stderrChunks.join('')),
     waitForUpdate(match): Promise<SessionNotification['update']> {
       if (updateStreamFailure !== undefined) return Promise.reject(updateStreamFailure)
       return new Promise((resolve, reject) => updateWaiters.push({ match, resolve, reject }))
@@ -276,6 +277,17 @@ export function launchAcpTestAgent(options: AcpTestLaunchOptions): LaunchedAcpTe
       return propagateFailureAfterDrain()
     },
   }
+}
+
+const SQLITE_EXPERIMENTAL_WARNING = new RegExp(
+  '^\\(node:\\d+\\) ExperimentalWarning: SQLite is an experimental feature and might change at any time\\r?\\n'
+    + '\\(Use `node --trace-warnings \\.\\.\\.` to show where the warning was created\\)\\r?\\n?',
+  'gm',
+)
+
+/** Remove only Node's known SQLite warning from the harness-owned diagnostic projection. */
+function filterExpectedRuntimeWarnings(stderr: string): string {
+  return stderr.replace(SQLITE_EXPERIMENTAL_WARNING, '')
 }
 
 /** Resolve once a running child exits. */

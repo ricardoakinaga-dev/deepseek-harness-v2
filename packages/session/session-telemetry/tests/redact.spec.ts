@@ -1,8 +1,8 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 /**
- * The `session-telemetry/record` waterfall contract: pass-through when no listener is
- * mounted, listener stacking and replacement, ops-record coverage, the
- * untouched canonical log, and the fail-closed containment of a throwing rule.
+ * The `session-telemetry/record` waterfall contract: built-in redaction when no
+ * listener is mounted, listener stacking and replacement, ops-record coverage,
+ * the untouched canonical log, and fail-closed containment of a throwing rule.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -10,6 +10,7 @@ import { Context } from '@deepseek-ai/cordis'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import {
   SessionTelemetryCoordinator,
+  redactTelemetryRecord,
   type SessionTelemetrySink,
   type SessionTelemetryRecord,
 } from '../src/index.ts'
@@ -37,14 +38,34 @@ async function setup() {
 }
 
 describe('session-telemetry/record waterfall', () => {
-  it('passes records through unchanged when no listener is mounted', async () => {
+  it('redacts sensitive and non-scalar attributes for direct sink callers', () => {
+    const record = redactTelemetryRecord({
+      channel: 'ops',
+      time: 0,
+      severity: 'info',
+      attributes: {
+        'api-key': 'secret',
+        safe: 'value',
+        malformed: { nested: 'secret' } as never,
+      },
+      body: { token: 'secret' },
+    })
+    expect(record.attributes).toEqual({
+      'api-key': '[REDACTED]',
+      safe: 'value',
+      malformed: '[REDACTED]',
+    })
+    expect(record.body).toEqual({ token: '[REDACTED]' })
+  })
+
+  it('redacts records even when no listener is mounted', async () => {
     const { ctx, backend } = await setup()
     const session = ctx.sessions.create(SessionId('w'))
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: `key ${FIXTURE_SECRET}` }], source: { kind: 'user' },
     }), { surfaceOp: 'append' })
     const body = backend.records[0]!.body as { content: { text: string }[] }
-    expect(body.content[0]!.text).toBe(`key ${FIXTURE_SECRET}`)
+    expect(body.content[0]!.text).toBe('key [REDACTED]')
   })
 
   it('applies a mounted rule to every outbound record, ops records included', async () => {

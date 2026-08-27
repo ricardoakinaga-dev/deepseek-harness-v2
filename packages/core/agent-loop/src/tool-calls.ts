@@ -12,6 +12,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { assertNever, createToolResultMessage, type ToolCallBlock } from '@deepseek-ai/dsh-llm'
 import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
 import { TOOL_ABORTED_BEFORE_DISPATCH, TOOL_RUNTIME_SCHEDULER, type ToolExecutionInput, type ToolExecutionMode, type ToolExecutionResult, type ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -93,7 +94,7 @@ export async function executeToolCalls(
     next += outcome.consumed
     concluded ||= outcome.concluded
     if (outcome.aborted) {
-      for (const call of planned.slice(next)) appendSkippedToolCall(session, turn, step, call.block)
+      for (const call of planned.slice(next)) appendSkippedToolCall(ctx, session, agent, turn, step, call.block)
       return { concluded }
     }
   }
@@ -127,7 +128,8 @@ async function runGroup(
   signal: AbortSignal,
   acceptContext: (context: UserMessage) => void,
 ): Promise<GroupOutcome> {
-  const { session } = ctx.agents.requireInitiator()
+  const agent = ctx.agents.requireInitiator()
+  const { session } = agent
   const { maxParallelToolCalls } = ctx.agentLoop.config
   const slots: (Slot | undefined)[] = group.map(() => undefined)
   // Started slots retain their `tool/call` seq so the result can cite it.
@@ -164,7 +166,7 @@ async function runGroup(
   const startCall = async (index: number): Promise<void> => {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded index
     const call = group[index]!
-    callSeqs[index] = appendToolCall(session, turn, step, call.block)
+    callSeqs[index] = appendToolCall(ctx, session, agent, turn, step, call.block)
     started++
     const prepared = await ctx.tools[TOOL_RUNTIME_SCHEDULER].prepare(call.exec)
     throwSchedulerFailure()
@@ -237,7 +239,7 @@ async function runGroup(
   if (aborted) {
     // Started calls and accepted context settle first; every remaining model
     // call then receives an ordered synthetic result before the turn aborts.
-    for (const call of group.slice(started)) appendSkippedToolCall(session, turn, step, call.block)
+    for (const call of group.slice(started)) appendSkippedToolCall(ctx, session, agent, turn, step, call.block)
     return { consumed: group.length, aborted: true, concluded }
   }
   /* v8 ignore next -- unreachable: a non-aborted group commits every started call */
@@ -246,8 +248,15 @@ async function runGroup(
 }
 
 /** Append the durable call/result pair for a model call skipped after cancellation. */
-function appendSkippedToolCall(session: Session, turn: number, step: number, block: ToolCallBlock): void {
-  const callSeq = appendToolCall(session, turn, step, block)
+function appendSkippedToolCall(
+  ctx: Context,
+  session: Session,
+  agent: Agent,
+  turn: number,
+  step: number,
+  block: ToolCallBlock,
+): void {
+  const callSeq = appendToolCall(ctx, session, agent, turn, step, block)
   appendToolResult(session, turn, step, block, {
     content: [{ type: 'text', text: 'Error: tool call aborted before dispatch' }],
     isError: true,
@@ -259,8 +268,21 @@ function appendSkippedToolCall(session: Session, turn: number, step: number, blo
 }
 
 /** Append a started call and return the event seq that its result must cite. */
-function appendToolCall(session: Session, turn: number, step: number, block: ToolCallBlock): number {
-  const event = session.append('tool/call', { turn, step, callId: block.id, name: block.name, arguments: block.arguments })
+function appendToolCall(
+  ctx: Context,
+  session: Session,
+  agent: Agent,
+  turn: number,
+  step: number,
+  block: ToolCallBlock,
+): number {
+  const event = session.append('tool/call', {
+    turn,
+    step,
+    callId: block.id,
+    name: block.name,
+    arguments: ctx.tools.logArguments(block.name, parseArguments(block.arguments), block.arguments, agent),
+  })
   return event.seq
 }
 

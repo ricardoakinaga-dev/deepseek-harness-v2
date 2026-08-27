@@ -3,10 +3,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  COVERAGE_COORDINATOR_TIMEOUT_ENV,
   COVERAGE_PARTITION_MODE_ENV,
   COVERAGE_PARTITIONS_ENV,
   COVERAGE_TEST_TIMEOUT_ENV,
   CoveragePartitionCoordinator,
+  coverageCoordinatorTimeoutMs,
   coverageTestTimeoutArgs,
   forwardedCoverageArgs,
   parseCoveragePartitionCount,
@@ -67,6 +69,13 @@ describe('coverage partition timeout', () => {
   it('rejects invalid timeout input', () => {
     expect(() => coverageTestTimeoutArgs('0'))
       .toThrow(`${COVERAGE_TEST_TIMEOUT_ENV} must be a positive integer`)
+  })
+
+  it('uses a bounded coordinator deadline and rejects invalid overrides', () => {
+    expect(coverageCoordinatorTimeoutMs(undefined)).toBeGreaterThan(0)
+    expect(coverageCoordinatorTimeoutMs('1200')).toBe(1200)
+    expect(() => coverageCoordinatorTimeoutMs('0'))
+      .toThrow(`${COVERAGE_COORDINATOR_TIMEOUT_ENV} must be a positive integer`)
   })
 })
 
@@ -233,6 +242,31 @@ describe('coverage partition coordinator', () => {
     expect(secondFinished).toBe(true)
     expect(runCommand).toHaveBeenCalledTimes(3)
   })
+
+  it('aborts live partitions at the coordinator deadline and skips merge', async () => {
+    const root = await temporaryRoot()
+    const reported = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const runCommand = vi.fn(async (command: CoverageCommand, signal?: AbortSignal) => {
+      await writeBlob(command)
+      if (command.label === 'merged coverage report') return passed
+      if (signal === undefined) throw new Error('test runner did not receive an abort signal')
+      await new Promise<undefined>((resolve) => {
+        signal.addEventListener('abort', () => { resolve(undefined) }, { once: true })
+      })
+      return { exitCode: null, signalCode: 'SIGTERM' as const, error: 'coverage command aborted' }
+    })
+    const coordinator = new CoveragePartitionCoordinator({
+      root,
+      partitions: 2,
+      pnpmEntrypoint: '/pnpm.cjs',
+      timeoutMs: 20,
+      runCommand,
+    })
+
+    await expect(coordinator.run()).resolves.toBe(1)
+    expect(runCommand).toHaveBeenCalledTimes(2)
+    expect(reported).toHaveBeenCalledWith('coverage-partitions: FAIL coordinator deadline (20ms)')
+  }, 15_000)
 
   it('unlinks a link-shaped coverage path without touching its target', async () => {
     const root = await temporaryRoot()

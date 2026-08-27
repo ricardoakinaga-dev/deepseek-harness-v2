@@ -70,8 +70,40 @@ describe('parseDshArgs', () => {
       .toEqual({ mode: 'dump-config', profile: 'web', defaultOnly: true, patches: [] })
   })
 
+  it('routes read-only profile status in the requested output format', () => {
+    expect(parse(['status', '--profile', 'web']))
+      .toEqual({ mode: 'status', profile: 'web', format: 'human' })
+    expect(parse(['status', '--profile', 'web', '--format', 'json']))
+      .toEqual({ mode: 'status', profile: 'web', format: 'json' })
+    expect(parse(['status', '--profile', 'web', '--json']))
+      .toEqual({ mode: 'status', profile: 'web', format: 'json' })
+    expect(parse(['status', '--format=json', '--profile', 'tui']))
+      .toEqual({ mode: 'status', profile: 'tui', format: 'json' })
+  })
+
+  it('routes read-only operational inventories', () => {
+    expect(parse(['agent', 'list', '--json']))
+      .toEqual({ mode: 'inventory', resource: 'agent', action: 'list', format: 'json' })
+    expect(parse(['session', 'export', 'session-1', '--format', 'json']))
+      .toEqual({ mode: 'inventory', resource: 'session', action: 'export', id: 'session-1', format: 'json' })
+    expect(parse(['skill', 'validate', 'local-skill', '--cwd', './workspace']))
+      .toEqual({ mode: 'inventory', resource: 'skill', action: 'validate', id: 'local-skill', cwd: './workspace', format: 'human' })
+    expect(parse(['workflow', 'inspect', '--profile', 'headless', '--json']))
+      .toEqual({ mode: 'inventory', resource: 'workflow', action: 'inspect', profile: 'headless', format: 'json' })
+    expect(parse(['plugin', '--profile', 'web', 'inspect', 'workflow-worker-thread', '--json']))
+      .toEqual({ mode: 'inventory', resource: 'plugin', action: 'inspect', profile: 'web', id: 'workflow-worker-thread', format: 'json' })
+  })
+
+  it('routes boot-free doctor diagnostics with an optional profile', () => {
+    expect(parse(['doctor'])).toEqual({ mode: 'doctor', format: 'human' })
+    expect(parse(['doctor', '--profile', 'web', '--format', 'json']))
+      .toEqual({ mode: 'doctor', profile: 'web', format: 'json' })
+    expect(parse(['doctor', '--profile', 'web', '--json']))
+      .toEqual({ mode: 'doctor', profile: 'web', format: 'json' })
+  })
+
   it('rejects missing profile, removed flags, and contradictory inputs', () => {
-    expect(exitCode([])).toBe(1)
+    expect(exitCode([])).toBe(0)
     expect(exitCode(['tui'])).toBe(1) // an app argument without --profile has no app to reach
     expect(exitCode(['--config', 'c.yml'])).toBe(1) // removed
     expect(exitCode(['-p', 'task'])).toBe(1) // removed
@@ -93,9 +125,25 @@ describe('parseDshArgs', () => {
     expect(exitCode(['web', '--dump-config', '--port', '8080'])).toBe(1)
     expect(exitCode(['--profile', 'web', '--dump-config', '-h'])).toBe(1)
     expect(exitCode(['plugin', 'add', 'x'])).toBe(1) // --profile required
+    expect(exitCode(['plugin', '--help'])).toBe(0)
     expect(exitCode(['plugin', '--profile', 'tui'])).toBe(1) // nothing to forward
     expect(exitCode(['plugin', '--profile', ''])).toBe(1)
     expect(exitCode(['--profile', 'x', 'plugin', 'add', 'y'])).toBe(1)
+    expect(exitCode(['status'])).toBe(1)
+    expect(exitCode(['status', '--profile', ''])).toBe(1)
+    expect(exitCode(['status', '--profile', 'web', '--format', 'yaml'])).toBe(1)
+    expect(exitCode(['status', '--profile', 'web', 'extra'])).toBe(1)
+    expect(exitCode(['agent'])).toBe(0)
+    expect(exitCode(['agent', 'inspect'])).toBe(1)
+    expect(exitCode(['session', 'inspect'])).toBe(1)
+    expect(exitCode(['skill', 'validate'])).toBe(1)
+    expect(exitCode(['workflow', 'list', '--profile', ''])).toBe(1)
+    expect(exitCode(['plugin', '--profile', 'web', 'list', 'extra'])).toBe(1)
+    expect(exitCode(['plugin', '--profile', 'web', 'inspect'])).toBe(1)
+    expect(exitCode(['doctor', '--profile', ''])).toBe(1)
+    expect(exitCode(['doctor', '--format', 'yaml'])).toBe(1)
+    expect(exitCode(['doctor', 'extra'])).toBe(1)
+    expect(exitCode(['--profile', 'x', 'status', '--profile', 'y'])).toBe(1)
   })
 
   it('keeps its own help for an invocation with no app to hand it to', () => {

@@ -3095,7 +3095,7 @@ export interface Config {
 需要：`web`
 
 ```ts config-catalog
-/** Plugin config: the provider's transport and size limits plus its `User-Agent` (all defaulted). */
+/** Plugin config: the provider's transport, size, egress, and `User-Agent` limits. */
 export interface Config {
   /** Maximum accepted request URL length. */
   maxUrlLength?: number
@@ -3109,16 +3109,34 @@ export interface Config {
   maxRedirects?: number
   /** `User-Agent` header sent on every request. */
   userAgent?: string
+  /** Public/private destination policy; omitted fields use the secure defaults. */
+  egressPolicy?: EgressPolicyInput
+}
+
+/** Partial, serializable form accepted by plugin configuration. */
+export interface EgressPolicyInput {
+  /** Permit public addresses; defaults to true. */
+  allowPublicInternet?: boolean
+  /** Permit private RFC1918, CGNAT, and IPv6 ULA addresses; defaults to false. */
+  allowPrivateNetworks?: boolean
+  /** Exact hostnames admitted when the list is non-empty. */
+  allowedHosts?: string[]
+  /** Exact hostnames rejected before DNS resolution. */
+  blockedHosts?: string[]
+  /** Address ranges explicitly admitted after hard safety checks. */
+  allowedCidrs?: string[]
+  /** Address ranges rejected before the allow decision. */
+  blockedCidrs?: string[]
 }
 ```
 
-来源：[`packages/web/web-fetch-http/src/index.ts:34`](../packages/web/web-fetch-http/src/index.ts)
+来源：[`packages/web/web-fetch-http/src/index.ts:43`](../packages/web/web-fetch-http/src/index.ts)
 
 <a id="deepseek-aidsh-web-search-deepseek"></a>
 
 ## `@deepseek-ai/dsh-web-search-deepseek`
 
-需要：`web`
+需要：`web` · `webTransport`
 
 ```ts config-catalog
 /** Plugin config (all optional — `apply` fills env-var and constant defaults). */
@@ -3146,7 +3164,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-web-search-exa`
 
-需要：`web`
+需要：`web` · `webTransport`
 
 ```ts config-catalog
 /** Plugin config (all optional — `apply` fills env-var and constant defaults). */
@@ -3170,7 +3188,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-web-search-perplexity`
 
-需要：`web`
+需要：`web` · `webTransport`
 
 ```ts config-catalog
 /** Plugin config (all optional — `apply` fills env-var and constant defaults). */
@@ -3332,6 +3350,7 @@ export interface Config {
 - `@deepseek-ai/dsh-client-web`（[`packages/client/web/src/index.ts`](../packages/client/web/src/index.ts)）
 - `@deepseek-ai/dsh-cmdline`（[`packages/boot/cmdline/src/index.ts`](../packages/boot/cmdline/src/index.ts)）
 - `@deepseek-ai/dsh-code-runtime-python`（[`packages/code-runtime/code-runtime-python/src/index.ts`](../packages/code-runtime/code-runtime-python/src/index.ts)）
+- `@deepseek-ai/dsh-extension-security`（[`packages/util/extension-security/src/index.ts`](../packages/util/extension-security/src/index.ts)）
 - `@deepseek-ai/dsh-home-paths`（[`packages/util/home-paths/src/index.ts`](../packages/util/home-paths/src/index.ts)）
 - `@deepseek-ai/dsh-hook-protocol`（[`packages/hooks/hook-protocol/src/index.ts`](../packages/hooks/hook-protocol/src/index.ts)）
 - `@deepseek-ai/dsh-launch-environment`（[`packages/util/launch-environment/src/index.ts`](../packages/util/launch-environment/src/index.ts)）
@@ -3339,6 +3358,7 @@ export interface Config {
 - `@deepseek-ai/dsh-loader-smoke`（[`packages/test-support/loader-smoke/src/index.ts`](../packages/test-support/loader-smoke/src/index.ts)）
 - `@deepseek-ai/dsh-native-command`（[`packages/util/native-command/src/index.ts`](../packages/util/native-command/src/index.ts)）
 - `@deepseek-ai/dsh-output-retention`（[`packages/util/output-retention/src/index.ts`](../packages/util/output-retention/src/index.ts)）
+- `@deepseek-ai/dsh-redaction`（[`packages/util/redaction/src/index.ts`](../packages/util/redaction/src/index.ts)）
 - `@deepseek-ai/dsh-sandbox-windows-acl`（[`packages/sandbox/sandbox-windows-acl/src/index.ts`](../packages/sandbox/sandbox-windows-acl/src/index.ts)）
 - `@deepseek-ai/dsh-scope`（[`packages/core/scope/src/index.ts`](../packages/core/scope/src/index.ts)）
 - `@deepseek-ai/dsh-sdk-client`（[`packages/sdk/client/src/index.ts`](../packages/sdk/client/src/index.ts)）
@@ -3351,3 +3371,4 @@ export interface Config {
 - `@deepseek-ai/dsh-typert-generator`（[`packages/typert/generator/src/index.ts`](../packages/typert/generator/src/index.ts)）
 - `@deepseek-ai/dsh-typert-protocol`（[`packages/typert/protocol/src/index.ts`](../packages/typert/protocol/src/index.ts)）
 - `@deepseek-ai/dsh-typert-registry`（[`packages/typert/registry/src/index.ts`](../packages/typert/registry/src/index.ts)）
+- `@deepseek-ai/dsh-web-transport`（[`packages/web/web-transport/src/index.ts`](../packages/web/web-transport/src/index.ts)）

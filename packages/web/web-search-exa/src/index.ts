@@ -32,7 +32,7 @@ export type { ExaSearchProviderOptions } from './provider.ts'
 export const name = 'web-search-exa'
 
 /** The web seam this provider registers into. */
-export const inject = ['web']
+export const inject = ['web', 'webTransport']
 
 /** Plugin config (all optional — `apply` fills env-var and constant defaults). */
 export interface Config {
@@ -66,5 +66,6 @@ export function apply(ctx: Context, config: Config): void {
     searchType: config.searchType ?? EXA_DEFAULT_SEARCH_TYPE,
     highlightsPerResult: config.highlightsPerResult ?? EXA_DEFAULT_HIGHLIGHTS_PER_RESULT,
     ...config.numResults !== undefined ? { numResults: config.numResults } : {},
+    webTransport: ctx.webTransport,
   }))
 }

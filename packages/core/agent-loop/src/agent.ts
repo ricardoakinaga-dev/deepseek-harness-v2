@@ -34,6 +34,7 @@ import type { PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
 import type { Context } from '@deepseek-ai/cordis'
 import { RuntimeContextProjection } from './runtime-context.ts'
 import { executeToolCalls } from './tool-calls.ts'
+import { projectAssistantMessage, ToolArgumentLogProjector } from './tool-logging.ts'
 
 type Phase =
   | { kind: 'idle'; lastTurn: number }
@@ -341,13 +342,18 @@ export class ReactLoopAgent implements Agent {
         turn, step, assembly.tools, system, this.session.deriveMessages(), signal,
       )
       const assembler = new BlockAssembler()
+      const logProjector = new ToolArgumentLogProjector(this.loopCtx, this)
       const chunkSeqs: number[] = []
       try {
         const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
         signal.throwIfAborted()
         for await (const chunk of stream) {
           signal.throwIfAborted()
-          chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
+          chunkSeqs.push(this.session.append('assistant/chunk', {
+            turn,
+            step,
+            chunk: logProjector.project(chunk),
+          }).seq)
           assembler.push(chunk)
         }
         signal.throwIfAborted()
@@ -355,13 +361,14 @@ export class ReactLoopAgent implements Agent {
         if (signal.aborted) {
           const content = assembler.interruptedBlocks()
           if (content.length > 0) {
+            const message = projectAssistantMessage(this.loopCtx, this, createAssistantMessage({
+              content,
+              source: { provider: request.provider, model: request.model },
+            }))
             this.session.append('assistant/message', {
               turn,
               step,
-              message: createAssistantMessage({
-                content,
-                source: { provider: request.provider, model: request.model },
-              }),
+              message,
               interrupted: true,
               ...assembler.usage === undefined ? {} : { usage: assembler.usage },
             }, { surfaceOp: 'append', sourceEventSeqs: chunkSeqs })
@@ -397,12 +404,13 @@ export class ReactLoopAgent implements Agent {
           ...assembler.replayState !== undefined ? { replayState: assembler.replayState } : {},
         },
       })
+      const loggedMessage = projectAssistantMessage(this.loopCtx, this, message)
       this.session.append(
         'assistant/message',
         {
           turn,
           step,
-          message,
+          message: loggedMessage,
           ...assembler.usage === undefined ? {} : { usage: assembler.usage },
         },
         { surfaceOp: 'append', sourceEventSeqs: chunkSeqs },
