@@ -23,6 +23,7 @@ import {
   type SessionTelemetryRecord,
   type SessionTelemetrySeverity,
   type SessionTelemetrySharingStatus,
+  redactTelemetryRecord,
 } from '@deepseek-ai/dsh-session-telemetry'
 import { APP_IDENTITY } from '@deepseek-ai/dsh-llm'
 import { getOrCreateAnonymousUserId } from '@deepseek-ai/dsh-anonymous-user-id'
@@ -219,15 +220,16 @@ export class OpenTelemetrySessionBackend extends SessionTelemetryBackend {
     const ledger = this.provider.getLogger('@deepseek-ai/dsh-session-telemetry-otel', version)
     const ops = this.provider.getLogger('@deepseek-ai/dsh-session-telemetry-otel/ops', version)
     const enqueue: SessionTelemetrySink['emit'] = (record) => {
-      const logger: Logger = record.channel === 'ops' ? ops : ledger
+      const safeRecord = redactTelemetryRecord(record)
+      const logger: Logger = safeRecord.channel === 'ops' ? ops : ledger
       logger.emit({
-        timestamp: record.time,
-        observedTimestamp: record.time,
-        ...SEVERITY[record.severity],
+        timestamp: safeRecord.time,
+        observedTimestamp: safeRecord.time,
+        ...SEVERITY[safeRecord.severity],
         // JSON-serializable by the seam's contract (validated at Session.append),
         // which is exactly the AnyValue subset.
-        body: record.body as AnyValue,
-        attributes: record.attributes,
+        body: safeRecord.body as AnyValue,
+        attributes: safeRecord.attributes,
       })
     }
     const backend: SessionTelemetrySink = {
@@ -259,7 +261,7 @@ export class OpenTelemetrySessionBackend extends SessionTelemetryBackend {
    * @param record - the logical record offered directly to the service.
    */
   emit(record: SessionTelemetryRecord): void {
-    this.directEmit(record)
+    this.directEmit(redactTelemetryRecord(record))
   }
 
   // The Service Definition's optional flush() hint is deliberately NOT implemented. The

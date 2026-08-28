@@ -167,6 +167,19 @@ describe('chat row web body', () => {
     expect(view.getByText('HTTP 200')).toBeTruthy()
   })
 
+  it('does not render a fetch URL secret from the durable call arguments', () => {
+    const secret = 'https://example.com/?access_token=secret'
+    const safe = 'https://example.com/?access_token=REDACTED'
+    const view = render(<WebRow {...rowProps(settledFetch({
+      call: { name: 'web_fetch', argsRaw: JSON.stringify({ url: secret }) },
+      callView: { card: 'generic', title: safe, kind: 'fetch', rawInput: safe },
+      resultView: resultFetch({ url: safe }),
+    }), 'web_fetch')} />)
+    expect(view.getByText(safe)).toBeTruthy()
+    expect(view.queryByText(secret)).toBeNull()
+    expect(view.container.textContent).not.toContain('secret')
+  })
+
   it('a running web call is the summary row alone, with nothing to expand', () => {
     const view = render(<WebRow {...rowProps(runningSearch(), 'web_search')} />)
     expect(view.getByText('Search')).toBeTruthy()

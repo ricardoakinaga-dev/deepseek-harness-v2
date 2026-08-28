@@ -262,10 +262,16 @@ export interface SessionEventMap {
    * project their `content` verbatim; `source` tells them apart.
    */
   'user/message': UserMessage
-  /** Raw stream chunk — token-level replay fidelity. */
+  /**
+   * Stream chunk durable copy — token-level replay fidelity for ordinary
+   * content. Tool-owned argument projectors replace sensitive incremental
+   * fragments with empty deltas and project the closing tool block.
+   */
   'assistant/chunk': { turn: number; step: number; chunk: StreamChunk }
   /**
    * Assembled assistant message for one step (derived history uses this).
+   * Tool-call argument strings may be producer-owned durable projections; the
+   * current execution retains the original model output separately.
    * Carries the step's `usage` when the adapter reported token accounting, so
    * the model output and its accounting travel together (there is no separate
    * usage record). `usage` is absent when the adapter reported none. A turn
@@ -276,9 +282,9 @@ export interface SessionEventMap {
    */
   'assistant/message': { turn: number; step: number; message: AssistantMessage; usage?: TokenUsage; interrupted?: true }
   /**
-   * The model requested one tool invocation: `name` with the raw `arguments`
-   * JSON string exactly as the model produced it (unparsed). `callId` pairs the
-   * call with its `tool/result`.
+   * The model requested one tool invocation: `name` with the durable argument
+   * JSON string. A tool may project sensitive fields before this event is
+   * appended; `callId` pairs the call with its `tool/result`.
    */
   'tool/call': { turn: number; step: number; callId: CallId; name: string; arguments: string }
   /**

@@ -8,7 +8,7 @@
 
 ## `ToolDefinition` — 一个已注册的工具
 
-由一个 `ToolSchema`（面向模型的字段）、必需的规范输出声明、`execute` 函数、仅供宿主使用的调度器元数据、可选的最终内容回调和可选 UI 展示函数组成。注册表持有这些定义，循环通过它们分派调用。注册表的 `schemas()` 通过显式允许列表构建面向模型的 `ToolSchema[]`；`output`/`execute`/`finalizeContent`/`timeoutMs`/`isConcurrencySafe`/`presentCall`/`presentResult` 绝不能泄漏到模型请求中。
+由一个 `ToolSchema`（面向模型的字段）、必需的规范输出声明、`execute` 函数、可选的持久参数投影器、仅供宿主使用的调度器元数据、可选的最终内容回调和可选 UI 展示函数组成。注册表持有这些定义，循环通过它们分派调用。注册表的 `schemas()` 通过显式允许列表构建面向模型的 `ToolSchema[]`；`output`/`execute`/`logArguments`/`finalizeContent`/`timeoutMs`/`isConcurrencySafe`/`presentCall`/`presentResult` 绝不能泄漏到模型请求中。
 
 ```ts type-equiv
 /** Tool-owned canonical output contract used after the body returns a JSON value. */
@@ -27,6 +27,24 @@ interface ToolOutputDefinition {
 interface ToolDefinition extends ToolSchema {
   /** Mandatory canonical output declaration. */
   readonly output: ToolOutputDefinition
+  /**
+   * Project one model call's arguments before the agent loop writes them to a
+   * durable event or a client-facing replay. The callback receives parsed
+   * arguments and the original JSON text so a safe projection may preserve
+   * formatting when no sensitive field changed. It must return a JSON object
+   * string and must never return credentials or other values that execution
+   * needs but the session log does not. The registry replaces an invalid
+   * projection with `{ "redacted": true }`.
+   *
+   * This affects the durable copy only. The current execution still receives
+   * the original parsed arguments, and the model-facing result remains owned
+   * by the tool's output renderer.
+   *
+   * @param args - parsed model arguments, or the raw text when parsing failed.
+   * @param rawArguments - the exact JSON text emitted by the model.
+   * @returns a safe JSON object string for durable logging.
+   */
+  logArguments?(args: unknown, rawArguments: string): string
   /**
    * Run one accepted call and return only its canonical lossless-JSON value.
    * Async work must observe or forward `exec.signal` and settle only after its
@@ -93,7 +111,7 @@ interface ToolDefinition extends ToolSchema {
 }
 ```
 
-`execute` 接收 `args: unknown`——原始的 `ToolDefinition` 自行校验输入。第一方工具不需要手写校验；它们使用 `defineTool`，由后者代为校验并收窄参数类型、根据 `output.schema` 推导函数体返回类型，并为两个输出投影器提供类型约束。`finalizeContent` 特意接收不可变的执行对象而非类型化参数，因为无效输入和外层流水线失败也会到达该回调；它可以施加工具自有的内容限制，同时保留 `isError`、规范值、结构化错误身份、延迟上下文与展示元数据。
+`execute` 接收 `args: unknown`——原始的 `ToolDefinition` 自行校验输入。第一方工具不需要手写校验；它们使用 `defineTool`，由后者代为校验并收窄参数类型、根据 `output.schema` 推导函数体返回类型，并为输出和持久参数投影器提供类型约束。`logArguments` 只负责持久副本的提供方投影；它可以移除 secret，而执行仍保留原始解析值。`finalizeContent` 特意接收不可变的执行对象而非类型化参数，因为无效输入和外层流水线失败也会到达该回调；它可以施加工具自有的内容限制，同时保留 `isError`、规范值、结构化错误身份、延迟上下文与展示元数据。
 
 ## 统一的 JSON 值 schema DSL
 
@@ -534,6 +552,22 @@ guard(guard: ToolGuard): () => void
  * @returns the definition the scope resolves, or undefined when none is visible.
  */
 get(name: string, scope?: ScopeKey): ToolDefinition | undefined
+
+/**
+ * Project one model call's arguments for durable session and replay records.
+ * Execution keeps the caller's original arguments. A tool without an explicit
+ * projector is passed through the shared structural redactor. An unregistered
+ * name fails closed because its argument schema is unknown. A projector's JSON
+ * output is redacted again, so it cannot accidentally reintroduce a secret.
+ *
+ * @param name - the tool name as registered.
+ * @param args - parsed arguments, or the raw text when parsing failed.
+ * @param rawArguments - the exact argument text emitted by the model.
+ * @param scope - the viewing scope whose effective definition executed.
+ * @returns a JSON object string safe for durable logging; an unmodified raw
+ * object is retained when the shared redactor proves it contains no secret.
+ */
+logArguments(name: string, args: unknown, rawArguments: string, scope?: ScopeKey): string
 
 /**
  * Project visible definitions onto the allowlisted model-facing schema fields,

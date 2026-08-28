@@ -2,7 +2,7 @@
  * DeepSeek search through an Anthropic-compatible Messages model call with the native
  * `web_search_20250305` server tool. Each search costs a model turn, but returns structured
  * result blocks; absence of those blocks is an error rather than a prose-scraping fallback.
- * The wire format and native `fetch` client are provider-private and do not use `ctx.llm`.
+ * The wire format is provider-private; HTTP is supplied by `ctx.webTransport` and does not use `ctx.llm`.
  * @module @deepseek-ai/dsh-web-search-deepseek/provider
  */
 
@@ -14,6 +14,7 @@ import type {
   WebSearchSource,
 } from '@deepseek-ai/dsh-web'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
+import type { WebTransport } from '@deepseek-ai/dsh-web-transport'
 import type {} from '@deepseek-ai/dsh-session'
 import type {
   AnthropicError,
@@ -102,6 +103,8 @@ export interface DeepSeekSearchProviderOptions {
   maxTokens: number
   /** Maximum `web_search` server-tool uses per request. */
   maxUses: number
+  /** Mounted egress-hardened transport; absence fails closed. */
+  webTransport?: WebTransport
   /**
    * Record the exact secret-free request immediately before dispatch. A throw
    * prevents dispatch so model-visible auxiliary input cannot escape logging.
@@ -201,6 +204,10 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
     const options = this.resolveOptions()
     const apiKey = await this.apiKey(options, signal)
     throwIfSearchAborted(signal)
+    const transport = options.webTransport
+    if (transport === undefined) {
+      throw new WebError('DeepSeek search requires the hardened web transport provider', 'WEB_PROVIDER_UNAVAILABLE')
+    }
     const endpoint = `${options.baseURL}/messages`
     const body: DeepSeekSearchLlmRequest['body'] = {
       model: options.model,
@@ -219,9 +226,9 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
     throwIfSearchAborted(signal)
     let response: Response
     try {
-      response = await fetch(endpoint, {
+      response = await transport.request({
+        url: endpoint,
         method: 'POST',
-        redirect: 'error',
         headers: {
           // Official DeepSeek expects `x-api-key`; an Anthropic-compatible proxy
           // may expect `Authorization: Bearer` — send both so either resolves.
@@ -233,8 +240,7 @@ export class DeepSeekSearchProvider implements WebSearchProvider {
           'user-agent': USER_AGENT,
         },
         body: JSON.stringify(body),
-        ...signal !== undefined ? { signal } : {},
-      })
+      }, signal)
     } catch (error: unknown) {
       if (signal?.aborted === true || isAbortError(error)) throw searchAborted(signal, error)
       throw new WebError(`DeepSeek search request failed: ${String(error)}`, 'WEB_PROVIDER_ERROR', { cause: error })

@@ -178,7 +178,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   private rootEncodingCheck: Promise<void> | undefined
   private repairSources = new Map<SessionId, PersistenceRevision>()
 
-  constructor(ctx: Context, public config: Config) {
+  constructor(ctx: Context, /** Normalized plugin configuration retained for diagnostics. */ public config: Config) {
     super(ctx)
     // Resolve once so later process.cwd() changes cannot split one backend across roots.
     this.root = resolve(config.root)

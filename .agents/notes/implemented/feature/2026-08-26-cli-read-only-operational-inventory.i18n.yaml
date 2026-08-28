@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-26-cli-read-only-operational-inventory.md
+2026-08-26-cli-read-only-operational-inventory.md: c3b7511a5e76bd26711d84ee0def9fc23b7628a4
+2026-08-26-cli-read-only-operational-inventory.zh.md: 7376f61b6a59edeacfe107da1f57057d16309edc

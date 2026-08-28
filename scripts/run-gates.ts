@@ -5,7 +5,7 @@
  * dependency graphs, scheduler environment, and process diagnostics.
  * @see ../.agents/notes/implemented/process/2026-07-06-parallel-pre-push-gates.md
  */
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
@@ -66,6 +66,48 @@ export interface GateResult {
   exitCode: number | null
   signalCode: NodeJS.Signals | null
   error?: string
+  /** Phase in which a non-ordinary process outcome was first observed. */
+  phase?: GateProcessPhase
+  /** Whether the gate exceeded its wallclock budget. */
+  timedOut?: boolean
+  /** Phase that exceeded the wallclock budget. */
+  timeoutPhase?: GateProcessPhase
+  /** Wallclock budget that was exceeded, in milliseconds. */
+  timeoutMs?: number
+  /** Result of the bounded process-tree cleanup after a timeout. */
+  cleanup?: GateCleanupDiagnostic
+}
+
+/** Lifecycle phase used in gate process diagnostics. */
+export type GateProcessPhase = 'startup' | 'execution' | 'teardown'
+
+/** Environment variable that overrides the gate child startup budget. */
+export const GATE_STARTUP_TIMEOUT_ENV = 'DSH_GATE_STARTUP_TIMEOUT_MS'
+
+/** Environment variable that overrides the gate child execution budget. */
+export const GATE_TIMEOUT_ENV = 'DSH_GATE_TIMEOUT_MS'
+
+/** Environment variable that overrides the timeout cleanup budget. */
+export const GATE_CLEANUP_TIMEOUT_ENV = 'DSH_GATE_CLEANUP_TIMEOUT_MS'
+
+/** Validated budgets used by one gate child process. */
+export interface GateProcessBudget {
+  /** Maximum time from spawn request until the child reports that it started. */
+  startupMs: number
+  /** Maximum time from the child start event until it closes. */
+  executionMs: number
+  /** Maximum time allowed for process-tree termination after a timeout. */
+  teardownMs: number
+}
+
+/** Outcome of the teardown phase after a child exceeds its wallclock budget. */
+export interface GateCleanupDiagnostic {
+  /** Cleanup always belongs to the teardown phase. */
+  phase: 'teardown'
+  /** Whether the owned process tree was confirmed gone. */
+  status: 'completed' | 'failed' | 'timed-out'
+  /** Human-readable cleanup fact safe to include in gate diagnostics. */
+  detail: string
 }
 
 interface GateOutputChunk {
@@ -87,6 +129,10 @@ type GateExecutor = (gate: Gate) => Promise<GateResult>
 type ResultObserver = (result: GateResult) => void
 
 const root = resolve(import.meta.dirname, '..')
+const DEFAULT_GATE_STARTUP_TIMEOUT_MS = 30 * 1000
+const DEFAULT_GATE_EXECUTION_TIMEOUT_MS = 30 * 60 * 1000
+const DEFAULT_GATE_TEARDOWN_TIMEOUT_MS = 5 * 1000
+const MAX_NODE_TIMER_DELAY_MS = 2_147_483_647
 if (import.meta.main) {
   process.exitCode = await main(process.argv.slice(2))
 }
@@ -97,13 +143,14 @@ async function main(args: string[]): Promise<number> {
   const concurrencyDefault = defaultConcurrency(mode, gates.length)
   const concurrencyOverride = process.env.DSH_GATE_CONCURRENCY
   const maxConcurrency = concurrencyFromEnv('DSH_GATE_CONCURRENCY', concurrencyDefault.workers)
+  const processBudget = gateProcessBudgetFromEnv()
   const concurrencySource = concurrencyOverride === undefined || concurrencyOverride === ''
     ? concurrencyDefault.source
     : '$DSH_GATE_CONCURRENCY'
   const startedAt = performance.now()
   console.log(`run-gates: ${mode} running ${gates.length} gate(s) with ${maxConcurrency} worker(s) from ${concurrencySource}.`)
 
-  const results = await runGates(gates, maxConcurrency, runGate, printResult)
+  const results = await runGates(gates, maxConcurrency, gate => runGate(gate, processBudget), printResult)
   printSummary(results, performance.now() - startedAt)
   return results.some(result => result.gate.allowFailure !== true && (result.status === 'failed' || result.status === 'skipped'))
     ? 1
@@ -168,6 +215,46 @@ function concurrencyFromEnv(name: string, fallback: number): number {
     throw new Error(`run-gates: ${name} must be a positive integer, got ${JSON.stringify(raw)}.`)
   }
   return parsed
+}
+
+/**
+ * Read the validated wallclock and teardown budgets for gate children.
+ * @returns the process budget applied to each gate child.
+ */
+export function gateProcessBudgetFromEnv(): GateProcessBudget {
+  return {
+    startupMs: positiveIntegerFromEnv(GATE_STARTUP_TIMEOUT_ENV, DEFAULT_GATE_STARTUP_TIMEOUT_MS),
+    executionMs: positiveIntegerFromEnv(GATE_TIMEOUT_ENV, DEFAULT_GATE_EXECUTION_TIMEOUT_MS),
+    teardownMs: positiveIntegerFromEnv(GATE_CLEANUP_TIMEOUT_ENV, DEFAULT_GATE_TEARDOWN_TIMEOUT_MS),
+  }
+}
+
+function positiveIntegerFromEnv(name: string, fallback: number): number {
+  const raw = process.env[name]
+  if (raw === undefined || raw === '') return fallback
+  const parsed = Number.parseInt(raw, 10)
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || String(parsed) !== raw) {
+    throw new Error(`run-gates: ${name} must be a positive integer, got ${JSON.stringify(raw)}.`)
+  }
+  if (parsed > MAX_NODE_TIMER_DELAY_MS) {
+    throw new Error(`run-gates: ${name} must be no greater than ${MAX_NODE_TIMER_DELAY_MS}, got ${JSON.stringify(raw)}.`)
+  }
+  return parsed
+}
+
+function validateGateProcessBudget(budget: GateProcessBudget): void {
+  validateBudgetValue(GATE_STARTUP_TIMEOUT_ENV, budget.startupMs)
+  validateBudgetValue(GATE_TIMEOUT_ENV, budget.executionMs)
+  validateBudgetValue(GATE_CLEANUP_TIMEOUT_ENV, budget.teardownMs)
+}
+
+function validateBudgetValue(name: string, value: number): void {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`run-gates: ${name} must be a positive integer, got ${JSON.stringify(value)}.`)
+  }
+  if (value > MAX_NODE_TIMER_DELAY_MS) {
+    throw new Error(`run-gates: ${name} must be no greater than ${MAX_NODE_TIMER_DELAY_MS}, got ${JSON.stringify(value)}.`)
+  }
 }
 
 function pnpmScript(id: string, script: string, options: Partial<Gate> = {}): Gate {
@@ -410,14 +497,21 @@ function ciArtifactGates(): Gate[] {
 }
 
 function ciConsumerGates(): Gate[] {
-  const builtTree = ['build']
+  const nodeCompat = pnpmScript('node-compat', 'check:node-compat', {
+    label: 'Node compatibility',
+    env: { [CLIENT_BUILD_PROFILE_SELECTOR]: 'official' },
+    needs: ['build'],
+  })
+  // The compatibility lane performs its own build for the advertised Node
+  // lines. Rebuild after it so every consumer reads one final artifact tree
+  // whose client-build record describes the files it actually consumes.
+  const consumerBuild = ciBuildGate('consumer-build', { needs: ['node-compat'] })
+  const builtTree = ['consumer-build']
   const validatedBuild = ['built-package-invariants']
   return [
     ciBuildGate(),
-    pnpmScript('node-compat', 'check:node-compat', {
-      label: 'Node compatibility',
-      env: { [CLIENT_BUILD_PROFILE_SELECTOR]: 'official' },
-    }),
+    nodeCompat,
+    consumerBuild,
     pnpmScript('publint', 'publint', { needs: builtTree }),
     builtPackageInvariantsGate(builtTree),
     pnpmScript('lint-and-duplication', 'check:ci:lint:contracts-ready', {
@@ -859,44 +953,144 @@ function gateFailed(state: GateState | undefined): boolean {
 /**
  * Execute one gate through the real shell-free child-process boundary.
  * @param gate - command and scheduler environment to execute.
+ * @param budget - validated wallclock and teardown budgets for this child.
  * @returns the complete process outcome.
  */
-export async function runGate(gate: Gate): Promise<GateResult> {
+export async function runGate(
+  gate: Gate,
+  budget = gateProcessBudgetFromEnv(),
+): Promise<GateResult> {
+  validateGateProcessBudget(budget)
   const started = performance.now()
   const output: GateOutputChunk[] = []
-  let spawnError: string | undefined
-
-  const outcome = await new Promise<{
-    exitCode: number | null
-    signalCode: NodeJS.Signals | null
-  }>((resolveExit) => {
-    const child = spawn(gate.command, gate.args, {
-      cwd: root,
-      env: { ...process.env, ...gate.env },
-      stdio: ['pipe', 'pipe', 'pipe'],
+  const outcome = await new Promise<GateProcessOutcome>((resolveOutcome) => {
+    let child: ChildProcess
+    let phase: GateProcessPhase = 'startup'
+    let exitCode: number | null = null
+    let signalCode: NodeJS.Signals | null = null
+    let spawnError: string | undefined
+    let timedOut = false
+    let timeoutPhase: GateProcessPhase | undefined
+    let timeoutMs: number | undefined
+    let cleanup: GateCleanupDiagnostic | undefined
+    let closed = false
+    let cleanupDone = false
+    let settled = false
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined
+    let resolveSpawn: ((spawned: boolean) => void) | undefined
+    let resolveClose: (() => void) | undefined
+    const spawnPromise = new Promise<boolean>((resolveSpawnPromise) => {
+      resolveSpawn = resolveSpawnPromise
     })
-    child.stdout.setEncoding('utf8')
-    child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
+    const closePromise = new Promise<void>((resolveClosePromise) => {
+      resolveClose = resolveClosePromise
+    })
+
+    const finish = (): void => {
+      if (settled || (timedOut && !cleanupDone)) return
+      settled = true
+      if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
+      const outcome: GateProcessOutcome = {
+        exitCode,
+        signalCode,
+        timedOut,
+      }
+      if (spawnError !== undefined) outcome.spawnError = spawnError
+      if (timeoutPhase !== undefined) outcome.timeoutPhase = timeoutPhase
+      if (timeoutMs !== undefined) outcome.timeoutMs = timeoutMs
+      if (cleanup !== undefined) outcome.cleanup = cleanup
+      if (spawnError !== undefined || timedOut) outcome.phase = timeoutPhase ?? phase
+      resolveOutcome(outcome)
+    }
+
+    const beginCleanup = (): void => {
+      if (timedOut) return
+      timedOut = true
+      timeoutPhase = phase
+      timeoutMs = phase === 'startup' ? budget.startupMs : budget.executionMs
+      void cleanupGateProcessTree(child, budget.teardownMs, spawnPromise, closePromise, () => closed)
+        .then((diagnostic) => {
+          cleanup = diagnostic
+          if (diagnostic.status !== 'completed') releaseUnreapedChild(child)
+          cleanupDone = true
+          finish()
+        }, (error: unknown) => {
+          cleanup = {
+            phase: 'teardown',
+            status: 'failed',
+            detail: `process-tree cleanup threw: ${errorMessage(error)}`,
+          }
+          releaseUnreapedChild(child)
+          cleanupDone = true
+          finish()
+        })
+    }
+
+    const armPhaseTimeout = (phaseTimeoutMs: number): void => {
+      if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
+      timeoutTimer = setTimeout(beginCleanup, phaseTimeoutMs)
+    }
+
+    try {
+      child = spawn(gate.command, gate.args, {
+        cwd: root,
+        env: { ...process.env, ...gate.env },
+        detached: process.platform !== 'win32',
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+    } catch (error: unknown) {
+      resolveOutcome({
+        exitCode: null,
+        signalCode: null,
+        spawnError: `failed to start command: ${errorMessage(error)}`,
+        timedOut: false,
+        phase: 'startup',
+      })
+      return
+    }
+
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
+    child.stdout?.on('data', (chunk: string) => {
       if (gate.streamOutput === true) process.stdout.write(chunk)
       else output.push({ stream: 'stdout', text: chunk })
     })
-    child.stderr.on('data', (chunk: string) => {
+    child.stderr?.on('data', (chunk: string) => {
       if (gate.streamOutput === true) process.stderr.write(chunk)
       else output.push({ stream: 'stderr', text: chunk })
     })
-    child.on('error', (error) => {
+    child.once('spawn', () => {
+      resolveSpawn?.(true)
+      if (!timedOut) {
+        phase = 'execution'
+        armPhaseTimeout(budget.executionMs)
+      }
+    })
+    child.once('error', (error: Error) => {
+      if (settled) return
       spawnError = `failed to start command: ${error.message}`
-      resolveExit({ exitCode: null, signalCode: null })
+      phase = 'startup'
+      resolveSpawn?.(false)
+      finish()
     })
-    child.on('close', (exitCode, signalCode) => {
-      resolveExit({ exitCode, signalCode })
+    child.once('close', (closedExitCode, closedSignalCode) => {
+      exitCode = closedExitCode
+      signalCode = closedSignalCode
+      closed = true
+      resolveClose?.()
+      finish()
     })
-    child.stdin.end()
+    armPhaseTimeout(budget.startupMs)
+    child.stdin?.end()
   })
-  const { exitCode, signalCode } = outcome
 
-  const status: GateResultStatus = exitCode === 0 && signalCode === null && spawnError === undefined ? 'passed' : 'failed'
+  const { exitCode, signalCode, spawnError } = outcome
+  const status: GateResultStatus = exitCode === 0
+    && signalCode === null
+    && spawnError === undefined
+    && !outcome.timedOut
+    ? 'passed'
+    : 'failed'
   const result: GateResult = {
     gate,
     status,
@@ -906,7 +1100,338 @@ export async function runGate(gate: Gate): Promise<GateResult> {
     signalCode,
   }
   if (spawnError !== undefined) result.error = spawnError
+  if (outcome.phase !== undefined) result.phase = outcome.phase
+  if (outcome.timedOut) {
+    result.timedOut = true
+    if (outcome.timeoutPhase !== undefined) result.timeoutPhase = outcome.timeoutPhase
+    if (outcome.timeoutMs !== undefined) result.timeoutMs = outcome.timeoutMs
+  }
+  if (outcome.cleanup !== undefined) result.cleanup = outcome.cleanup
   return result
+}
+
+interface GateProcessOutcome {
+  exitCode: number | null
+  signalCode: NodeJS.Signals | null
+  spawnError?: string
+  timedOut: boolean
+  timeoutPhase?: GateProcessPhase
+  timeoutMs?: number
+  cleanup?: GateCleanupDiagnostic
+  phase?: GateProcessPhase
+}
+
+async function cleanupGateProcessTree(
+  child: ChildProcess,
+  timeoutMs: number,
+  spawnPromise: Promise<boolean>,
+  closePromise: Promise<void>,
+  isClosed: () => boolean,
+): Promise<GateCleanupDiagnostic> {
+  const deadline = performance.now() + timeoutMs
+  let pid = child.pid
+  if (pid === undefined) {
+    await waitForSpawn(spawnPromise, remainingMs(deadline))
+    pid = child.pid
+  }
+  if (pid === undefined) {
+    let killError: string | undefined
+    try {
+      child.kill('SIGKILL')
+    } catch (error: unknown) {
+      killError = `direct child kill failed: ${errorMessage(error)}`
+    }
+    const exited = await waitForClose(closePromise, isClosed, remainingMs(deadline))
+    if (exited) {
+      return {
+        phase: 'teardown',
+        status: killError === undefined ? 'completed' : 'failed',
+        detail: killError ?? 'child exited before a process-tree id was available',
+      }
+    }
+    return {
+      phase: 'teardown',
+      status: 'timed-out',
+      detail: killError ?? 'child did not close after direct cleanup',
+    }
+  }
+
+  if (process.platform === 'win32') {
+    return await cleanupWindowsProcessTree(pid, remainingMs(deadline), closePromise, isClosed)
+  }
+
+  const diagnostics: string[] = []
+  const termError = signalProcessGroup(pid, 'SIGTERM')
+  if (termError !== undefined) diagnostics.push(termError)
+
+  const termGraceDeadline = Math.min(
+    deadline,
+    performance.now() + Math.min(250, Math.max(1, Math.floor(timeoutMs / 2))),
+  )
+  let groupGone = await waitForProcessGroupExit(pid, termGraceDeadline)
+  if (!groupGone) {
+    const killError = signalProcessGroup(pid, 'SIGKILL')
+    if (killError !== undefined) diagnostics.push(killError)
+    groupGone = await waitForProcessGroupExit(pid, deadline)
+  }
+  const childGone = isClosed() || await waitForClose(closePromise, isClosed, remainingMs(deadline))
+  if (!groupGone || !childGone) {
+    return {
+      phase: 'teardown',
+      status: 'timed-out',
+      detail: diagnostics.length === 0
+        ? 'process tree remained alive after SIGTERM/SIGKILL'
+        : diagnostics.join('; '),
+    }
+  }
+  return {
+    phase: 'teardown',
+    status: diagnostics.length === 0 ? 'completed' : 'failed',
+    detail: diagnostics.length === 0 ? 'process tree terminated' : diagnostics.join('; '),
+  }
+}
+
+async function cleanupWindowsProcessTree(
+  pid: number,
+  timeoutMs: number,
+  closePromise: Promise<void>,
+  isClosed: () => boolean,
+): Promise<GateCleanupDiagnostic> {
+  const deadline = performance.now() + timeoutMs
+  const snapshot = await snapshotWindowsProcessTree(pid)
+  const taskkill = await runTaskkill(pid, Math.max(1, remainingMs(deadline)))
+  const childGone = isClosed() || await waitForClose(closePromise, isClosed, remainingMs(deadline))
+  if (!childGone) {
+    return {
+      phase: 'teardown',
+      status: taskkill.timedOut ? 'timed-out' : 'failed',
+      detail: taskkill.error ?? 'taskkill did not close the process tree before teardown deadline',
+    }
+  }
+  if (snapshot.error !== undefined) {
+    return {
+      phase: 'teardown',
+      status: taskkill.timedOut ? 'timed-out' : 'failed',
+      detail: `${snapshot.error}; process tree could not be verified after taskkill /T /F`,
+    }
+  }
+  const remainingIdentities = await waitForWindowsProcessTreeExit(snapshot, deadline)
+  if (remainingIdentities.length > 0) {
+    return {
+      phase: 'teardown',
+      status: 'timed-out',
+      detail: `process tree remained alive after taskkill /T /F: ${remainingIdentities.map(identity => identity.pid).join(', ')}`,
+    }
+  }
+  if (taskkill.timedOut) {
+    return {
+      phase: 'teardown',
+      status: 'timed-out',
+      detail: 'process tree confirmed gone, but the taskkill helper exceeded the teardown deadline',
+    }
+  }
+  if (taskkill.error !== undefined) {
+    return { phase: 'teardown', status: 'failed', detail: taskkill.error }
+  }
+  return {
+    phase: 'teardown',
+    status: 'completed',
+    detail: taskkill.exitCode === 0
+      ? 'process tree confirmed gone after taskkill /T /F'
+      : `process tree confirmed gone while taskkill reported exit ${String(taskkill.exitCode)}`,
+  }
+}
+
+interface WindowsProcessTreeSnapshot {
+  identities: readonly WindowsProcessIdentity[]
+  isAlive: (identity: WindowsProcessIdentity) => boolean
+  error?: string
+}
+
+interface WindowsProcessIdentity {
+  pid: number
+  started: string
+}
+
+/** Capture creation-time identities before taskkill removes the parent links. */
+async function snapshotWindowsProcessTree(pid: number): Promise<WindowsProcessTreeSnapshot> {
+  try {
+    const { createWindowsProcessInspector } = await import('../packages/subprocess/subprocess-local/src/windows-inspector.ts')
+    const inspector = createWindowsProcessInspector()
+    const identities = inspector.processTree(pid)
+    if (!identities.some(identity => identity.pid === pid)) {
+      return {
+        identities: [],
+        isAlive: () => false,
+        error: 'Windows process-tree snapshot omitted the root process',
+      }
+    }
+    return { identities, isAlive: identity => inspector.isAlive(identity) }
+  } catch (error: unknown) {
+    return {
+      identities: [],
+      isAlive: () => false,
+      error: `Windows process-tree snapshot failed: ${errorMessage(error)}`,
+    }
+  }
+}
+
+async function waitForWindowsProcessTreeExit(
+  snapshot: WindowsProcessTreeSnapshot,
+  deadline: number,
+): Promise<readonly WindowsProcessIdentity[]> {
+  for (;;) {
+    const remainingIdentities = snapshot.identities.filter((identity) => {
+      try {
+        return snapshot.isAlive(identity)
+      } catch {
+        // An unreadable process is an unknown observation, not proof of exit.
+        return true
+      }
+    })
+    if (remainingIdentities.length === 0) return remainingIdentities
+    const remaining = remainingMs(deadline)
+    if (remaining <= 0) return remainingIdentities
+    await waitMs(Math.min(25, remaining))
+  }
+}
+
+interface TaskkillOutcome {
+  exitCode: number | null
+  error?: string
+  timedOut: boolean
+}
+
+function runTaskkill(pid: number, timeoutMs: number): Promise<TaskkillOutcome> {
+  return new Promise((resolveTaskkill) => {
+    let helper: ChildProcess | undefined
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      try {
+        helper?.kill('SIGKILL')
+        helper?.unref()
+      } catch {
+        // The taskkill helper may have exited between the timeout and this fallback.
+      }
+      resolveTaskkill({ exitCode: null, timedOut: true })
+    }, timeoutMs)
+    const finish = (outcome: TaskkillOutcome): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolveTaskkill(outcome)
+    }
+    try {
+      helper = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      })
+    } catch (error: unknown) {
+      finish({ exitCode: null, error: `taskkill spawn failed: ${errorMessage(error)}`, timedOut: false })
+      return
+    }
+    const spawnedHelper = helper
+    spawnedHelper.once('error', (error: Error) => {
+      finish({ exitCode: null, error: `taskkill failed: ${error.message}`, timedOut: false })
+    })
+    spawnedHelper.once('close', (exitCode) => { finish({ exitCode, timedOut: false }) })
+  })
+}
+
+async function waitForSpawn(spawnPromise: Promise<boolean>, timeoutMs: number): Promise<boolean> {
+  if (timeoutMs <= 0) return false
+  return await new Promise<boolean>((resolveWait) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      resolveWait(false)
+    }, timeoutMs)
+    void spawnPromise.then((spawned) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolveWait(spawned)
+    })
+  })
+}
+
+async function waitForClose(
+  closePromise: Promise<void>,
+  isClosed: () => boolean,
+  timeoutMs: number,
+): Promise<boolean> {
+  if (isClosed()) return true
+  if (timeoutMs <= 0) return false
+  return await new Promise<boolean>((resolveWait) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      resolveWait(false)
+    }, timeoutMs)
+    void closePromise.then(() => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolveWait(true)
+    })
+  })
+}
+
+async function waitForProcessGroupExit(pid: number, deadline: number): Promise<boolean> {
+  for (;;) {
+    if (!processGroupExists(pid)) return true
+    const remaining = remainingMs(deadline)
+    if (remaining <= 0) return false
+    await waitMs(Math.min(25, remaining))
+  }
+}
+
+function processGroupExists(pid: number): boolean {
+  try {
+    process.kill(-pid, 0)
+    return true
+  } catch (error: unknown) {
+    return errorCode(error) !== 'ESRCH'
+  }
+}
+
+function signalProcessGroup(pid: number, signal: NodeJS.Signals): string | undefined {
+  try {
+    process.kill(-pid, signal)
+    return undefined
+  } catch (error: unknown) {
+    if (errorCode(error) === 'ESRCH') return undefined
+    return `${signal} process-group signal failed: ${errorMessage(error)}`
+  }
+}
+
+function remainingMs(deadline: number): number {
+  return Math.max(0, deadline - performance.now())
+}
+
+function waitMs(timeoutMs: number): Promise<void> {
+  return new Promise(resolveWait => setTimeout(resolveWait, timeoutMs))
+}
+
+function releaseUnreapedChild(child: ChildProcess): void {
+  child.stdin?.destroy()
+  child.stdout?.destroy()
+  child.stderr?.destroy()
+  child.unref()
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (!(error instanceof Error) || !('code' in error)) return undefined
+  const code = error.code
+  return typeof code === 'string' ? code : undefined
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 /**
@@ -917,6 +1442,14 @@ export async function runGate(gate: Gate): Promise<GateResult> {
 export function formatGateResultReason(result: GateResult): string {
   const facts: string[] = []
   if (result.error !== undefined) facts.push(result.error)
+  if (result.timedOut === true) {
+    const phase = result.timeoutPhase ?? 'execution'
+    const budget = result.timeoutMs === undefined ? '' : ` after ${result.timeoutMs}ms`
+    facts.push(`${phase} phase timed out${budget}`)
+  }
+  if (result.cleanup !== undefined) {
+    facts.push(`${result.cleanup.phase} phase ${result.cleanup.status}: ${result.cleanup.detail}`)
+  }
   if (result.exitCode !== null) facts.push(`exit ${result.exitCode}`)
   if (result.signalCode !== null) facts.push(`signal ${result.signalCode}`)
   return facts.length === 0 ? 'no exit code or signal' : facts.join(', ')

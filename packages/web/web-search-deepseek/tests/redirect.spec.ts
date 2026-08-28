@@ -1,5 +1,5 @@
 /**
- * Real HTTP coverage proves whether native `fetch` contacts a cross-origin `Location`; mocked
+ * Real HTTP coverage proves whether the injected transport contacts a cross-origin `Location`; mocked
  * request-init assertions alone cannot observe that boundary.
  */
 
@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { DeepSeekSearchProvider } from '@deepseek-ai/dsh-web-search-deepseek'
+import type { WebTransport } from '@deepseek-ai/dsh-web-transport'
 
 /** Construct the provider over a fixed options value; production passes a live thunk. */
 import type { DeepSeekSearchProviderOptions } from '@deepseek-ai/dsh-web-search-deepseek'
@@ -17,6 +18,17 @@ const searchProvider = (options: DeepSeekSearchProviderOptions): DeepSeekSearchP
 const TEST_API_KEY = 'redirect-test-key'
 const TEST_QUERY = 'private redirect query'
 const targetRequests: ReceivedRequest[] = []
+
+/** Test-only adapter keeps redirect-server coverage deterministic. */
+const testTransport: WebTransport = {
+  request: async (input, signal) => await fetch(input.url, {
+    method: input.method,
+    headers: input.headers,
+    ...input.body === undefined ? {} : { body: input.body },
+    redirect: 'manual',
+    ...signal === undefined ? {} : { signal },
+  }),
+}
 
 interface ReceivedRequest {
   readonly body: string
@@ -59,6 +71,7 @@ describe('DeepSeekSearchProvider redirect policy', () => {
       apiVersion: '2023-06-01',
       maxTokens: 32,
       maxUses: 1,
+      webTransport: testTransport,
     })
 
     await expect(provider.search({ query: TEST_QUERY }))

@@ -24,11 +24,23 @@
 
 import { createRequire } from 'node:module'
 import {
-  existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, unlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import { applyEntryPatches, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
+import {
+  assertDigestPin,
+  computeDirectoryDigest,
+  isAllowedByExtensionPolicy,
+  isPathInside,
+  packagePinKey,
+  parseExtensionSecurity,
+  parseExtensionSecurityPolicy,
+  type ExtensionSecurityManifest,
+  type ExtensionSecurityPolicy,
+  type ExtensionTrust,
+} from '@deepseek-ai/dsh-extension-security'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { loadOverlayPatches } from './index.ts'
 
@@ -42,12 +54,16 @@ export const PROFILE_PATCH_FILENAME = 'cordis.patch.yml'
 export interface DshBundleManifest {
   /** The patch layer this bundle exports, relative to its package root. */
   patch: string
+  /** Required closed security metadata for code loaded by the profile. */
+  security?: unknown
 }
 
 /** The profile half of the `dsh` manifest section: what a profile directory composes. */
 export interface DshProfileManifest {
   /** Ordered bundle layer list (package names). */
   bundles?: string[]
+  /** Optional trusted policy for admitting profile-local extensions. */
+  security?: unknown
 }
 
 /**
@@ -64,6 +80,7 @@ export interface DshManifestSection {
 /** The slice of package.json both profiles and bundles use. */
 export interface ProfileManifest {
   name?: string
+  version?: string
   dependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
   dsh?: DshManifestSection
@@ -79,6 +96,8 @@ export interface ProfileLayer {
   patchPath: string
   /** The parsed patch list. */
   patches: PatchOptions[]
+  /** Validated bundle security metadata. */
+  security: ExtensionSecurityManifest
 }
 
 /** A loaded profile: resolved bundle layers plus the user's own patch layer. */
@@ -365,14 +384,16 @@ export function resolveBundleDir(
  * @param home - the Harness home; defaults to {@link resolveDshHome}.
  * @param options - `userLayer: false` skips reading `cordis.patch.yml`, so a
  * bundles-only consumer (`--dump-default-config`, a recovery diagnostic)
- * cannot fail on a broken user layer.
+ * cannot fail on a broken user layer. `initializeMissing: false` inspects a
+ * shipped template without creating files on disk.
  * @returns the loaded profile (empty `patches` when the user layer is skipped).
  */
 export function loadProfile(
   binName: string, name: string, installAnchor: string, home: string = resolveDshHome(),
-  options: { userLayer?: boolean } = {},
+  options: { userLayer?: boolean; initializeMissing?: boolean } = {},
 ): Profile {
   const dir = resolveProfileDir(name, home)
+  let manifest: ProfileManifest
   if (!existsSync(join(dir, 'package.json'))) {
     const template = PROFILE_TEMPLATES[name]
     if (template === undefined) {
@@ -380,26 +401,128 @@ export function loadProfile(
         `${binName}: profile ${JSON.stringify(name)} does not exist; create it with 'dsh plugin --profile ${name} add <package>'`,
       )
     }
-    initProfile(dir, template)
+    if (options.initializeMissing === false) {
+      manifest = { dsh: { profile: { bundles: [...template] } } }
+    } else {
+      initProfile(dir, template)
+      manifest = normalizeShippedProfile(name, dir, readProfileManifest(binName, dir))
+    }
+  } else {
+    manifest = normalizeShippedProfile(name, dir, readProfileManifest(binName, dir))
   }
-  const manifest = normalizeShippedProfile(name, dir, readProfileManifest(binName, dir))
   // A hand-written profile manifest may omit the dsh section entirely.
   const bundles = manifest.dsh?.profile?.bundles ?? []
+  const securityPolicy = resolveProfileSecurityPolicy(binName, manifest.dsh?.profile?.security)
+  const resolvedLayers: ProfileLayer[] = []
   const layers = bundles.map((packageName): ProfileLayer => {
     const packageDir = resolveBundleDir(binName, packageName, installAnchor, dir)
     const bundleManifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')) as ProfileManifest
+    if (bundleManifest.name !== packageName || typeof bundleManifest.name !== 'string') {
+      throw new Error(`${binName}: profile bundle ${JSON.stringify(packageName)} has a package identity mismatch`)
+    }
     const declared = bundleManifest.dsh?.bundle?.patch
     if (declared === undefined) {
       throw new Error(`${binName}: profile bundle ${JSON.stringify(packageName)} declares no dsh.bundle in its package.json`)
     }
-    const patchPath = join(packageDir, declared)
-    return { packageName, packageDir, patchPath, patches: loadOverlayPatches(binName, patchPath) }
+    const version = bundleManifest.version
+    if (typeof version !== 'string' || version.length === 0) {
+      throw new Error(`${binName}: profile bundle ${JSON.stringify(packageName)} has no package version`)
+    }
+    const security = parseBundleSecurity(binName, bundleManifest.dsh?.bundle?.security)
+    const packageRoot = realpathSync(packageDir)
+    const installationPackageDir = packageDirFromAnchor(installAnchor, packageName)
+    const sourceTrust: ExtensionTrust = installationPackageDir !== undefined
+      && realpathSync(installationPackageDir) === packageRoot
+      ? 'system'
+      : 'user'
+    if (security.trust !== sourceTrust) {
+      throw new Error(
+        `${binName}: profile bundle ${JSON.stringify(packageName)} declares trust ${JSON.stringify(security.trust)}`
+        + ` but its resolved source is ${JSON.stringify(sourceTrust)}`,
+      )
+    }
+    if (security.isolation !== 'in-process') {
+      throw new Error(`${binName}: profile bundle ${JSON.stringify(packageName)} requests unsupported ${security.isolation} isolation`)
+    }
+    const digest = computeDirectoryDigest(packageRoot)
+    if (!isAllowedByExtensionPolicy(security, securityPolicy, sourceTrust)) {
+      throw new Error(`${binName}: profile security policy rejected bundle ${JSON.stringify(packageName)}`)
+    }
+    const pin = securityPolicy.pins[packagePinKey(packageName, version)]
+    if (securityPolicy.default === 'deny' || sourceTrust !== 'system' || pin !== undefined) {
+      assertDigestPin(pin, digest, packagePinKey(packageName, version))
+    }
+    const patchPath = resolveBundlePatchPath(binName, packageRoot, declared)
+    const layer = { packageName, packageDir, patchPath, patches: loadOverlayPatches(binName, patchPath), security }
+    resolvedLayers.push(layer)
+    return layer
   })
+  assertBundleConflicts(binName, resolvedLayers)
   const patchPath = join(dir, PROFILE_PATCH_FILENAME)
   const patches = options.userLayer !== false && existsSync(patchPath)
     ? loadOverlayPatches(binName, patchPath)
     : []
   return { name, dir, layers, patchPath, patches }
+}
+
+function resolveProfileSecurityPolicy(binName: string, value: unknown): ExtensionSecurityPolicy {
+  if (value !== undefined) {
+    try {
+      return parseExtensionSecurityPolicy(value)
+    } catch (error) {
+      throw new Error(`${binName}: invalid profile security policy: ${errorMessage(error)}`)
+    }
+  }
+  return {
+    schema: 1,
+    default: 'allow-system',
+    allow: { trust: [], isolation: [], capabilities: [], permissions: [] },
+    pins: {},
+  }
+}
+
+function parseBundleSecurity(binName: string, value: unknown): ExtensionSecurityManifest {
+  try {
+    return parseExtensionSecurity(value, 'package-tree')
+  } catch (error) {
+    throw new Error(`${binName}: invalid bundle security metadata: ${errorMessage(error)}`)
+  }
+}
+
+function resolveBundlePatchPath(binName: string, packageRoot: string, declared: string): string {
+  if (isAbsolute(declared) || declared.includes('\0')) {
+    throw new Error(`${binName}: bundle patch path must be relative to its package`)
+  }
+  const patchPath = resolve(packageRoot, declared)
+  if (!isPathInside(packageRoot, patchPath)) {
+    throw new Error(`${binName}: bundle patch path escapes its package`)
+  }
+  // computeDirectoryDigest rejects package-tree symlinks before this path is
+  // resolved; retain the check for callers that change the integrity scope.
+  /* v8 ignore next -- package-tree integrity rejects symlinks before this defense-in-depth resolution. */
+  const realPatchPath = realpathSync(patchPath)
+  /* v8 ignore next 2 -- package-tree integrity rejects symlinks before this defense-in-depth check. */
+  if (!isPathInside(packageRoot, realPatchPath)) {
+    throw new Error(`${binName}: bundle patch path resolves outside its package`)
+  }
+  return realPatchPath
+}
+
+function assertBundleConflicts(binName: string, layers: readonly ProfileLayer[]): void {
+  const names = new Set(layers.map(layer => layer.packageName))
+  for (const layer of layers) {
+    for (const conflict of layer.security.conflicts) {
+      if (!conflict.startsWith('package:')) continue
+      const target = conflict.slice('package:'.length)
+      if (target === layer.packageName || names.has(target)) {
+        throw new Error(`${binName}: bundle ${JSON.stringify(layer.packageName)} conflicts with ${JSON.stringify(conflict)}`)
+      }
+    }
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 /**

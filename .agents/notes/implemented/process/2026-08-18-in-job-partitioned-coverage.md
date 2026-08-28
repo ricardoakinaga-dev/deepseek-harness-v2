@@ -16,7 +16,7 @@ The ordinary `pnpm run test:coverage` command remains one Vitest invocation. Lin
 
 When partitioning is enabled, `scripts/run-gates.ts` selects `pnpm run test:coverage:partitioned` for the instrumented gate. `scripts/coverage-partitions.ts` starts the configured Vitest children concurrently, each with one worker and one `--shard=<index>/<count>` option. Partition mode suppresses thresholds and coverage reporters in each child, gives every child a separate report directory, and writes one blob report per process.
 
-The coordinator waits for every child, validates that the blob directory contains exactly the expected files, and then runs one `vitest --merge-reports ... --coverage` command. Only that merged command applies the repository's per-file statement, branch, function, and line thresholds, so a partition is never judged against an intentionally partial inventory.
+The coordinator waits for every child, validates that the blob directory contains exactly the expected files, and then runs one `vitest --merge-reports ... --coverage` command. Only that merged command applies the repository's per-file statement, branch, function, and line thresholds, so a partition is never judged against an intentionally partial inventory. `DSH_COVERAGE_COORDINATOR_TIMEOUT_MS` bounds the complete partition-and-merge operation (default 30 minutes); expiry aborts every owned child, escalates from a process-group termination to a forced kill after one second, skips the merge, and fails the gate. The coordinator removes its temporary tree after ordinary, failed, and timed-out runs.
 
 `DSH_COVERAGE_MAX_WORKERS` continues to size the uninstrumented exempt gate and the ordinary non-partitioned path; it does not resize partition children. Native Windows gives the exempt gate two workers and admits four concurrent outer gates. Build, production-site validation, and instrumented coverage start immediately; exempt-heavy coverage starts only after build passes, preventing its temporary Oxlint probes from racing source compilation. The observational inventory waits only for both coverage gates to settle, so it still runs after a coverage failure; each gate's `needs` dependencies remain pass-required. Linux overlaps four instrumented partition processes with two exempt workers, restoring the ordinary path's former four-way instrumented concurrency while keeping every instrumented process single-worker.
 
@@ -42,9 +42,13 @@ Completed native Windows comparisons measured two partitions near 405 seconds an
 
 **Apply thresholds independently in each partition.** Rejected because every partition intentionally sees only part of the suite and would report false uncovered files. Threshold ownership belongs to the merged report.
 
+**Leave partition children unbounded.** Rejected because a hung test or broken child can retain the coverage gate and its temporary processes indefinitely. The coordinator owns a total deadline and an escalation ladder for its process groups.
+
 ## Consequences
 
 Coverage pays one Vitest startup/configuration cost per partition and one report-merge cost, but it avoids another workflow topology and keeps one final threshold verdict. Partition output may interleave, while the partition start labels and Vitest file identities retain attribution.
+
+The deadline turns a stuck or cancelled run into an explicit failed gate and may discard incomplete blobs instead of producing a partial merge. Process-group cleanup reduces orphan risk on Unix; platform-specific process termination remains part of the native Windows verification surface.
 
 Linux and Windows use the same coordinator with platform-specific partition counts and surrounding worker budgets. Local coverage stays simple unless a caller explicitly chooses the partitioned package script and supplies a valid count greater than one.
 

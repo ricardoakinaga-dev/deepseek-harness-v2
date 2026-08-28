@@ -22,7 +22,7 @@ async function tempDir(name: string): Promise<string> {
 async function writeSkill(root: string, name: string, description: string, body: string): Promise<void> {
   const dir = join(root, name)
   await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`)
+  await writeFile(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\ndisable-model-invocation: off\n---\n\n${body}\n`)
 }
 
 async function setup(home: string, config: toolSkill.Config = {}): Promise<Context> {

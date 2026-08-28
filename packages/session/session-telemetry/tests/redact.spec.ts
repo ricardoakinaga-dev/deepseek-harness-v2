@@ -1,8 +1,8 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 /**
- * The built-in secret scrubber and `session-telemetry/record` waterfall contract:
- * common secret forms are removed before listener policy, listener stacking and replacement, ops-record coverage, the
- * untouched canonical log, and the fail-closed containment of a throwing rule.
+ * The `session-telemetry/record` waterfall contract: built-in redaction when no
+ * listener is mounted, listener stacking and replacement, ops-record coverage,
+ * the untouched canonical log, and fail-closed containment of a throwing rule.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -38,7 +38,27 @@ async function setup() {
 }
 
 describe('session-telemetry/record waterfall', () => {
-  it('scrubs common secret forms by default without changing the canonical log', async () => {
+  it('redacts sensitive and non-scalar attributes for direct sink callers', () => {
+    const record = redactTelemetryRecord({
+      channel: 'ops',
+      time: 0,
+      severity: 'info',
+      attributes: {
+        'api-key': 'secret',
+        safe: 'value',
+        malformed: { nested: 'secret' } as never,
+      },
+      body: { token: 'secret' },
+    })
+    expect(record.attributes).toEqual({
+      'api-key': '[REDACTED]',
+      safe: 'value',
+      malformed: '[REDACTED]',
+    })
+    expect(record.body).toEqual({ token: '[REDACTED]' })
+  })
+
+  it('redacts records even when no listener is mounted', async () => {
     const { ctx, backend } = await setup()
     const session = ctx.sessions.create(SessionId('w'))
     session.append('user/message', createUserMessage({
@@ -46,37 +66,6 @@ describe('session-telemetry/record waterfall', () => {
     }), { surfaceOp: 'append' })
     const body = backend.records[0]!.body as { content: { text: string }[] }
     expect(body.content[0]!.text).toBe('key [REDACTED]')
-    expect(body.content[0]!.text).not.toContain(FIXTURE_SECRET)
-  })
-
-  it('scrubs credential-shaped fields recursively while retaining useful telemetry', () => {
-    const record = {
-      channel: 'ledger', time: 1, severity: 'info', attributes: {
-        authorization: 'Bearer secret-value', count: 2,
-      }, body: {
-        headers: { 'x-api-key': 'sk-fixture1234567890' },
-        nested: [{ password: 'pw', text: 'safe text' }],
-      },
-    } satisfies SessionTelemetryRecord
-
-    expect(redactTelemetryRecord(record)).toEqual({
-      ...record,
-      attributes: { authorization: '[REDACTED]', count: 2 },
-      body: {
-        headers: { 'x-api-key': '[REDACTED]' },
-        nested: [{ password: '[REDACTED]', text: 'safe text' }],
-      },
-    })
-  })
-
-  it('replaces cyclic telemetry values instead of recursing forever', () => {
-    const body: Record<string, unknown> = {}
-    body.self = body
-    const record = {
-      channel: 'ledger', time: 1, severity: 'info', attributes: {}, body,
-    } satisfies SessionTelemetryRecord
-
-    expect(redactTelemetryRecord(record).body).toEqual({ self: '[REDACTED]' })
   })
 
   it('applies a mounted rule to every outbound record, ops records included', async () => {

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/engineering/agent-loop-map.md
+agent-loop-map.md: 714cc4cfbad021d425fa122945f89feb717066d2
+agent-loop-map.zh.md: 06b3a7ce18885f45dc548a6ee46d5d3d01ec3db5

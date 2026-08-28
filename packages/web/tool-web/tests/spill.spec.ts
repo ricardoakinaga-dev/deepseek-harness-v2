@@ -22,7 +22,10 @@ import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 
 const testToolSignal = new AbortController().signal
 import WebRuntime from '@deepseek-ai/dsh-web'
-import * as WebFetchLocal from '@deepseek-ai/dsh-web-fetch-http'
+import { LOCAL_FETCH_PROVIDER_ID } from '@deepseek-ai/dsh-web-fetch-http'
+import { createHttpFetchProviderForTests } from '@deepseek-ai/dsh-web-fetch-http/src/provider.ts'
+import type { LookupAddress } from 'node:dns'
+import type { HttpFetchTransportRequest } from '@deepseek-ai/dsh-web-fetch-http/src/provider.ts'
 import LocalSpillStore from '@deepseek-ai/dsh-spill-local'
 import * as SpillPolicy from '@deepseek-ai/dsh-spill-policy'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
@@ -35,6 +38,8 @@ let handler: Handler
 let spillRoot: string
 let ctx: Context
 
+const FIXTURE_HOST = 'fixture.test'
+const FIXTURE_ADDRESS = '93.184.216.34'
 const BODY = 'X'.repeat(4000) // formatted result is well over the policy cap
 const MAX_INLINE_BYTES = 1000 // leaves room for a head/tail preview beside the notice
 
@@ -42,16 +47,39 @@ beforeEach(async () => {
   handler = (_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(BODY) }
   server = createServer((req, res) => { handler(req, res) })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  base = `http://${FIXTURE_HOST}:${(server.address() as AddressInfo).port}`
   spillRoot = mkdtempSync(join(tmpdir(), 'dsh-spill-web-'))
 
   ctx = new Context()
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(WebRuntime, { fetchProvider: WebFetchLocal.LOCAL_FETCH_PROVIDER_ID })
-  // Provider cap generous so the tool returns a large formatted result; the
-  // policy cap is what triggers the spill (the Agent Note's separation of concerns).
-  await ctx.plugin(WebFetchLocal, { maxBodyChars: 500_000, allowPrivateNetworks: true })
+  await ctx.plugin(WebRuntime, { fetchProvider: LOCAL_FETCH_PROVIDER_ID })
+  // The product provider rejects loopback destinations. This test-only
+  // composition keeps that policy enabled while routing a synthetic public
+  // fixture hostname to the local server; the deployed provider receives no
+  // resolver or transport override.
+  ctx.web.registerFetchProvider(createHttpFetchProviderForTests({
+    maxUrlLength: 2048,
+    maxResponseBytes: 5_000_000,
+    // Provider cap generous so the tool returns a large formatted result; the
+    // policy cap is what triggers the spill (the Agent Note's separation of concerns).
+    maxBodyChars: 500_000,
+    timeoutMs: 30_000,
+    maxRedirects: 5,
+    userAgent: 'dsh-spill-web-test/1.0',
+  }, {
+    resolveHost: async (hostname): Promise<readonly LookupAddress[]> => {
+      if (hostname !== FIXTURE_HOST) throw new Error(`unexpected fixture hostname: ${hostname}`)
+      return [{ address: FIXTURE_ADDRESS, family: 4 }]
+    },
+    transport: {
+      request: async ({ url, headers, signal }: HttpFetchTransportRequest): Promise<Response> => {
+        const local = new URL(url)
+        local.hostname = '127.0.0.1'
+        return await fetch(local, { method: 'GET', redirect: 'manual', headers, signal })
+      },
+    },
+  }))
   await ctx.plugin(LocalSpillStore, { root: spillRoot })
   await ctx.plugin(SpillPolicy, { maxInlineBytes: MAX_INLINE_BYTES })
   await ctx.plugin(ToolWeb)

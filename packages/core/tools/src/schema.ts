@@ -496,6 +496,15 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
     /** Pure replayable presentation metadata for direct top-level calls. */
     presentationMeta?(args: InferArgs<S>, value: InferValue<NoInfer<O>>): JsonValue
   }
+  /**
+   * Optional pure projection of model arguments for durable session and UI
+   * replay records. The current execution still receives the original value.
+   * Invalid arguments are replaced by the registry with a fixed safe object.
+   * @param args - typed arguments after soft schema validation.
+   * @param rawArguments - exact JSON text emitted by the model.
+   * @returns a safe JSON object string.
+   */
+  logArguments?(args: InferArgs<S>, rawArguments: string): string
   /** Optional positive cooperative timeout budget in milliseconds. */
   readonly timeoutMs?: number
   /**
@@ -555,6 +564,8 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
   // oxlint-disable-next-line typescript/unbound-method
   const userPresentationMeta = options.output.presentationMeta
   // oxlint-disable-next-line typescript/unbound-method
+  const userLogArguments = options.logArguments
+  // oxlint-disable-next-line typescript/unbound-method
   const userPresentCall = options.presentCall
   // oxlint-disable-next-line typescript/unbound-method
   const userPresentResult = options.presentResult
@@ -590,6 +601,12 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
   }
   if (userFinalizeContent) {
     tool.finalizeContent = (exec, result) => userFinalizeContent(exec, result)
+  }
+  if (userLogArguments) {
+    tool.logArguments = (args: unknown, rawArguments: string): string => {
+      if (validate(args).length > 0) return '{"redacted":true}'
+      return userLogArguments(args as InferArgs<S>, rawArguments)
+    }
   }
   // Presentation is display-only and may run on REPLAY of arbitrary logged args
   // (possibly from an older schema), so it must never throw: validate softly and

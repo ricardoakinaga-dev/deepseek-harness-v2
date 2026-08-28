@@ -7,8 +7,25 @@ import {
 } from '@deepseek-ai/dsh-web-search-perplexity'
 import * as perplexityPlugin from '@deepseek-ai/dsh-web-search-perplexity'
 import { mapPerplexityResponse } from '../src/provider.ts'
+import type { WebTransport } from '@deepseek-ai/dsh-web-transport'
 
-const options = { apiKey: 'pplx-key', baseURL: 'https://api.perplexity.test', model: 'sonar', maxTokens: 1024 }
+const testTransport: WebTransport = {
+  request: async (input, signal) => await fetch(input.url, {
+    method: input.method,
+    headers: input.headers,
+    ...input.body === undefined ? {} : { body: input.body },
+    redirect: 'error',
+    ...signal === undefined ? {} : { signal },
+  }),
+}
+
+function contextWithTransport(): Context {
+  const ctx = new Context()
+  ctx.provide('webTransport', testTransport)
+  return ctx
+}
+
+const options = { apiKey: 'pplx-key', baseURL: 'https://api.perplexity.test', model: 'sonar', maxTokens: 1024, webTransport: testTransport }
 
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' }, ...init })
@@ -116,6 +133,12 @@ describe('PerplexitySearchProvider request mapping', () => {
 })
 
 describe('PerplexitySearchProvider error handling', () => {
+  it('fails closed when the hardened transport is absent', async () => {
+    const { webTransport: _webTransport, ...withoutTransport } = options
+    await expect(new PerplexitySearchProvider(withoutTransport).search({ query: 'q' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_UNAVAILABLE' }))
+  })
+
   it('maps an HTTP error to WEB_PROVIDER_ERROR with the provider message', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: { message: 'rate limited' } }, { status: 429 })))
     await expect(new PerplexitySearchProvider(options).search({ query: 'q' }))
@@ -182,7 +205,7 @@ describe('PerplexitySearchProvider error handling', () => {
 describe('web-search-perplexity plugin registration', () => {
   it('registers the provider into ctx.web (HMR-safe)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ choices: [{ message: { content: 'a' } }], citations: [] })))
-    const ctx = new Context()
+    const ctx = contextWithTransport()
     await ctx.plugin(WebRuntime, { searchProvider: PERPLEXITY_PROVIDER_ID })
     const fiber = await ctx.plugin(perplexityPlugin, { apiKey: 'pplx-key' })
     await expect(ctx.web.search({ query: 'q' })).resolves.toMatchObject({ content: 'a', sources: [] })
@@ -198,7 +221,7 @@ describe('web-search-perplexity plugin registration', () => {
   it('threads maxTokens and searchRecency config into the request', async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ choices: [{ message: { content: 'a' } }], citations: [] }))
     vi.stubGlobal('fetch', fetchMock)
-    const ctx = new Context()
+    const ctx = contextWithTransport()
     await ctx.plugin(WebRuntime, { searchProvider: PERPLEXITY_PROVIDER_ID })
     const fiber = await ctx.plugin(perplexityPlugin, { apiKey: 'pplx-key', maxTokens: 256, searchRecency: 'month' })
     await ctx.web.search({ query: 'q' })
@@ -213,7 +236,7 @@ describe('web-search-perplexity plugin registration', () => {
     try {
       const fetchMock = vi.fn(async () => jsonResponse({ choices: [{ message: { content: 'a' } }], citations: [] }))
       vi.stubGlobal('fetch', fetchMock)
-      const ctx = new Context()
+      const ctx = contextWithTransport()
       await ctx.plugin(WebRuntime, { searchProvider: PERPLEXITY_PROVIDER_ID })
       const fiber = await ctx.plugin(perplexityPlugin, {})
       await ctx.web.search({ query: 'q' })
@@ -231,7 +254,7 @@ describe('web-search-perplexity plugin registration', () => {
     const prev = process.env.PERPLEXITY_API_KEY
     delete process.env.PERPLEXITY_API_KEY
     try {
-      const ctx = new Context()
+      const ctx = contextWithTransport()
       await ctx.plugin(WebRuntime, { searchProvider: PERPLEXITY_PROVIDER_ID })
       await ctx.plugin(perplexityPlugin, {})
       await expect(ctx.web.search({ query: 'q' }))

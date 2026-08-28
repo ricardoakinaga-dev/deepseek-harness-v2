@@ -10,5 +10,7 @@ These zero-dependency packages provide small primitives shared by multiple capab
 | [`paths/`](home-paths/README.md) | Resolves the Harness data root and shared paths |
 | [`timeout/`](timeout/README.md) | Provides deadline and timeout classification primitives |
 | [`retention/`](output-retention/README.md) | Bounds retained text and item collections |
+| [`redaction/`](redaction/README.md) | Redacts credential-bearing values at observation sinks |
+| [`extension-security/`](extension-security/README.md) | Validates extension security metadata and integrity pins |
 | [`atomic-write/`](atomic-write/README.md) | Replaces files atomically |
 | [`native-command/`](native-command/README.md) | Runs host-native commands without a shell |

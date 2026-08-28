@@ -94,6 +94,7 @@
     "examples/*/tests/**/*.ts",
     "packages/*/*/tests/**/*.ts",
     "scripts/**/*.ts",
+    "bench/**/*.ts",
     "website/**/*.ts",
     "website/.vitepress/**/*.ts"
   ],
@@ -129,7 +130,10 @@
     { "path": "./packages/util/home-paths" },
     { "path": "./packages/util/timeout" },
     { "path": "./packages/util/output-retention" },
+    { "path": "./packages/util/redaction" },
+    { "path": "./packages/util/extension-security" },
     { "path": "./packages/util/atomic-write" },
+    { "path": "./packages/web/web-transport" },
     { "path": "./packages/attachment/attachment" },
     { "path": "./packages/attachment/attachment-local" },
     { "path": "./packages/llm/llm" },

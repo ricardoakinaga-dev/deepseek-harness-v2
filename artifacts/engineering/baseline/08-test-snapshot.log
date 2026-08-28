@@ -1,0 +1,98 @@
+$ vitest run --config vitest.snapshot.config.ts
+The plugin "vite-tsconfig-paths" is detected. Vite now supports tsconfig paths resolution natively via the resolve.tsconfigPaths option. You can remove the plugin and set resolve.tsconfigPaths: true in your Vite config instead.
+
+ RUN  v4.1.8 /home/ricardo/deepseek-harness
+
+ ❯ examples/acp-agent/tests/goal.snapshot.ts (2 tests | 2 failed) 35835ms
+     × runs exact automatic rounds in the shipped application and persists cancellation 18067ms
+     × injects the wrap-up instruction after an autonomous completion and delivers a closing message 17760ms
+ ❯ examples/headless-agent/tests/headless.snapshot.ts (15 tests | 1 failed) 268717ms
+     × prints a terminal model failure through the product headless profile command 30418ms
+ ❯ examples/acp-agent/tests/acp.snapshot.ts (93 tests | 1 failed | 2 skipped) 376979ms
+   × pins native DeepSeek Files offload and inline fallback in assembled requests 15985ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  examples/acp-agent/tests/acp.snapshot.ts > pins native DeepSeek Files offload and inline fallback in assembled requests
+AssertionError: expected '(node:1358418) ExperimentalWarning: S…' to be '' // Object.is equality
+
+- Expected
++ Received
+
++ (node:1358418) ExperimentalWarning: SQLite is an experimental feature and might change at any time
++ (Use `node --trace-warnings ...` to show where the warning was created)
++
+
+ ❯ examples/acp-agent/tests/acp.snapshot.ts:805:27
+    803|       },
+    804|     })
+    805|     expect(result.stderr).toBe('')
+       |                           ^
+    806|     expect(requests).toHaveLength(2)
+    807|     expect(fileRequests).toEqual([{ method: 'POST', path: '/files', by…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  examples/acp-agent/tests/goal.snapshot.ts > same-session goal snapshot through the ACP automation driver > runs exact automatic rounds in the shipped application and persists cancellation
+AssertionError: expected '(node:1347725) ExperimentalWarning: S…' to be '' // Object.is equality
+
+- Expected
++ Received
+
++ (node:1347725) ExperimentalWarning: SQLite is an experimental feature and might change at any time
++ (Use `node --trace-warnings ...` to show where the warning was created)
++
+
+ ❯ examples/acp-agent/tests/goal.snapshot.ts:75:27
+     73|     })
+     74|
+     75|     expect(result.stderr).toBe('')
+       |                           ^
+     76|     expect(result.sessionLogs).toHaveLength(1)
+     77|     const log = result.sessionLogs[0]
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  examples/acp-agent/tests/goal.snapshot.ts > same-session goal snapshot through the ACP automation driver > injects the wrap-up instruction after an autonomous completion and delivers a closing message
+AssertionError: expected '(node:1348658) ExperimentalWarning: S…' to be '' // Object.is equality
+
+- Expected
++ Received
+
++ (node:1348658) ExperimentalWarning: SQLite is an experimental feature and might change at any time
++ (Use `node --trace-warnings ...` to show where the warning was created)
++
+
+ ❯ examples/acp-agent/tests/goal.snapshot.ts:124:27
+    122|     })
+    123|
+    124|     expect(result.stderr).toBe('')
+       |                           ^
+    125|     expect(result.sessionLogs).toHaveLength(1)
+    126|     const log = result.sessionLogs[0]
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  examples/headless-agent/tests/headless.snapshot.ts > headless stream-json snapshots > prints a terminal model failure through the product headless profile command
+Error: product headless profile model failure snapshot did not exit within 30s. stdout:
+
+stderr:
+
+ ❯ runLoaderSmoke packages/test-support/loader-smoke/src/index.ts:201:13
+    199|     })
+    200|     if (result.timedOut) {
+    201|       throw new Error(`${options.label} did not exit within ${processT…
+       |             ^
+    202|     }
+    203|     const expectedExitCode = options.expectedExitCode ?? 0
+ ❯ examples/headless-agent/tests/headless.snapshot.ts:280:20
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+
+ Test Files  3 failed | 10 passed (13)
+      Tests  4 failed | 122 passed | 2 skipped (128)
+   Start at  23:28:26
+   Duration  426.98s (transform 11.95s, setup 6.53s, import 21.99s, tests 877.68s, environment 5ms)
+
+[ELIFECYCLE] Command failed with exit code 1.

@@ -8,7 +8,7 @@
 
 /* v8 ignore file -- built-bin acceptance exercises this self-executing dispatch. */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { loadLayeredEnv } from '@deepseek-ai/dsh-app-boot'
 import { parseDshArgs } from './args.ts'
@@ -24,7 +24,11 @@ function readVersion(): string {
   return typeof manifest.version === 'string' ? manifest.version : '0.0.0'
 }
 
-const invocation = parseDshArgs(process.argv.slice(2), readVersion())
+// The parser keeps an empty argv as a usage error for library callers. The
+// executable has a friendlier shell convention: no command prints launcher
+// help and exits successfully.
+const argv = process.argv.slice(2)
+const invocation = parseDshArgs(argv.length === 0 ? ['--help'] : argv, readVersion())
 
 switch (invocation.mode) {
   case 'profile': {
@@ -73,8 +77,14 @@ switch (invocation.mode) {
     break
   }
   case 'status': {
-    const { runStatus } = await import('./doctor.ts')
-    process.exitCode = runStatus(invocation)
+    if (invocation.operation === 'status' && invocation.profile !== undefined
+      && (invocation.format !== undefined || (invocation.json && !invocation.strict))) {
+      const { runStatus } = await import('./status.ts')
+      process.exitCode = runStatus(invocation.profile, invocation.format ?? 'json')
+    } else {
+      const { runStatus } = await import('./doctor.ts')
+      process.exitCode = runStatus(invocation)
+    }
     break
   }
   case 'version': {
@@ -203,8 +213,19 @@ switch (invocation.mode) {
     break
   }
   case 'workflow-list': {
-    const { runWorkflowList } = await import('./operational.ts')
-    process.exitCode = await runWorkflowList(invocation)
+    const { PROFILE_TEMPLATES, resolveProfileDir } = await import('@deepseek-ai/dsh-app-boot')
+    if (!existsSync(resolveProfileDir(invocation.profile)) && PROFILE_TEMPLATES[invocation.profile] !== undefined) {
+      const { runInventory } = await import('./inventory.ts')
+      process.exitCode = await runInventory({
+        resource: 'workflow',
+        action: 'list',
+        profile: invocation.profile,
+        format: invocation.json ? 'json' : 'human',
+      })
+    } else {
+      const { runWorkflowList } = await import('./operational.ts')
+      process.exitCode = await runWorkflowList(invocation)
+    }
     break
   }
   case 'workflow-inspect': {

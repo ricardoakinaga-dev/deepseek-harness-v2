@@ -123,7 +123,7 @@ interface SessionTelemetrySink {
 
 ## The redact waterfall: `session-telemetry/record`
 
-Every record passes the `session-telemetry/record` [waterfall](../cordis-primer.md#cordis-waterfall-semantics) between projection and `emit()` ([event entry](#session-telemetryrecord--waterfall)). The seam ships NO rules of its own: with no listener mounted, records reach the backend exactly as captured, so exported data is precisely as clean as the rules a deployment mounts. Listeners stack by transforming `next()`'s return value; returning without `next()` replaces everything beneath; a throwing listener withholds that one record fail-closed inside the coordinator's containment. Redaction applies to the exported copy only — the canonical session log is never rewritten.
+Every record passes through the `session-telemetry/record` [waterfall](../cordis-primer.md#cordis-waterfall-semantics) and then the coordinator's final built-in shared redactor between projection and `emit()` ([event entry](#session-telemetryrecord--waterfall)). The final shared pass prevents a listener from reintroducing a recognized credential while allowing a deployment listener to choose a safe marker. Listeners stack by transforming `next()`'s return value; returning without `next()` replaces everything beneath; a throwing listener withholds that one record fail-closed inside the coordinator's containment. The built-in policy is heuristic and cannot identify every arbitrary unlabeled secret in text. Redaction applies to the exported copy only — the canonical session log is never rewritten.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -166,15 +166,15 @@ Source: [`packages/session/session-telemetry/src/index.ts`](../../packages/sessi
 
 #### `session-telemetry/record` — waterfall
 
-Transform one outbound record before it reaches the backend. The coordinator first applies its built-in common secret scrubber; this waterfall is the Service Definition's extension point for deployment-specific policy. The innermost `next()` passes that already scrubbed record through unchanged. Listeners stack by transforming `next()`'s return value; returning without `next()` replaces everything beneath. Dispatched synchronously on the capture hot path inside the coordinator's containment: a throwing listener withholds that one record (fail-closed) and never reaches the agent loop. Live capture dispatches at append time; on-demand capture dispatches while reading the canonical log. Redaction applies to the exported copy only; the canonical session log is never rewritten.
+Transform one outbound record before it reaches the backend. This waterfall is the Service Definition's additional redaction extension point. The coordinator applies the shared fail-closed redactor after this waterfall, so with no listener mounted credential-bearing fields are still removed and a listener cannot reintroduce them. Listeners stack by transforming `next()`'s return value; returning without `next()` replaces everything beneath. Dispatched synchronously on the capture hot path inside the coordinator's containment: a throwing listener withholds that one record (fail-closed) and never reaches the agent loop. Live capture dispatches at append time; on-demand capture dispatches while reading the canonical log. Redaction applies to the exported copy only; the canonical session log is never rewritten.
 
 ```ts cordis-catalog
 /**
- * Transform one outbound record before it reaches the backend. The
- * coordinator first applies its built-in common secret scrubber; this
- * waterfall is the Service Definition's extension point for
- * deployment-specific policy. The innermost `next()` passes that already
- * scrubbed record through unchanged. Listeners
+ * Transform one outbound record before it reaches the backend. This
+ * waterfall is the Service Definition's additional redaction extension point. The
+ * coordinator applies the shared fail-closed redactor after this waterfall,
+ * so with no listener mounted credential-bearing fields are still removed
+ * and a listener cannot reintroduce them. Listeners
  * stack by transforming `next()`'s return value; returning without
  * `next()` replaces everything beneath. Dispatched synchronously on the
  * capture hot path inside the coordinator's containment: a throwing

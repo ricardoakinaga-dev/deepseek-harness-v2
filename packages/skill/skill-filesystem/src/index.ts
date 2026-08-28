@@ -18,6 +18,7 @@ import chokidar from 'chokidar'
 import z from '@deepseek-ai/schemastery'
 import type Schema from '@deepseek-ai/schemastery'
 import { parse as parseYaml } from 'yaml'
+import { computeDirectoryDigest, parseExtensionSecurity, type ExtensionSecurityManifest } from '@deepseek-ai/dsh-extension-security'
 import type { FileSystem, FsDirEntry, FsTarget } from '@deepseek-ai/dsh-fs'
 import { canonicalizeWatchPath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
@@ -31,6 +32,7 @@ import {
   type SkillProviderControl,
   type SkillProviderObservation,
   type SkillSource,
+  type SkillSecurityMetadata,
 } from '@deepseek-ai/dsh-skill'
 
 const PROJECT_DSH_RANK = 100
@@ -108,6 +110,7 @@ interface ParsedSkill {
   description: string
   whenToUse?: string
   invocation: SkillInvocationPolicy
+  security: SkillSecurityMetadata
   metadata?: Record<string, unknown>
   content: string
 }
@@ -205,13 +208,18 @@ export class FileSystemSkillProvider implements SkillProvider {
    */
   async get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined> {
     const locator = candidate.locator as LocalLocator
-    const parsed = await parseSkillFile(locator.path, this.ctx, options.signal, candidate.source === 'bundled')
+    const parsed = await parseSkillFile(locator.path, this.ctx, options.signal, candidate.source === 'bundled', locator.directory)
     if (parsed === undefined) return undefined
+    if (candidate.security?.digest !== undefined && candidate.security.digest !== parsed.security.digest) {
+      this.ctx.logger.warn(`skill file ${locator.path} ignored: bundled skill integrity changed after discovery`)
+      return undefined
+    }
     return {
       name: parsed.name,
       description: parsed.description,
       ...parsed.whenToUse !== undefined ? { whenToUse: parsed.whenToUse } : {},
       invocation: parsed.invocation,
+      security: parsed.security,
       source: candidate.source,
       provider: this.name,
       resourceBase: { kind: 'directory', path: locator.directory },
@@ -727,13 +735,14 @@ async function discoverRoot(root: SkillRoot, ctx: Context, provider: string): Pr
         ? { path: entry.path, directory: root.path }
         : undefined
     if (locator === undefined) continue
-    const parsed = await parseSkillFile(locator.path, ctx, undefined, root.trustedHost === true)
+    const parsed = await parseSkillFile(locator.path, ctx, undefined, root.trustedHost === true, locator.directory)
     if (parsed === undefined) continue
     skills.push({
       name: parsed.name,
       description: parsed.description,
       ...parsed.whenToUse !== undefined ? { whenToUse: parsed.whenToUse } : {},
       invocation: parsed.invocation,
+      security: parsed.security,
       provider,
       source: root.source,
       rank: root.rank,
@@ -790,7 +799,13 @@ async function listSkillRootEntriesFromNode(root: SkillRoot, ctx: Context): Prom
   return result
 }
 
-async function parseSkillFile(path: string, ctx: Context, signal?: AbortSignal, trustedHost = false): Promise<ParsedSkill | undefined> {
+async function parseSkillFile(
+  path: string,
+  ctx: Context,
+  signal?: AbortSignal,
+  trustedHost = false,
+  directory = dirname(path),
+): Promise<ParsedSkill | undefined> {
   const raw = await readSkillText(ctx, path, signal, trustedHost)
   signal?.throwIfAborted()
   if (raw === undefined) {
@@ -824,11 +839,21 @@ async function parseSkillFile(path: string, ctx: Context, signal?: AbortSignal, 
     ctx.logger.warn(`skill file ${path} ignored: invalid invocation frontmatter: ${errorMessage(error)}`)
     return undefined
   }
+  let security
+  try {
+    security = parseSkillSecurity(parsed.data, trustedHost, directory)
+  } catch (error) {
+    ctx.logger.warn(`skill file ${path} ignored: invalid security frontmatter: ${errorMessage(error)}`)
+    return undefined
+  }
   return {
     name,
     description,
     ...optionalString(parsed.data, 'whenToUse'),
-    invocation,
+    invocation: trustedHost || Object.hasOwn(parsed.data, 'disable-model-invocation')
+      ? invocation
+      : { ...invocation, modelInvocable: false },
+    security,
     ...optionalMetadata(parsed.data),
     content: parsed.body.trim(),
   }
@@ -1034,6 +1059,35 @@ function optionalMetadata(data: Record<string, unknown>): { metadata?: Record<st
     return { metadata: value as Record<string, unknown> }
   }
   return {}
+}
+
+function parseSkillSecurity(data: Record<string, unknown>, trustedHost: boolean, directory: string): SkillSecurityMetadata {
+  const value = data.security === undefined
+    ? {
+      schema: 1,
+      integrity: { algorithm: 'sha256', scope: 'skill-directory' },
+      trust: trustedHost ? 'system' : 'untrusted',
+      isolation: 'data-only',
+      capabilities: ['instructions'],
+      permissions: [],
+      conflicts: [],
+    }
+    : parseExtensionSecurity(data.security, 'skill-directory')
+  const security = value as ExtensionSecurityManifest
+  if (security.isolation !== 'data-only') throw new Error('skills only support data-only isolation')
+  if (trustedHost && security.trust !== 'system') throw new Error('bundled skills must declare system trust')
+  if (!trustedHost && security.trust === 'system') throw new Error('local skills cannot declare system trust')
+  if (security.capabilities.some(capability => capability !== 'instructions')) {
+    throw new Error('skills may declare only the instructions capability')
+  }
+  if (security.permissions.length > 0) throw new Error('skills may not declare host permissions')
+  const digest = trustedHost ? computeDirectoryDigest(directory) : undefined
+  return {
+    ...security,
+    integrity: { algorithm: 'sha256', scope: 'skill-directory' },
+    isolation: 'data-only',
+    ...(digest === undefined ? {} : { digest }),
+  }
 }
 
 function errorMessage(error: unknown): string {

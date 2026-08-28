@@ -45,6 +45,10 @@ The registry is host+per-scope layered over [`@deepseek-ai/dsh-scope`](../../cor
 
 `isModelInvocable(skill)` and `isUserInvocable(skill)` read the matching positive field directly. `ctx.skills.get()` remains the trusted, policy-neutral loading primitive, so every user- or model-facing consumer must enforce the predicate that matches its surface before exposing or loading a skill.
 
+### Security metadata
+
+Filesystem and packaged providers may attach a closed security envelope to every candidate and definition. The envelope uses schema `1`, declares a `sha256` `skill-directory` integrity scope, identifies the source as `system`, `user`, or `untrusted`, and permits only `data-only` isolation with the `instructions` capability and no host permissions. Local user skills default to `untrusted` and are excluded from model catalogs unless `disable-model-invocation: off` explicitly opts them in; bundled skills must declare `system` trust. This registry validates the metadata supplied by a provider but does not sandbox provider code.
+
 ## Provider Contract
 
 A provider factory runs synchronously and receives one registration-scoped control. `control.signal` aborts when registration fails or is disposed; `control.invalidate()` clears completed catalogs only while that exact registration remains active, so late callbacks cannot affect a replacement with the same name. Immutable providers may ignore the control. Remote setup, authentication, and discovery belong in the provider's awaited `list(options)` call. An array return is shorthand for complete discovery; a provider that collected usable candidates but could not establish an authoritative observation returns `{ candidates, complete: false }`. Provider objects, lookup options, candidates, and definitions are borrowed readonly rather than cloned or rebound. Providers should honor `options.signal`; the registry also stops awaiting uncooperative discovery or loading after cancellation.
@@ -77,3 +81,4 @@ No direct prompt effect. The named consumer owns the durable initial catalog and
 - **Providers are queried sequentially** — one slow cooperative provider delays every provider registered after it; cancellation stops the caller's wait but cannot terminate work an uncooperative provider keeps running.
 - **Incomplete observations are not retained** — rejected providers are omitted and explicitly supplied candidates remain available only to the current lookup; the registry owns neither a last-good catalog nor per-provider diagnostics.
 - **Duplicate resolution is first-wins** — later lower-priority candidates within a layer are logged and hidden, and a nearer layer shadows a farther one silently; there is no API to inspect all shadowed definitions.
+- **Provider enforcement is separate** — the registry validates skill metadata and invocation policy, while a provider owns directory integrity checks and source classification; in-process provider JavaScript is not sandboxed by this service.

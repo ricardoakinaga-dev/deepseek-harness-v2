@@ -27,6 +27,26 @@ import { createProcessInspector } from './process-inspector.ts'
 import type { ProcessInspector } from './process-inspector.ts'
 import { LocalTerminalHandle } from './terminal.ts'
 
+const liveRuntimes = new Set<() => void>()
+let hostExitListener: (() => void) | undefined
+
+function registerHostExitRuntime(terminate: () => void): void {
+  if (liveRuntimes.size === 0) {
+    hostExitListener = () => {
+      for (const terminateRuntime of [...liveRuntimes]) terminateRuntime()
+    }
+    process.prependListener('exit', hostExitListener)
+  }
+  liveRuntimes.add(terminate)
+}
+
+function unregisterHostExitRuntime(terminate: () => void): void {
+  liveRuntimes.delete(terminate)
+  if (liveRuntimes.size !== 0 || hostExitListener === undefined) return
+  process.off('exit', hostExitListener)
+  hostExitListener = undefined
+}
+
 /**
  * Local subprocess service: detached process trees, Node-shaped stdio
  * dispositions (raw pipes, inherit, bounded tail-keep collection with spill
@@ -46,14 +66,14 @@ export class LocalSubprocessRuntime extends SubprocessRuntime {
 
   constructor(ctx: Context) {
     super(ctx)
+    const terminateForHostExit = (): void => { this.terminateForHostExit() }
     ctx.effect(() => {
-      const onHostExit = (): void => { this.terminateForHostExit() }
-      process.prependListener('exit', onHostExit)
+      registerHostExitRuntime(terminateForHostExit)
       return async () => {
         try {
           await this.disposeManagedProcesses()
         } finally {
-          process.off('exit', onHostExit)
+          unregisterHostExitRuntime(terminateForHostExit)
         }
       }
     }, 'local subprocess teardown')

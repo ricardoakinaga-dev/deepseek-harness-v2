@@ -57,6 +57,27 @@
       "path": "../../packages/util/home-paths"
     },
     {
+      "path": "../../packages/util/redaction"
+    },
+    {
+      "path": "../../packages/util/extension-security"
+    },
+    {
+      "path": "../../packages/fs/fs"
+    },
+    {
+      "path": "../../packages/skill/skill"
+    },
+    {
+      "path": "../../packages/skill/skill-filesystem"
+    },
+    {
+      "path": "../../packages/session/session-persistence"
+    },
+    {
+      "path": "../../packages/session/session-persistence-jsonl"
+    },
+    {
       "path": "../../packages/mcp/mcp-client"
     },
     {

@@ -98,6 +98,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   spillStore: 'spill.md',
   storage: 'storage.md',
   storageDomain: 'storage.md',
+  webTransport: 'web.md',
   subagents: 'subagent.md',
   subprocess: 'subprocess.md',
   systemPrompt: 'system-prompt.md',
@@ -499,6 +500,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   WebSearchProvider: 'web.md',
   WebSearchRequest: 'web.md',
   WebSearchResult: 'web.md',
+  WebTransportRequest: 'web.md',
   WorkflowRun: 'workflow.md',
   PresetOption: 'permission-presets.md',
   PresetSpec: 'permission-presets.md',
@@ -547,6 +549,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
   'Promise',
   'Record',
   'Readonly',
+  'Response',
   'Uint8Array',
 ])
 

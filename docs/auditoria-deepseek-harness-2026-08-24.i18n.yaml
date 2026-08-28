@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/auditoria-deepseek-harness-2026-08-24.md
+auditoria-deepseek-harness-2026-08-24.md: fc92c64634f26f7e7e2ee9debfc340deec6e6263
+auditoria-deepseek-harness-2026-08-24.zh.md: bd2b4ba295d379dd6bb423f077ab4c4e8a8a2c59

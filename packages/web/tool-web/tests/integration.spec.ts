@@ -2,7 +2,8 @@
  * Integration: the real fetch backend (`dsh-web-fetch-http`) + a real search provider
  * (`dsh-web-search-exa`) + the real seam (`dsh-web`) + the model tool (`dsh-tool-web`) + the
  * tool-call timeout policy (`dsh-tool-call-timeout-policy`), exercised through `ctx.tools.execute()` —
- * nothing bypasses the tool registry. Fetch verifies world effects against loopback HTTP; search
+ * nothing bypasses the tool registry. Fetch verifies world effects against a loopback HTTP fixture
+ * behind a synthetic public DNS/transport seam; search
  * uses the real Exa provider with only its network boundary stubbed.
  */
 
@@ -15,6 +16,8 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import * as WebFetchLocal from '@deepseek-ai/dsh-web-fetch-http'
+import type { WebTransport } from '@deepseek-ai/dsh-web-transport'
+import { createHttpFetchProviderForTests } from '../../web-fetch-http/src/provider.ts'
 import * as WebSearchExa from '@deepseek-ai/dsh-web-search-exa'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
 import * as TimeoutPolicy from '@deepseek-ai/dsh-tool-call-timeout-policy'
@@ -28,18 +31,53 @@ let base: string
 let handler: Handler
 let ctx: Context
 let fiber: Awaited<ReturnType<Context['plugin']>>
+let fetchDisposer: (() => void) | undefined
+
+const FIXTURE_HOST = 'fixture.test'
+const FIXTURE_ADDRESS = '93.184.216.34'
+
+const testTransport: WebTransport = {
+  request: async (input, signal) => await fetch(input.url, {
+    method: input.method,
+    headers: input.headers,
+    ...input.body === undefined ? {} : { body: input.body },
+    redirect: 'error',
+    ...signal === undefined ? {} : { signal },
+  }),
+}
+
+function registerFixtureFetch(context: Context): () => void {
+  return context.web.registerFetchProvider(createHttpFetchProviderForTests({
+    maxUrlLength: 2048,
+    maxResponseBytes: 5_000_000,
+    maxBodyChars: 100_000,
+    timeoutMs: 30_000,
+    maxRedirects: 5,
+    userAgent: 'integration-test',
+  }, {
+    resolveHost: async () => [{ address: FIXTURE_ADDRESS, family: 4 }],
+    transport: {
+      request: async ({ url, headers, signal }) => {
+        const local = new URL(url)
+        local.hostname = '127.0.0.1'
+        return await fetch(local, { method: 'GET', redirect: 'manual', headers, signal })
+      },
+    },
+  }))
+}
 
 beforeEach(async () => {
   handler = (_req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<h1>Hello</h1><p>World</p>') }
   server = createServer((req, res) => { handler(req, res) })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  base = `http://${FIXTURE_HOST}:${(server.address() as AddressInfo).port}`
 
   ctx = new Context()
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(WebRuntime, { searchProvider: WebSearchExa.EXA_PROVIDER_ID, fetchProvider: WebFetchLocal.LOCAL_FETCH_PROVIDER_ID })
-  await ctx.plugin(WebFetchLocal, { allowPrivateNetworks: true })
+  ctx.provide('webTransport', testTransport)
+  fetchDisposer = registerFixtureFetch(ctx)
   await ctx.plugin(WebSearchExa, { apiKey: 'exa-key', baseURL: 'https://api.exa.test' })
   // The shipped deployment shape: the tool-call budget is declared by tool-web
   // config (default 30s, attached as ToolDefinition.timeoutMs) and enforced by
@@ -51,6 +89,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await fiber.dispose()
+  fetchDisposer?.()
+  fetchDisposer = undefined
   vi.unstubAllGlobals()
   await new Promise<void>(resolve => server.close(() => { resolve() }))
 })
@@ -121,22 +161,22 @@ describe('tool-call timeout returns TOOL_TIMEOUT (deadline wins over a slow fetc
   let openSockets: ServerResponse[]
   let tctx: Context
   let tfiber: Awaited<ReturnType<Context['plugin']>>
+  let tFetchDisposer: (() => void) | undefined
 
   beforeEach(async () => {
     // A server that never responds: it holds the connection open until the
     // client aborts. The cooperative deadline (via exec.signal → the fetch
-    // provider → undici) is what ends the call.
+    // provider → the local fixture transport) is what ends the call.
     openSockets = []
     slowServer = createServer((_req, res) => { openSockets.push(res) })
     await new Promise<void>(resolve => slowServer.listen(0, '127.0.0.1', resolve))
-    slowBase = `http://127.0.0.1:${(slowServer.address() as AddressInfo).port}`
+    slowBase = `http://${FIXTURE_HOST}:${(slowServer.address() as AddressInfo).port}`
 
     tctx = new Context()
     await tctx.plugin(SystemPrompt)
     await tctx.plugin(ToolRuntime)
     await tctx.plugin(WebRuntime, { fetchProvider: WebFetchLocal.LOCAL_FETCH_PROVIDER_ID })
-    // Provider backstop well ABOVE the tool-call budget, so the policy wins.
-    await tctx.plugin(WebFetchLocal, { timeoutMs: 30_000, allowPrivateNetworks: true })
+    tFetchDisposer = registerFixtureFetch(tctx)
     await tctx.plugin(TimeoutPolicy)
     // The tool-call budget is declared by tool-web config, enforced by the policy.
     tfiber = await tctx.plugin(ToolWeb, { fetchTimeoutMs: 50 })
@@ -145,6 +185,7 @@ describe('tool-call timeout returns TOOL_TIMEOUT (deadline wins over a slow fetc
   afterEach(async () => {
     for (const res of openSockets) res.destroy()
     await tfiber.dispose()
+    tFetchDisposer?.()
     await new Promise<void>(resolve => slowServer.close(() => { resolve() }))
   })
 
@@ -161,16 +202,23 @@ describe('tool-call timeout returns TOOL_TIMEOUT (deadline wins over a slow fetc
   it('the provider backstop still protects a direct provider call (no tool-call policy in that path)', async () => {
     // A direct provider caller bypasses tools/execute, so a short configured backstop
     // must produce provider-owned WEB_FETCH_TIMEOUT rather than TOOL_TIMEOUT.
-    const direct = new WebFetchLocal.HttpFetchProvider({
+    const err = await createHttpFetchProviderForTests({
       maxUrlLength: 2048,
       maxResponseBytes: 5_000_000,
       maxBodyChars: 100_000,
       timeoutMs: 50,
       maxRedirects: 5,
       userAgent: 'integration-test',
-      allowPrivateNetworks: true,
-    })
-    const err = await direct.fetch({ url: slowBase }).then(
+    }, {
+      resolveHost: async () => [{ address: FIXTURE_ADDRESS, family: 4 }],
+      transport: {
+        request: async ({ url, headers, signal }) => {
+          const local = new URL(url)
+          local.hostname = '127.0.0.1'
+          return await fetch(local, { method: 'GET', redirect: 'manual', headers, signal })
+        },
+      },
+    }).fetch({ url: slowBase }).then(
       () => undefined,
       (e: unknown) => e as { code?: string },
     )

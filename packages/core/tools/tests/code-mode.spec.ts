@@ -567,6 +567,12 @@ describe('the sub-dispatch scheduler (native concurrency contract)', () => {
   it('maxParallelSubCalls caps the overlap window', async () => {
     const { ctx, runtime } = await setup({ mode: 'code', maxParallelSubCalls: 2 })
     const gated = registerGated(ctx, 'safe_read', true)
+    const { agent } = fakeAgent()
+    const releaseLogs = Promise.withResolvers<undefined>()
+    ctx.on('tools/code-dispatch-log', async (_dispatch, next) => {
+      await releaseLogs.promise
+      return next()
+    })
     runtime.behavior = async (request) => {
       const tools = request.bindings[0]!.functions
       const all = Promise.all([
@@ -581,9 +587,13 @@ describe('the sub-dispatch scheduler (native concurrency contract)', () => {
       await expect.poll(() => gated.pending()).toBe(2)
       gated.releaseAll()
       await all
+      // The third settle has already resolved its binding promise, while the
+      // durable log lane is deliberately holding three entries. Releasing it
+      // lets the bounded backpressure loop drain before run_code returns.
+      releaseLogs.resolve(undefined)
       return { logs: [], value: 'capped' }
     }
-    const result = await runCode(ctx, 'program')
+    const result = await runCode(ctx, 'program', { agent })
     if (result.isError) console.error('CAP-FAIL:', (result.content[0] as { text: string }).text)
     expect(result.isError).toBe(false)
     expect(gated.peakLive()).toBe(2)
@@ -1481,6 +1491,42 @@ describe('the run_code dispatch bridge', () => {
       loggedCursor = loggedCursor[0]!
     }
     expect({ loggedDepth, loggedCursor }).toEqual({ loggedDepth: depth, loggedCursor: 'leaf' })
+  })
+
+  it('projects producer-owned arguments in Code Mode durable dispatch records', async () => {
+    const { ctx, runtime } = await setup({ mode: 'code' })
+    const { agent, events } = fakeAgent()
+    const secretUrl = 'https://example.test/page?token=fixture-secret'
+    let observedUrl: string | undefined
+    ctx.tools.register(defineTool({
+      name: 'secret_fetch',
+      description: 'Fetch a URL with a durable projection.',
+      parameters: { url: { type: 'string', required: true } },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+      },
+      logArguments: () => JSON.stringify({ url: 'https://example.test/page?token=REDACTED' }),
+      execute(args) {
+        observedUrl = args.url
+        return Promise.resolve('ok')
+      },
+    }))
+    runtime.behavior = async (request) => {
+      const value = await request.bindings[0]!.functions.secret_fetch!({ url: secretUrl })
+      return { logs: [], value }
+    }
+
+    const result = await runCode(ctx, 'return tools.secret_fetch(...)', { agent })
+
+    expect(result.isError).toBe(false)
+    expect(observedUrl).toBe(secretUrl)
+    const dispatch = events.find(event => event.type === 'tool/code-dispatch')
+    if (dispatch === undefined) throw new Error('expected a durable Code Mode dispatch event')
+    expect((dispatch.data as { arguments: JsonValue }).arguments).toEqual({
+      url: 'https://example.test/page?token=[REDACTED]',
+    })
+    expect(JSON.stringify(events)).not.toContain('fixture-secret')
   })
 
   it('gives the tool and durable log the same immutable argument value', async () => {

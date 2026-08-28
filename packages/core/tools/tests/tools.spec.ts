@@ -2145,6 +2145,65 @@ describe('defineTool / schema DSL', () => {
     expect(result.content).toEqual([{ type: 'text', text: 'HELLO' }])
   })
 
+  it('projects durable arguments and fails closed for invalid projections', async () => {
+    const ctx = await setup()
+    const safe = defineTool({
+      name: 'safe-args',
+      description: 'safe args',
+      parameters: { value: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      logArguments(args, raw) {
+        expect(args.value).toBe('secret')
+        expect(raw).toBe('{"value":"secret"}')
+        return '{"value":"REDACTED"}'
+      },
+      async execute(args) { return args.value },
+    })
+    const malformed = defineTool({
+      name: 'malformed-args',
+      description: 'malformed args',
+      parameters: { value: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      logArguments: () => 'not-json',
+      async execute(args) { return args.value },
+    })
+    const throwing = defineTool({
+      name: 'throwing-args',
+      description: 'throwing args',
+      parameters: { value: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      logArguments: () => { throw new Error('projection failed') },
+      async execute(args) { return args.value },
+    })
+    ctx.tools.register(safe)
+    ctx.tools.register(malformed)
+    ctx.tools.register(throwing)
+
+    expect(ctx.tools.logArguments('safe-args', { value: 'secret' }, '{"value":"secret"}'))
+      .toBe('{"value":"REDACTED"}')
+    expect(ctx.tools.logArguments('safe-args', { wrong: true }, '{"wrong":true}'))
+      .toBe('{"redacted":true}')
+    expect(ctx.tools.logArguments('malformed-args', { value: 'secret' }, '{"value":"secret"}'))
+      .toBe('{"redacted":true}')
+    expect(ctx.tools.logArguments('throwing-args', { value: 'secret' }, '{"value":"secret"}'))
+      .toBe('{"redacted":true}')
+    expect(ctx.tools.logArguments('unknown', { value: 'secret' }, '{"value":"secret"}'))
+      .toBe('{"redacted":true}')
+  })
+
+  it('keeps safe raw argument formatting when no projector is registered', async () => {
+    const ctx = await setup()
+    ctx.tools.register(defineTool({
+      name: 'raw-safe',
+      description: 'raw safe',
+      parameters: { command: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(args) { return args.command },
+    }))
+    const raw = '{ "command": "echo ok" }'
+    expect(ctx.tools.logArguments('raw-safe', { command: 'echo ok' }, raw)).toBe(raw)
+  })
+
   it('type-level: InferArgs maps required properties to non-optional', () => {
     // Compile-time check: if this compiles, InferArgs is correct.
     // args.a is string (required), args.b is number|undefined (optional).

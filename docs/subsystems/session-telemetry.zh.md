@@ -123,7 +123,7 @@ interface SessionTelemetrySink {
 
 ## 脱敏 waterfall：`session-telemetry/record`
 
-每条记录在投影与 `emit()` 之间都要经过 `session-telemetry/record` [waterfall](../cordis-primer.zh.md#cordis-waterfall-semantics)（[事件条目](#session-telemetryrecord--waterfall)）。seam 自身不带任何规则：未挂载监听器时，记录以捕获时的原样到达后端；导出数据能干净到什么程度，恰恰取决于部署方挂载了什么规则。监听器通过变换 `next()` 的返回值来堆叠；不调用 `next()` 就返回，即替换其下方的全部逻辑；抛出异常的监听器会在协调器的隔离范围内以 fail-closed 方式扣下这一条记录。脱敏只作用于导出副本；权威会话日志永不改写。
+每条记录在投影与 `emit()` 之间都要经过 `session-telemetry/record` [waterfall](../cordis-primer.zh.md#cordis-waterfall-semantics)，再经过协调器最后运行的内置共享脱敏器（[事件条目](#session-telemetryrecord--waterfall)）。最后的共享脱敏会阻止监听器重新放入已识别的凭据，同时允许部署方监听器选择安全标记。监听器通过变换 `next()` 的返回值来堆叠；不调用 `next()` 就返回，即替换其下方的全部逻辑；抛出异常的监听器会在协调器的隔离范围内以 fail-closed 方式扣下这一条记录。内置规则是启发式的，无法识别文本中任意没有标签的秘密。脱敏只作用于导出副本；权威会话日志永不改写。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -166,15 +166,15 @@ Source: [`packages/session/session-telemetry/src/index.ts`](../../packages/sessi
 
 #### `session-telemetry/record` — waterfall
 
-Transform one outbound record before it reaches the backend. The coordinator first applies its built-in common secret scrubber; this waterfall is the Service Definition's extension point for deployment-specific policy. The innermost `next()` passes that already scrubbed record through unchanged. Listeners stack by transforming `next()`'s return value; returning without `next()` replaces everything beneath. Dispatched synchronously on the capture hot path inside the coordinator's containment: a throwing listener withholds that one record (fail-closed) and never reaches the agent loop. Live capture dispatches at append time; on-demand capture dispatches while reading the canonical log. Redaction applies to the exported copy only; the canonical session log is never rewritten.
+Transform one outbound record before it reaches the backend. This waterfall is the Service Definition's additional redaction extension point. The coordinator applies the shared fail-closed redactor after this waterfall, so with no listener mounted credential-bearing fields are still removed and a listener cannot reintroduce them. Listeners stack by transforming `next()`'s return value; returning without `next()` replaces everything beneath. Dispatched synchronously on the capture hot path inside the coordinator's containment: a throwing listener withholds that one record (fail-closed) and never reaches the agent loop. Live capture dispatches at append time; on-demand capture dispatches while reading the canonical log. Redaction applies to the exported copy only; the canonical session log is never rewritten.
 
 ```ts cordis-catalog
 /**
- * Transform one outbound record before it reaches the backend. The
- * coordinator first applies its built-in common secret scrubber; this
- * waterfall is the Service Definition's extension point for
- * deployment-specific policy. The innermost `next()` passes that already
- * scrubbed record through unchanged. Listeners
+ * Transform one outbound record before it reaches the backend. This
+ * waterfall is the Service Definition's additional redaction extension point. The
+ * coordinator applies the shared fail-closed redactor after this waterfall,
+ * so with no listener mounted credential-bearing fields are still removed
+ * and a listener cannot reintroduce them. Listeners
  * stack by transforming `next()`'s return value; returning without
  * `next()` replaces everything beneath. Dispatched synchronously on the
  * capture hot path inside the coordinator's containment: a throwing

@@ -109,6 +109,8 @@ interface StatusInvocation {
   strict: boolean
   /** Optional profile to inspect without creating or healing it. */
   profile?: string
+  /** Select the profile-composition renderer used by the legacy status surface. */
+  format?: 'human' | 'json'
 }
 
 /** Print the installed CLI version without loading a profile. */
@@ -438,6 +440,7 @@ Examples:
   dsh --profile web --help                   the web app's own flags and help
   dsh plugin --profile tui add <package> --yes  install a trusted plugin into the tui profile
   dsh plugin --profile tui list              inspect declared plugins without booting
+  dsh doctor                                 check the local runtime without booting a profile
   dsh status --json                           inspect the local runtime without booting a profile
   dsh version --json                          print the installed CLI version as JSON
   dsh profile list                            discover local profiles without booting
@@ -612,15 +615,20 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
       .option('--json', 'print a stable machine-readable report')
       .option('--strict', 'return nonzero when a diagnostic warning is present')
       .option('--profile <name>', 'inspect this profile without initializing it')
-      .action((options: { json?: boolean; strict?: boolean; profile?: string }) => {
+      .option('--format <format>', 'render an inspected profile as human or json')
+      .action((options: { json?: boolean; strict?: boolean; profile?: string; format?: string }) => {
         rejectParentOptions(operation)
         if (options.profile === '') program.error(`error: ${operation} --profile needs a name`)
+        if (options.format !== undefined && options.format !== 'human' && options.format !== 'json') {
+          program.error(`error: ${operation} --format must be human or json, got ${JSON.stringify(options.format)}`)
+        }
         resolved = {
           mode: 'status',
           operation,
           json: options.json === true,
           strict: options.strict === true,
           ...(options.profile === undefined ? {} : { profile: options.profile }),
+          ...(options.format === undefined ? {} : { format: options.format }),
         }
       })
   }

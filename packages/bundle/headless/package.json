@@ -40,7 +40,16 @@
   "license": "MIT",
   "dsh": {
     "bundle": {
-      "patch": "./cordis.patch.yml"
+      "patch": "./cordis.patch.yml",
+      "security": {
+        "schema": 1,
+        "integrity": { "algorithm": "sha256", "scope": "package-tree" },
+        "trust": "system",
+        "isolation": "in-process",
+        "capabilities": ["tool", "llm", "fs", "shell", "subprocess", "credentials", "session", "skill"],
+        "permissions": ["fs.read", "fs.write", "shell.exec", "process.spawn", "credentials.read", "session.write"],
+        "conflicts": []
+      }
     }
   },
   "dependencies": {

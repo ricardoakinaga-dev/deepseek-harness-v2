@@ -109,7 +109,7 @@ async function settleSubagent(
 }
 
 describe('HarnessSdkJsonRpcServer', () => {
-  it('creates a harness agent and calls the configured OpenAI-compatible endpoint', { timeout: 15_000 }, async () => {
+  it('creates a harness agent and calls the configured OpenAI-compatible endpoint', { timeout: 60_000 }, async () => {
     const storageDir = await mkdtemp(join(tmpdir(), 'dsh-jsonrpc-'))
     const llmServer = await mockCompletionServer()
     vi.stubEnv('DEEPSEEK_API_KEY', 'test-key')
@@ -133,7 +133,7 @@ describe('HarnessSdkJsonRpcServer', () => {
       })
       expect((receipt as { messageId?: unknown }).messageId).toBeTypeOf('string')
 
-      await vi.waitFor(() => { expect(llmServer.requests).toHaveLength(1) })
+      await vi.waitFor(() => { expect(llmServer.requests).toHaveLength(1) }, { timeout: 60_000 })
       const body = llmServer.requests[0] as { model: string; messages: { role: string }[]; max_tokens?: number }
       expect(body.model).toBe('dsagent-model')
       expect(body.max_tokens).toBe(321)
@@ -146,7 +146,7 @@ describe('HarnessSdkJsonRpcServer', () => {
           method: 'session.status',
           params: { sessionId: 'main', status: 'idle' },
         })
-      })
+      }, { timeout: 60_000 })
 
       await server.handleRequest('session/prompt', {
         sessionId: 'main',

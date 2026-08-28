@@ -150,7 +150,7 @@ export class CodeRunFailedError extends HarnessError {
  * detached value again so dispatch and logging stay independent without
  * reintroducing structured-clone's platform-specific nesting limit.
  */
-function jsonNormalizeArgs(value: unknown): { dispatched: unknown; logged: unknown } {
+function jsonNormalizeArgs(value: unknown): { dispatched: JsonValue; logged: JsonValue } {
   let snapshot: JsonValue | undefined
   try {
     snapshot = snapshotJsonValue(value) as JsonValue | undefined
@@ -468,6 +468,23 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
           throw new Error(`run_code run is over (${String(runController.signal.reason)}); ${name} not dispatched`)
         }
         const normalized = jsonNormalizeArgs(rawArgs)
+        // Native and Code Mode calls share the same registry-owned durable
+        // projection. The worker receives `dispatched`; only the session's
+        // copy uses `loggedArguments`, and tools without an explicit safe
+        // projector are fully redacted.
+        let rawArguments = '{"redacted":true}'
+        try {
+          rawArguments = JSON.stringify(normalized.logged)
+        } catch {
+          // Deep Code Mode values can exceed JSON.stringify's call stack; the
+          // registry's fail-closed placeholder remains the durable value.
+        }
+        const loggedArguments = JSON.parse(registry.logArguments(
+          name,
+          normalized.dispatched,
+          rawArguments,
+          exec.agent,
+        )) as JsonValue
         const n = ++dispatches
         const subCallId = CallId(`${String(exec.callId)}:code:${n}`)
         const input = {
@@ -517,7 +534,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
                 // The SIBLING parse of the dispatched value: byte-identical JSON,
                 // but a separate object — a tool mutating its args cannot desync
                 // this record from what it actually received.
-                arguments: normalized.logged,
+                arguments: loggedArguments,
                 isError: result.isError,
                 content: logged,
               })
@@ -539,7 +556,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
                 parentCallId: exec.callId,
                 subCallId,
                 name,
-                arguments: normalized.logged,
+                arguments: loggedArguments,
               })
               // Ordered prepare runs INSIDE the driver lane: the next entry's
               // pre-execute waits for this resolution, as under the native

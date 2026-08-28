@@ -158,6 +158,9 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   // sandbox-local resolves it through the package's ./runner export. tsdown
   // also shares its generated FFI code through a hashed runtime chunk.
   '@deepseek-ai/dsh-sandbox-windows-acl': ['lib/runner.js', 'lib/types-*.js'],
+  // The artifact-plane testing subpath shares the provider implementation with
+  // the root entry, so tsdown emits a content-addressed provider chunk.
+  '@deepseek-ai/dsh-web-fetch-http': ['lib/provider-*.js', 'lib/artifact-testing.js'],
   // SQLite loads every statement from immutable package resources at runtime.
   '@deepseek-ai/dsh-session-persistence-sqlite': ['resources/sql/**/*.sql'],
   '@deepseek-ai/dsh-skill-badge': ['assets'],

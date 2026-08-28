@@ -473,6 +473,11 @@
         "tests/**/*.ts"
       ]
     },
+    "packages/web/web-transport": {
+      "project": [
+        "src/**/*.ts"
+      ]
+    },
     "packages/examples/acp-demo": {
       "entry": [
         "tests/**/*.spec.ts",

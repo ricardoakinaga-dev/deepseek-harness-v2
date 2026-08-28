@@ -38,7 +38,7 @@ export type { DeepSeekSearchLlmRequest, DeepSeekSearchProviderOptions } from './
 export const name = 'web-search-deepseek'
 
 /** The web seam this provider registers into. */
-export const inject = ['web']
+export const inject = ['web', 'webTransport']
 
 const DEFAULT_API_KEY_ENV = 'DEEPSEEK_API_KEY'
 
@@ -114,6 +114,7 @@ function resolveOptions(ctx: Context, config: Config): DeepSeekSearchProviderOpt
     apiVersion: config.apiVersion ?? DEEPSEEK_DEFAULT_API_VERSION,
     maxTokens: config.maxTokens ?? DEEPSEEK_DEFAULT_MAX_TOKENS,
     maxUses: config.maxUses ?? DEEPSEEK_DEFAULT_MAX_USES,
+    webTransport: ctx.webTransport,
     recordRequest: (request) => {
       ctx.get('agents')?.currentInitiator()?.session.append(
         'web/deepseek-search-llm-request',

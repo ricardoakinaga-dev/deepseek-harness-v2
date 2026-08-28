@@ -12,6 +12,12 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import { assertNever } from '@deepseek-ai/dsh-llm'
+import type {
+  ExtensionCapability,
+  ExtensionIsolation,
+  ExtensionPermission,
+  ExtensionTrust,
+} from '@deepseek-ai/dsh-extension-security'
 import { NamedEntries, ScopedLayers, scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { ScopeKey, ScopeLayer } from '@deepseek-ai/dsh-scope'
 import z from '@deepseek-ai/schemastery'
@@ -52,6 +58,26 @@ export interface SkillInvocationPolicy {
   readonly userInvocable: boolean
 }
 
+/** Validated security metadata carried by a filesystem or packaged skill. */
+export interface SkillSecurityMetadata {
+  /** Shared extension-security schema version. */
+  readonly schema: 1
+  /** Directory integrity scope declared by the skill. */
+  readonly integrity: { readonly algorithm: 'sha256'; readonly scope: 'skill-directory' }
+  /** Source trust class; local providers derive this from the root. */
+  readonly trust: ExtensionTrust
+  /** Skills are data-only instructions, never executable plugin code. */
+  readonly isolation: Extract<ExtensionIsolation, 'data-only'>
+  /** Declared instruction capability. */
+  readonly capabilities: readonly ExtensionCapability[]
+  /** Skills do not receive host operation permissions. */
+  readonly permissions: readonly ExtensionPermission[]
+  /** Static identifiers that cannot coexist with this skill. */
+  readonly conflicts: readonly string[]
+  /** Provider-computed digest when the backing directory can be hashed. */
+  readonly digest?: string
+}
+
 /** Invocation-neutral skill metadata returned by `ctx.skills.list()`. */
 export interface SkillSummary {
   /** Kebab-case identifier used to address the skill. */
@@ -68,6 +94,8 @@ export interface SkillSummary {
   readonly provider: string
   /** Provider-specific base for relative resources. */
   readonly resourceBase?: SkillResourceBase
+  /** Validated source and integrity metadata, when supplied by the provider. */
+  readonly security?: SkillSecurityMetadata
 }
 
 /** Provider catalog entry used by the registry to merge and later load skills. */
@@ -698,6 +726,7 @@ function runtimeCandidate(skill: SkillDefinition): SkillCandidate {
     source: skill.source,
     provider: skill.provider,
     ...skill.resourceBase !== undefined ? { resourceBase: skill.resourceBase } : {},
+    ...skill.security !== undefined ? { security: skill.security } : {},
     rank: RUNTIME_RANK,
     locator: skill,
     ...skill.path !== undefined ? { path: skill.path } : {},
@@ -719,6 +748,7 @@ function validateCandidate(candidate: SkillCandidate, providerName: string): voi
     throw new Error(`skill provider "${providerName}" returned skill "${candidate.name}" without a description`)
   }
   validateInvocation(candidate.invocation, `skill provider "${providerName}" returned skill "${candidate.name}"`)
+  validateSecurity(candidate.security, `skill provider "${providerName}" returned skill "${candidate.name}"`)
   if (candidate.whenToUse !== undefined && typeof candidate.whenToUse !== 'string') {
     throw new TypeError(`skill provider "${providerName}" returned skill "${candidate.name}" with a non-string whenToUse`)
   }
@@ -743,6 +773,7 @@ function validateRuntimeSkill(skill: SkillRegistration): void {
   if (!SKILL_NAME.test(skill.name)) throw new Error(`invalid skill name "${skill.name}"`)
   if (skill.description.length === 0) throw new Error(`skill "${skill.name}" requires a description`)
   validateInvocation(skill.invocation, `runtime skill "${skill.name}"`)
+  validateSecurity(skill.security, `runtime skill "${skill.name}"`)
 }
 
 /** Validate a definition loaded from a provider-controlled parser or remote source. */
@@ -760,6 +791,7 @@ function validateDefinition(skill: SkillDefinition): void {
   if (typeof description !== 'string') throw new TypeError(`loaded skill "${name}" description must be a string`)
   if (description.length === 0) throw new Error(`loaded skill "${name}" requires a description`)
   validateInvocation(invocation, `loaded skill "${name}"`)
+  validateSecurity(skill.security, `loaded skill "${name}"`)
   if (whenToUse !== undefined && typeof whenToUse !== 'string') throw new TypeError(`loaded skill "${name}" whenToUse must be a string`)
   if (typeof source !== 'string') throw new TypeError(`loaded skill "${name}" source must be a string`)
   if (typeof provider !== 'string') throw new TypeError(`loaded skill "${name}" provider must be a string`)
@@ -768,7 +800,7 @@ function validateDefinition(skill: SkillDefinition): void {
 }
 
 function toSummary(skill: SkillDefinition | SkillCandidate): SkillSummary {
-  const { name, description, whenToUse, invocation, source, provider, resourceBase } = skill
+  const { name, description, whenToUse, invocation, source, provider, resourceBase, security } = skill
   return {
     name,
     description,
@@ -777,6 +809,7 @@ function toSummary(skill: SkillDefinition | SkillCandidate): SkillSummary {
     source,
     provider,
     ...resourceBase !== undefined ? { resourceBase } : {},
+    ...security !== undefined ? { security } : {},
   }
 }
 
@@ -791,6 +824,39 @@ function validateInvocation(invocation: unknown, subject: string): void {
   }
   if (typeof policy.userInvocable !== 'boolean') {
     throw new TypeError(`${subject} with a non-boolean invocation.userInvocable`)
+  }
+}
+
+function validateSecurity(security: unknown, subject: string): void {
+  if (security === undefined) return
+  if (typeof security !== 'object' || security === null || Array.isArray(security)) {
+    throw new TypeError(`${subject} with a non-object security metadata`)
+  }
+  const value = security as Record<string, unknown>
+  if (value.schema !== 1) throw new Error(`${subject} with unsupported security.schema`)
+  const integrity = value.integrity
+  if (typeof integrity !== 'object' || integrity === null || Array.isArray(integrity)) {
+    throw new TypeError(`${subject} with invalid security.integrity`)
+  }
+  const integrityValue = integrity as Record<string, unknown>
+  if (integrityValue.algorithm !== 'sha256' || integrityValue.scope !== 'skill-directory') {
+    throw new Error(`${subject} with unsupported skill integrity declaration`)
+  }
+  if (value.trust !== 'system' && value.trust !== 'user' && value.trust !== 'untrusted') {
+    throw new Error(`${subject} with unsupported security.trust`)
+  }
+  if (value.isolation !== 'data-only') throw new Error(`${subject} with unsupported skill isolation`)
+  validateStringArray(value.capabilities, `${subject} security.capabilities`)
+  validateStringArray(value.permissions, `${subject} security.permissions`)
+  validateStringArray(value.conflicts, `${subject} security.conflicts`)
+  if (value.digest !== undefined && typeof value.digest !== 'string') {
+    throw new TypeError(`${subject} with a non-string security.digest`)
+  }
+}
+
+function validateStringArray(value: unknown, subject: string): void {
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
+    throw new TypeError(`${subject} must be an array of strings`)
   }
 }
 

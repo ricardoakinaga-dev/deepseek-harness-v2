@@ -78,10 +78,23 @@ export type WebBlockProps = WebSearchBlockProps | WebFetchBlockProps
  * @param url - the source or fetch URL, from tool result content.
  * @returns the href to use, or undefined for plain text.
  */
+function displayUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    parsed.username = ''
+    parsed.password = ''
+    parsed.search = ''
+    parsed.hash = ''
+    return parsed.toString()
+  } catch {
+    return '[invalid URL]'
+  }
+}
+
 function safeHref(url: string): string | undefined {
   try {
     const { protocol } = new URL(url)
-    return protocol === 'http:' || protocol === 'https:' ? url : undefined
+    return protocol === 'http:' || protocol === 'https:' ? displayUrl(url) : undefined
   } catch {
     return undefined
   }
@@ -102,7 +115,7 @@ function linkLabel(url: string, title: string | undefined): string {
     const { hostname } = new URL(url)
     return hostname === '' ? url : hostname
   } catch {
-    return url
+    return displayUrl(url)
   }
 }
 
@@ -116,10 +129,12 @@ function linkLabel(url: string, title: string | undefined): string {
  */
 function SafeLink({ url, label, className }: { url: string; label: string; className?: string | undefined }) {
   const href = safeHref(url)
-  if (href === undefined) return <span className={className}>{label}</span>
+  const display = displayUrl(url)
+  const visibleLabel = label === url ? display : label
+  if (href === undefined) return <span className={className}>{visibleLabel}</span>
   return (
     <a className={className} href={href} target="_blank" rel="noopener noreferrer">
-      {label}
+      {visibleLabel}
     </a>
   )
 }
@@ -183,7 +198,7 @@ function WebSearchBlock({ answer, sources, truncated, className }: WebSearchBloc
 function WebFetchBlock({ url, statusCode, truncated, className }: WebFetchBlockProps) {
   return (
     <div className={clsx(css.block, css.fetch, className)} data-web="fetch">
-      <SafeLink url={url} label={url} className={css.fetchUrl} />
+      <SafeLink url={url} label={displayUrl(url)} className={css.fetchUrl} />
       <div className={css.fetchMeta}>
         <span className={css.status}>HTTP {statusCode}</span>
         {truncated && <span className={css.truncated}>内容已截断</span>}

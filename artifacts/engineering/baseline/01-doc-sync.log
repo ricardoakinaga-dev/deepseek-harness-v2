@@ -1,0 +1,60 @@
+$ tsx scripts/run-gates.ts doc-sync
+run-gates: doc-sync running 28 gate(s) with 4 worker(s) from 4 available CPU(s), doc-sync cap 4.
+run-gates: start doc-typecheck
+run-gates: start documentation build
+run-gates: start doc graphs
+run-gates: start markdown links
+run-gates: PASS markdown links (81.20s)
+run-gates: start type equivalence
+run-gates: PASS doc graphs (143.22s)
+run-gates: start cordis catalog
+run-gates: PASS type equivalence (62.36s)
+run-gates: start verify-mermaid
+run-gates: PASS doc-typecheck (188.24s)
+run-gates: start scoped events
+run-gates: PASS verify-mermaid (69.22s)
+run-gates: start translation pairing
+run-gates: PASS cordis catalog (76.77s)
+run-gates: start markdown wrap
+run-gates: PASS documentation build (262.21s)
+run-gates: start client catalog
+run-gates: PASS markdown wrap (58.13s)
+run-gates: start export jsdoc
+run-gates: PASS client catalog (21.17s)
+run-gates: start tool catalog
+run-gates: PASS scoped events (97.16s)
+run-gates: start config catalog
+run-gates: PASS config catalog (12.42s)
+run-gates: start persistence catalog
+run-gates: PASS tool catalog (19.12s)
+run-gates: start public repository links
+run-gates: PASS persistence catalog (9.64s)
+run-gates: start doc refs
+run-gates: PASS doc refs (5.72s)
+run-gates: start package paths
+run-gates: PASS public repository links (10.68s)
+run-gates: start config source ownership
+run-gates: PASS export jsdoc (36.87s)
+run-gates: start package README model experience
+run-gates: PASS config source ownership (4.29s)
+run-gates: start agent note classification
+run-gates: PASS package paths (8.25s)
+run-gates: start agent note format
+run-gates: PASS agent note classification (4.81s)
+run-gates: start archived agent notes
+run-gates: PASS agent note format (4.50s)
+run-gates: start skill invocation metadata
+run-gates: PASS archived agent notes (4.37s)
+run-gates: start translation prompt
+run-gates: PASS translation prompt (3.41s)
+run-gates: start doc budgets
+run-gates: PASS skill invocation metadata (4.27s)
+run-gates: start documentation site checks
+run-gates: PASS doc budgets (4.27s)
+run-gates: start package README limitations
+run-gates: PASS package README model experience (22.98s)
+run-gates: PASS translation pairing (135.18s)
+run-gates: PASS package README limitations (19.67s)
+run-gates: PASS documentation site checks (29.88s)
+
+run-gates: 28 passed, 0 failed, 0 skipped in 360.09s.

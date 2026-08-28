@@ -1,0 +1,10 @@
+01-doc-sync	0
+02-typecheck	0
+03-lint	0
+04-build	0
+05-hygiene	1
+06-test	1
+07-test-e2e	1
+08-test-snapshot	1
+09-test-coverage-partitioned	1
+09-test-coverage-partitioned-configured	1

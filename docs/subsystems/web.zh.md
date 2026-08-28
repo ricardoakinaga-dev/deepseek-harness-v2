@@ -130,7 +130,7 @@ type WebFetchBody =
 
 ## 服务
 
-`WebRuntime` 注册搜索与抓取提供方，以 `WEB_DUPLICATE_PROVIDER` 拒绝重复 id，并在执行时以结构化的选择错误解析提供方。本地抓取后端仅接受 HTTP(S)、拒绝凭证、限制重定向次数、字节数、字符数和时间、对每一次同源重定向跳转重新进行安全校验，并解码正文；展示由工具负责。本地后端不会拦截私有网络目标；在能够触及敏感内部目标的环境中，禁止启用 `web_fetch`。
+`WebRuntime` 注册搜索与抓取提供方，以 `WEB_DUPLICATE_PROVIDER` 拒绝重复 id，并在执行时以结构化的选择错误解析提供方。本地抓取后端仅接受 HTTP(S)，在完整 DNS 解析后应用已解析的 egress 策略，绑定并检查已连接的对端，拒绝凭证，限制重定向次数、字节数、字符数和时间，对每一次同源重定向跳转重新进行安全校验，并解码正文；展示由工具负责。带凭据的搜索提供方使用同一个 `ctx.webTransport` 能力，该能力应用 DNS／egress／对端／超时／字节策略，并在适配器可以跟随之前拒绝重定向。搜索和抓取的展示投影会在模型文本、持久化展示元数据或 UI 链接使用 URL 查询参数和片段之前将其隐藏。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -197,4 +197,22 @@ async fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchRes
 ```
 
 Source: [`packages/web/web/src/index.ts`](../../packages/web/web/src/index.ts)
+
+<a id="ctxwebtransport--webtransport"></a>
+
+### `ctx.webTransport` — `WebTransport`
+
+Transport capability. A request must be validated, bounded, and complete before this promise resolves; a redirect response is an error for credential-bearing calls and is never followed automatically.
+
+```ts cordis-catalog
+/**
+ * Execute one request through the mounted egress policy.
+ * @param input - bounded request fields and provider-owned headers.
+ * @param signal - optional cancellation signal for the request.
+ * @returns the complete response returned by the transport.
+ */
+request(input: WebTransportRequest, signal?: AbortSignal): Promise<Response>
+```
+
+Source: [`packages/web/web-transport/src/index.ts`](../../packages/web/web-transport/src/index.ts)
 <!-- END GENERATED cordis-surface -->

@@ -1,8 +1,8 @@
 /**
  * Perplexity search over its OpenAI-compatible chat-completions endpoint. The generated answer
  * becomes `content`; sources prefer structured `search_results[]` and fall back to URL-only
- * `citations[]`. The wire format and native `fetch` client are provider-private and do not use
- * `ctx.llm`.
+ * `citations[]`. The wire format is provider-private; HTTP is supplied by `ctx.webTransport` and
+ * does not use `ctx.llm`.
  * @module @deepseek-ai/dsh-web-search-perplexity/provider
  */
 
@@ -13,6 +13,7 @@ import type {
   WebSearchResult,
   WebSearchSource,
 } from '@deepseek-ai/dsh-web'
+import type { WebTransport } from '@deepseek-ai/dsh-web-transport'
 import type { PerplexityError, PerplexityResponse, PerplexitySearchResult } from './types.ts'
 
 /** Stable id this provider registers under. */
@@ -45,6 +46,8 @@ export interface PerplexitySearchProviderOptions {
   maxTokens: number
   /** Optional recency window sent as `search_recency_filter`; omitted = no filter. */
   searchRecency?: PerplexityRecency
+  /** Mounted egress-hardened transport; absence fails closed. */
+  webTransport?: WebTransport
 }
 
 /**
@@ -99,11 +102,15 @@ export class PerplexitySearchProvider implements WebSearchProvider {
   /* jscpd:ignore-end */
 
   async search(request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
+    const transport = this.options.webTransport
+    if (transport === undefined) {
+      throw new WebError('Perplexity search requires the hardened web transport provider', 'WEB_PROVIDER_UNAVAILABLE')
+    }
     let response: Response
     try {
-      response = await fetch(`${this.options.baseURL}/chat/completions`, {
+      response = await transport.request({
+        url: `${this.options.baseURL}/chat/completions`,
         method: 'POST',
-        redirect: 'error',
         headers: {
           'authorization': `Bearer ${this.options.apiKey}`,
           'content-type': 'application/json',
@@ -116,8 +123,7 @@ export class PerplexitySearchProvider implements WebSearchProvider {
           messages: [{ role: 'user', content: request.query }],
           ...this.options.searchRecency !== undefined ? { search_recency_filter: this.options.searchRecency } : {},
         }),
-        ...signal !== undefined ? { signal } : {},
-      })
+      }, signal)
     } catch (error: unknown) {
       if (isAbortError(error)) throw new WebError('Perplexity search aborted', 'WEB_ABORTED', { cause: error })
       throw new WebError(`Perplexity search request failed: ${String(error)}`, 'WEB_PROVIDER_ERROR', { cause: error })

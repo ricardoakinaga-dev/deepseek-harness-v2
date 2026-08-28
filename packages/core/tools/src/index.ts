@@ -13,6 +13,7 @@ import { assertNever, deepFreeze, HarnessError } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { snapshotJsonValue } from '@deepseek-ai/dsh-session'
 import type { JsonValue, UserMessage } from '@deepseek-ai/dsh-session'
+import { redactJsonObject, redactJsonObjectText, REDACTED_JSON_OBJECT } from '@deepseek-ai/dsh-redaction'
 import type { ToolProviderResult } from '@deepseek-ai/dsh-system-prompt'
 import type { CodeRuntime } from '@deepseek-ai/dsh-code-runtime'
 // Type-only: makes `ctx.get('approval')` resolve to the ApprovalService
@@ -222,6 +223,24 @@ export interface ToolOutputDefinition {
 export interface ToolDefinition extends ToolSchema {
   /** Mandatory canonical output declaration. */
   readonly output: ToolOutputDefinition
+  /**
+   * Project one model call's arguments before the agent loop writes them to a
+   * durable event or a client-facing replay. The callback receives parsed
+   * arguments and the original JSON text so a safe projection may preserve
+   * formatting when no sensitive field changed. It must return a JSON object
+   * string and must never return credentials or other values that execution
+   * needs but the session log does not. The registry replaces an invalid
+   * projection with `{ "redacted": true }`.
+   *
+   * This affects the durable copy only. The current execution still receives
+   * the original parsed arguments, and the model-facing result remains owned
+   * by the tool's output renderer.
+   *
+   * @param args - parsed model arguments, or the raw text when parsing failed.
+   * @param rawArguments - the exact JSON text emitted by the model.
+   * @returns a safe JSON object string for durable logging.
+   */
+  logArguments?(args: unknown, rawArguments: string): string
   /**
    * Run one accepted call and return only its canonical lossless-JSON value.
    * Async work must observe or forward `exec.signal` and settle only after its
@@ -1203,6 +1222,38 @@ export class ToolRuntime extends Service {
    */
   get(name: string, scope?: ScopeKey): ToolDefinition | undefined {
     return this.view(scope).visible.get(name)
+  }
+
+  /**
+   * Project one model call's arguments for durable session and replay records.
+   * Execution keeps the caller's original arguments. A tool without an explicit
+   * projector is passed through the shared structural redactor. An unregistered
+   * name fails closed because its argument schema is unknown. A projector's JSON
+   * output is redacted again, so it cannot accidentally reintroduce a secret.
+   *
+   * @param name - the tool name as registered.
+   * @param args - parsed arguments, or the raw text when parsing failed.
+   * @param rawArguments - the exact argument text emitted by the model.
+   * @param scope - the viewing scope whose effective definition executed.
+   * @returns a JSON object string safe for durable logging; an unmodified raw
+   * object is retained when the shared redactor proves it contains no secret.
+   */
+  logArguments(name: string, args: unknown, rawArguments: string, scope?: ScopeKey): string {
+    const definition = this.get(name, scope)
+    if (definition === undefined) return REDACTED_JSON_OBJECT
+    if (definition.logArguments === undefined) {
+      if (rawArguments.trim() !== '') {
+        const rawProjection = redactJsonObjectText(rawArguments)
+        if (rawProjection !== REDACTED_JSON_OBJECT) return rawProjection
+      }
+      return redactJsonObject(args)
+    }
+    try {
+      const projected = definition.logArguments(args, rawArguments)
+      return redactJsonObjectText(projected)
+    } catch {
+      return REDACTED_JSON_OBJECT
+    }
   }
 
   /**

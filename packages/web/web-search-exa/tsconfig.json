@@ -24,6 +24,9 @@
       "path": "../web"
     },
     {
+      "path": "../web-transport"
+    },
+    {
       "path": "../../runtime-diagnostics/invariants"
     }
   ]

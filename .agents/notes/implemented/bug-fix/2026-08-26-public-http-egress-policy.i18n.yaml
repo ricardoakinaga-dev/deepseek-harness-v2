@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-08-26-public-http-egress-policy.md
+2026-08-26-public-http-egress-policy.md: 5355c3f112f2fa1f2a20e25a85cfaf4d72db1fe1
+2026-08-26-public-http-egress-policy.zh.md: 958528483cf55071308a56db58aebee618b00a4f

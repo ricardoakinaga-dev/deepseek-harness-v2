@@ -1,10 +1,11 @@
 /**
  * Capture coordinator for the telemetry capability. Live capture subscribes to
  * the session firehose plus the one live-bus relay (`agent/error`). Both
- * capture paths apply the fixed chunk projection, build logical records, scrub
- * common secret forms, and run each through the
- * `session-telemetry/record` waterfall (deployment-mounted redaction rules),
- * then hand the result to the backend. Live capture
+ * capture paths apply the fixed chunk projection, build logical records, and
+ * run each through the
+ * `session-telemetry/record` waterfall (deployment-mounted redaction rules;
+ * pass-through when none), applies the shared redactor to the final projection,
+ * then hands the result to the backend. Live capture
  * follows the session firehose; on-demand capture replays the canonical log
  * only when requested. Every synchronous handler is self-contained so a
  * failing backend can never starve other subscribers (cordis `emit` is
@@ -17,58 +18,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { redactTelemetryRecord } from './index.ts'
 import type { SessionTelemetrySink, SessionTelemetryRecord, SessionTelemetrySeverity } from './index.ts'
-
-/** Placeholder used in every outbound record where a secret value was removed. */
-const REDACTED = '[REDACTED]'
-
-/** Object keys whose values are credentials rather than useful telemetry metadata. */
-const SECRET_FIELD = new RegExp(
-  '^(?:api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|proxy[_-]?authorization|password|passwd|secret|'
-  + 'client[_-]?secret|private[_-]?key|cookie|set-cookie|credential|credentials|token)$',
-  'iu',
-)
-
-/** Common credential formats that can appear inside text or error messages. */
-const SECRET_TEXT = [
-  /\bBearer\s+[-a-z0-9._~+/=]{8,}\b/giu,
-  /\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|AIza[A-Za-z0-9_-]{20,})\b/gu,
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gu,
-]
-
-/**
- * Remove common credential fields and token forms from one outbound record.
- * The canonical session log is never passed here and remains unchanged.
- * @param record - deep-copied record prepared for telemetry handoff.
- * @returns a JSON-safe record with common secrets replaced by `[REDACTED]`.
- */
-export function redactTelemetryRecord(record: SessionTelemetryRecord): SessionTelemetryRecord {
-  const attributes = Object.fromEntries(Object.entries(record.attributes).map(([key, value]) => [
-    key,
-    redactTelemetryValue(value, key),
-  ])) as Record<string, string | number>
-  return { ...record, attributes, body: redactTelemetryValue(record.body) }
-}
-
-/** Recursively scrub one JSON-like value while preserving non-secret structure. */
-function redactTelemetryValue(value: unknown, key?: string, ancestors = new WeakSet<object>()): unknown {
-  if (key !== undefined && SECRET_FIELD.test(key)) return REDACTED
-  if (typeof value === 'string') {
-    return SECRET_TEXT.reduce((text, pattern) => text.replace(pattern, REDACTED), value)
-  }
-  if (value === null || typeof value !== 'object') return value
-  if (ancestors.has(value)) return REDACTED
-  ancestors.add(value)
-  try {
-    if (Array.isArray(value)) return value.map(item => redactTelemetryValue(item, undefined, ancestors))
-    return Object.fromEntries(Object.entries(value).map(([childKey, childValue]) => [
-      childKey,
-      redactTelemetryValue(childValue, childKey, ancestors),
-    ]))
-  } finally {
-    ancestors.delete(value)
-  }
-}
 
 /** Whether capture follows live events or reads the canonical log only when requested. */
 export type SessionTelemetryCapture = 'live' | 'on-demand'
@@ -171,7 +122,7 @@ export class SessionTelemetryCoordinator {
       try {
         await this.backend.shutdown()
       } catch (error) {
-        this.ctx.logger.warn(`telemetry: backend shutdown failed: ${String(error)}`)
+        this.ctx.logger.warn(`telemetry: backend shutdown failed: ${redactError(error)}`)
       }
     }, 'telemetry capture')
   }
@@ -254,16 +205,16 @@ export class SessionTelemetryCoordinator {
   }
 
   /**
-   * Run common secret scrubbing and then the `session-telemetry/record`
-   * waterfall at capture time. The innermost `next` passes the already-scrubbed
-   * record through unchanged. Callers run inside
-   * {@link contain}, so a throwing rule withholds the record instead of
-   * reaching the loop (fail-closed). On-demand capture invokes this waterfall
-   * while reading the canonical session log, not when the event was appended.
+   * Run the `session-telemetry/record` waterfall at capture time, then apply the
+   * shared redactor to the listener's final projection. A deployment rule can
+   * choose its own safe marker, while a rule cannot reintroduce a credential
+   * after the final built-in pass. Callers run inside {@link contain}, so a
+   * throwing listener withholds the record instead of reaching the loop
+   * (fail-closed). On-demand capture invokes this waterfall while reading the
+   * canonical session log, not when the event was appended.
    */
   private redact(record: SessionTelemetryRecord): SessionTelemetryRecord {
-    const scrubbed = redactTelemetryRecord(record)
-    return this.ctx.waterfall('session-telemetry/record', scrubbed, () => scrubbed)
+    return redactTelemetryRecord(this.ctx.waterfall('session-telemetry/record', record, () => record))
   }
 
   /** Hand one redacted record to the backend, then advance its ledger cursor. */
@@ -314,7 +265,7 @@ export class SessionTelemetryCoordinator {
     try {
       step()
     } catch (error) {
-      this.ctx.logger.warn(`telemetry: capture step failed: ${String(error)}`)
+      this.ctx.logger.warn(`telemetry: capture step failed: ${redactError(error)}`)
     }
   }
 }
@@ -351,7 +302,19 @@ function severityOf(event: SessionEvent): SessionTelemetrySeverity {
 /** Normalize the live bus's arbitrary thrown value into the stable operational-record shape. */
 function errorDetail(error: unknown): { name: string; message: string } {
   const normalized = error instanceof Error ? error : new Error(String(error))
-  return { name: normalized.name, message: normalized.message }
+  return { name: normalized.name, message: redactError(normalized.message) }
+}
+
+/** Convert a contained failure into text without copying credential material to logs. */
+function redactError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  return redactTelemetryRecord({
+    channel: 'ops',
+    time: 0,
+    severity: 'error',
+    attributes: {},
+    body: message,
+  }).body as string
 }
 
 /** Build the minimal identity attributes: envelope plus self-contained header facts. */

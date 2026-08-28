@@ -540,6 +540,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Plain node:http carrier: named-route registry, index transform taps, and the static dist fallback; web-transport plugins register their own routes.',
   },
   {
+    key: 'webTransport',
+    pkg: 'web-transport',
+    title: 'Credentialed outbound web transport',
+    mode: 'seam',
+    implementations: ['web-fetch-http'],
+    consumers: ['web-search-deepseek', 'web-search-exa', 'web-search-perplexity'],
+    note: 'Provider-neutral transport owns DNS validation, egress policy, peer checks, deadlines, redirect denial, and response caps; credentialed search adapters own API-specific headers and JSON mapping.',
+  },
+  {
     key: 'clientModules',
     pkg: 'modules',
     title: 'Client plugin graph host',

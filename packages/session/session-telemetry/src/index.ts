@@ -15,6 +15,7 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
+import { isSensitiveKey, REDACTED_VALUE, redactSensitiveValue } from '@deepseek-ai/dsh-redaction'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -23,11 +24,11 @@ declare module '@deepseek-ai/cordis' {
 
   interface Events {
     /**
-     * Transform one outbound record before it reaches the backend. The
-     * coordinator first applies its built-in common secret scrubber; this
-     * waterfall is the Service Definition's extension point for
-     * deployment-specific policy. The innermost `next()` passes that already
-     * scrubbed record through unchanged. Listeners
+     * Transform one outbound record before it reaches the backend. This
+     * waterfall is the Service Definition's additional redaction extension point. The
+     * coordinator applies the shared fail-closed redactor after this waterfall,
+     * so with no listener mounted credential-bearing fields are still removed
+     * and a listener cannot reintroduce them. Listeners
      * stack by transforming `next()`'s return value; returning without
      * `next()` replaces everything beneath. Dispatched synchronously on the
      * capture hot path inside the coordinator's containment: a throwing
@@ -83,6 +84,34 @@ export interface SessionTelemetryRecord {
    * handoff.
    */
   body: unknown
+}
+
+/**
+ * Apply the mandatory shared redaction policy to one outbound record. This is
+ * exported so direct backend callers receive the same guarantee as records
+ * captured by {@link SessionTelemetryCoordinator}; the canonical session log is
+ * never modified.
+ *
+ * @param record - record about to cross an observation sink.
+ * @returns a detached record with credential-bearing fields scrubbed.
+ */
+export function redactTelemetryRecord(record: SessionTelemetryRecord): SessionTelemetryRecord {
+  const attributes: Record<string, string | number> = {}
+  for (const [key, value] of Object.entries(record.attributes)) {
+    if (isSensitiveKey(key)) {
+      attributes[key] = REDACTED_VALUE
+      continue
+    }
+    const redacted = redactSensitiveValue(value)
+    attributes[key] = typeof redacted === 'string' || typeof redacted === 'number'
+      ? redacted
+      : REDACTED_VALUE
+  }
+  return {
+    ...record,
+    attributes,
+    body: redactSensitiveValue(record.body),
+  }
 }
 
 /**
@@ -174,4 +203,4 @@ export abstract class SessionTelemetryBackend extends Service implements Session
   abstract shutdown(): Promise<void>
 }
 
-export { SessionTelemetryCoordinator, redactTelemetryRecord, type SessionTelemetryCapture } from './coordinator.ts'
+export { SessionTelemetryCoordinator, type SessionTelemetryCapture } from './coordinator.ts'

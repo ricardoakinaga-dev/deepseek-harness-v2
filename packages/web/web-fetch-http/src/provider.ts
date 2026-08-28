@@ -1,18 +1,35 @@
 /**
- * Safe HTTP(S) retrieval for `ctx.web`: validates URLs, rejects non-public destinations by
- * default, pins each DNS result for its request, follows only same-origin redirects, enforces
- * time and size limits, classifies and decodes text, and leaves presentation to
- * `@deepseek-ai/dsh-tool-web`. Requests carry no browser cookies or ambient credentials.
+ * Safe HTTP(S) retrieval for `ctx.web`: validates URLs, resolves and classifies every
+ * destination, pins each connection to a validated public address, follows only same-origin
+ * redirects, enforces time and size limits, classifies and decodes text, and leaves presentation
+ * to `@deepseek-ai/dsh-tool-web`. Requests carry no browser cookies or ambient credentials.
  * @module @deepseek-ai/dsh-web-fetch-http/provider
  */
 
 import { WebError } from '@deepseek-ai/dsh-web'
 import type { WebFetchBody, WebFetchProvider, WebFetchRequest, WebFetchResult } from '@deepseek-ai/dsh-web'
+import type { WebTransport, WebTransportRequest } from '@deepseek-ai/dsh-web-transport'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
-import { Agent, interceptors } from 'undici'
-import { lookup, type LookupAddress, type LookupOptions } from 'node:dns'
-import { isIP } from 'node:net'
-import { classifyContentType, decoderForCharset, isPublicIp, isSameOrigin, parseCharset, validateFetchUrl } from './policy.ts'
+import { lookup as dnsLookup } from 'node:dns/promises'
+import type { LookupAddress } from 'node:dns'
+import { request as httpRequest, Agent as HttpAgent, type ClientRequest, type ClientRequestArgs, type IncomingMessage } from 'node:http'
+import { isIP, connect as netConnect } from 'node:net'
+import { request as httpsRequest, Agent as HttpsAgent, type RequestOptions as HttpsRequestOptions } from 'node:https'
+import { connect as tlsConnect } from 'node:tls'
+import { Readable } from 'node:stream'
+import type { Duplex } from 'node:stream'
+import {
+  classifyContentType,
+  decoderForCharset,
+  isAllowedPeerAddress,
+  isSameOrigin,
+  parseCharset,
+  DEFAULT_EGRESS_POLICY,
+  resolveEgressPolicy,
+  validateFetchUrl,
+  validateResolvedAddresses,
+} from './policy.ts'
+import type { EgressPolicy, ResolvedAddress } from './policy.ts'
 
 /** Resolved provider limits (the plugin's schemastery Config supplies defaults). */
 export interface HttpFetchLimits {
@@ -28,13 +45,202 @@ export interface HttpFetchLimits {
   maxRedirects: number
   /** `User-Agent` header sent on every request. */
   userAgent: string
-  /**
-   * Permit literal and DNS-resolved private destinations. This is intended for
-   * loopback fixtures and explicitly isolated development deployments; the
-   * public provider configuration must leave it `false`.
-   */
-  allowPrivateNetworks: boolean
+  /** Resolved public/private destination policy. */
+  egressPolicy?: EgressPolicy
 }
+
+type ResolvedHttpFetchLimits = Omit<HttpFetchLimits, 'egressPolicy'> & { egressPolicy: EgressPolicy }
+
+/** Structured, URL-safe observation emitted by one provider fetch attempt. */
+export interface HttpFetchAuditEvent {
+  /** Lifecycle point that produced the record. */
+  readonly phase: 'start' | 'destination' | 'redirect' | 'complete' | 'failure'
+  /** Decision made at that lifecycle point. */
+  readonly decision: 'allow' | 'block' | 'error'
+  /** URL with credentials, query values, and fragment redacted. */
+  readonly url: string
+  /** Hostname used for policy and HTTP Host/SNI checks. */
+  readonly hostname?: string
+  /** Addresses accepted by DNS policy for the current request. */
+  readonly resolvedAddresses?: readonly string[]
+  /** Redacted source URL for a redirect observation. */
+  readonly sourceUrl?: string
+  /** Redacted target URL for a redirect observation. */
+  readonly targetUrl?: string
+  /** One-based redirect hop number. */
+  readonly redirectHop?: number
+  /** HTTP status that produced a redirect observation. */
+  readonly redirectStatusCode?: number
+  /** Stable provider error or policy code without arbitrary transport text. */
+  readonly reason?: string
+  /** Elapsed time for the overall fetch attempt, in milliseconds. */
+  readonly durationMs?: number
+  /** Final HTTP status when a response was received. */
+  readonly statusCode?: number
+  /** Number of response bytes retained before decoding. */
+  readonly responseBytes?: number
+}
+
+/** Sink for structured provider observations; it must not receive raw secrets. */
+export type HttpFetchAuditSink = (event: HttpFetchAuditEvent) => void
+
+interface HttpFetchReadResult {
+  readonly result: WebFetchResult
+  readonly responseBytes: number
+}
+
+function resolveHttpFetchLimits(limits: HttpFetchLimits): ResolvedHttpFetchLimits {
+  return {
+    ...limits,
+    egressPolicy: resolveEgressPolicy(limits.egressPolicy ?? DEFAULT_EGRESS_POLICY),
+  }
+}
+
+/**
+ * Input delivered to one low-level HTTP transport attempt after destination validation.
+ * @internal
+ */
+export interface HttpFetchTransportRequest {
+  /** URL whose hostname remains the HTTP Host/HTTPS SNI name. */
+  readonly url: URL
+  /** All validated DNS results; the default transport pins its connection to one of them. */
+  readonly addresses: readonly ResolvedAddress[]
+  /** Provider-wide cancellation and timeout signal. */
+  readonly signal: AbortSignal
+  /** Headers owned by this provider. */
+  readonly headers: Readonly<Record<string, string>>
+  /** HTTP method; omitted by the anonymous page fetcher, which uses GET. */
+  readonly method?: 'GET' | 'POST'
+  /** Optional request body for provider-neutral authenticated API calls. */
+  readonly body?: string | Uint8Array
+  /** Resolved destination policy used again for connected-peer validation. */
+  readonly egressPolicy: EgressPolicy
+}
+
+/**
+ * Low-level transport seam used by deterministic tests.
+ * @internal
+ */
+export interface HttpFetchTransport {
+  /** Make one request using only the already validated destination set. */
+  request(input: HttpFetchTransportRequest): Promise<Response>
+}
+
+/** One bounded request sent through the shared validated HTTP client. */
+export type HardenedHttpRequest = WebTransportRequest
+
+/** Provider-neutral egress client used by authenticated API adapters. */
+export type HardenedHttpClient = WebTransport
+
+/**
+ * Node implementation of {@link HardenedHttpClient}. It shares the same URL,
+ * DNS, peer-pinning, redirect, timeout, and response-byte policy as the public
+ * page fetcher. Redirects are rejected for credentialed API calls so an API key
+ * cannot cross an origin boundary.
+ */
+export class NodeHardenedHttpClient implements WebTransport {
+  private readonly limits: ResolvedHttpFetchLimits
+
+  /**
+   * @param limits - validated fetch limits and egress policy.
+   * @param auditSink - optional sink for redacted transport observations.
+   */
+  constructor(limits: HttpFetchLimits, private readonly auditSink: HttpFetchAuditSink = () => {}) {
+    this.limits = resolveHttpFetchLimits(limits)
+  }
+
+  async request(input: WebTransportRequest, signal?: AbortSignal): Promise<Response> {
+    if (signal?.aborted === true) throw new WebError('web fetch aborted', 'WEB_ABORTED')
+    using d = deadline(signal, this.limits.timeoutMs, 'WEB_FETCH_TIMEOUT')
+    const startedAt = performance.now()
+    this.emitAudit({ phase: 'start', decision: 'allow', url: redactUrlForAudit(input.url) })
+    let url: URL | undefined
+    let response: Response | undefined
+    try {
+      url = validateFetchUrl(input.url, this.limits.maxUrlLength, this.limits.egressPolicy)
+      const hostname = stripIpv6Brackets(url.hostname)
+      let addresses: readonly ResolvedAddress[]
+      try {
+        addresses = await resolveHardenedDestination(url, this.limits.egressPolicy, d.signal)
+      } catch (error: unknown) {
+        this.emitAudit({
+          phase: 'destination',
+          decision: auditDecision(error),
+          url: redactUrlForAudit(url.toString()),
+          hostname,
+          reason: auditReason(error),
+        })
+        throw error
+      }
+      this.emitAudit({
+        phase: 'destination',
+        decision: 'allow',
+        url: redactUrlForAudit(url.toString()),
+        hostname,
+        resolvedAddresses: addresses.map(address => address.address),
+      })
+      response = await requestWithNodeHttp({
+        url,
+        addresses,
+        signal: d.signal,
+        headers: { ...input.headers, 'user-agent': this.limits.userAgent },
+        egressPolicy: this.limits.egressPolicy,
+        method: input.method,
+        ...input.body === undefined ? {} : { body: input.body },
+      })
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel()
+        throw new WebError('redirects are not followed for credentialed API requests', 'WEB_REDIRECT_BLOCKED')
+      }
+      const { bytes } = await readCappedResponse(response, this.limits.maxResponseBytes, d.signal)
+      const body = new ArrayBuffer(bytes.byteLength)
+      new Uint8Array(body).set(bytes)
+      this.emitAudit({
+        phase: 'complete',
+        decision: 'allow',
+        url: redactUrlForAudit(url.toString()),
+        hostname,
+        statusCode: response.status,
+        responseBytes: bytes.byteLength,
+        durationMs: elapsedMs(startedAt),
+      })
+      const fetchBody = response.status === 204 || response.status === 205 || response.status === 304 ? null : body
+      return new Response(fetchBody, { status: response.status, statusText: response.statusText, headers: response.headers })
+    } catch (error: unknown) {
+      const translated = translateAbortOrNetwork(error, d.signal)
+      this.emitAudit({
+        phase: 'failure',
+        decision: auditDecision(translated),
+        url: redactUrlForAudit(url?.toString() ?? input.url),
+        ...url === undefined ? {} : { hostname: stripIpv6Brackets(url.hostname) },
+        ...response === undefined ? {} : { statusCode: response.status },
+        reason: auditReason(translated),
+        durationMs: elapsedMs(startedAt),
+      })
+      throw translated
+    }
+  }
+
+  /** Send one redacted observation without making transport telemetry affect a request. */
+  private emitAudit(event: HttpFetchAuditEvent): void {
+    emitAuditSafely(this.auditSink, event)
+  }
+}
+
+/**
+ * Dependencies replaced only by deterministic package tests.
+ * @internal
+ */
+export interface HttpFetchProviderOptions {
+  /** Resolve all A/AAAA records for a hostname. Defaults to `dns.promises.lookup(..., all: true)`. */
+  readonly resolveHost?: (hostname: string) => Promise<readonly LookupAddress[]>
+  /** Make the request after validation. Defaults to the pinned Node HTTP(S) transport. */
+  readonly transport?: HttpFetchTransport
+  /** Capture audit events in deterministic tests; deployment wiring uses the constructor sink. */
+  readonly audit?: HttpFetchAuditSink
+}
+
+const TEST_PROVIDER_OPTIONS = new WeakMap<HttpFetchProvider, HttpFetchProviderOptions>()
 
 /** Stable id this provider registers under. */
 export const LOCAL_FETCH_PROVIDER_ID = 'http'
@@ -43,7 +249,19 @@ export const LOCAL_FETCH_PROVIDER_ID = 'http'
 export class HttpFetchProvider implements WebFetchProvider {
   readonly id = LOCAL_FETCH_PROVIDER_ID
 
-  constructor(private readonly limits: HttpFetchLimits) {}
+  private readonly limits: ResolvedHttpFetchLimits
+
+  /**
+   * Create a provider with resource limits. The plugin always uses the platform
+   * resolver and the pinned Node transport; deterministic seams are available
+   * only through the unbundled test factory below.
+   *
+   * @param limits - validated resource, redirect, and egress limits.
+   * @param audit - optional structured observation sink; it receives redacted fields only.
+   */
+  constructor(limits: HttpFetchLimits, private readonly auditSink: HttpFetchAuditSink = () => {}) {
+    this.limits = resolveHttpFetchLimits(limits)
+  }
 
   /** No credentials to check — an anonymous public fetcher is always usable. */
   available(): boolean {
@@ -56,88 +274,203 @@ export class HttpFetchProvider implements WebFetchProvider {
     // One signal stops both the request and body read. The deadline's TimeoutReason later
     // distinguishes this provider's timeout from caller or outer-deadline cancellation.
     using d = deadline(signal, this.limits.timeoutMs, 'WEB_FETCH_TIMEOUT')
-    return await this.followAndRead(request.url, d.signal)
-  }
-
-  /** Follow same-origin redirects up to the hop cap, then read the final response. */
-  private async followAndRead(initialUrl: string, signal: AbortSignal): Promise<WebFetchResult> {
-    let currentUrl = validateFetchUrl(initialUrl, this.limits.maxUrlLength)
-    let redirectsFollowed = 0
-
-    for (;;) {
-      const request = await this.requestOnce(currentUrl, signal)
-      try {
-        if (
-          request.response.status === 301 || request.response.status === 302 || request.response.status === 303 ||
-          request.response.status === 307 || request.response.status === 308
-        ) {
-          // Enforce the redirect budget before resolving or validating the next hop.
-          if (redirectsFollowed >= this.limits.maxRedirects) {
-            await request.response.body?.cancel()
-            throw new WebError(`exceeded the maximum of ${this.limits.maxRedirects} redirects`, 'WEB_REDIRECT_BLOCKED')
-          }
-          const location = request.response.headers.get('location')
-          if (location === null) {
-            // A redirect status with no Location is not a usable resource. Cancel
-            // the (possibly streaming) body before throwing so no socket leaks.
-            await request.response.body?.cancel()
-            throw new WebError(`redirect response (HTTP ${request.response.status}) without a Location header`, 'WEB_PROVIDER_ERROR')
-          }
-          const target = resolveRedirect(location, currentUrl)
-          // Re-validate the target against the same transport hygiene a direct request gets: a
-          // redirect must not be a back door to a credentialed, non-http(s), or over-long URL
-          // that validateFetchUrl would reject.
-          let validatedTarget: URL
-          try {
-            validatedTarget = validateFetchUrl(target.toString(), this.limits.maxUrlLength)
-            if (!isSameOrigin(validatedTarget, currentUrl)) {
-              throw new WebError(
-                `cross-origin redirect to ${validatedTarget.origin} is not followed automatically; retry against that URL directly`,
-                'WEB_REDIRECT_BLOCKED',
-              )
-            }
-          } catch (error: unknown) {
-            await request.response.body?.cancel()
-            throw error
-          }
-          currentUrl = validatedTarget
-          redirectsFollowed++
-          continue
-        }
-
-        return await this.readBody(request.response, currentUrl, signal)
-      } finally {
-        await request.close()
-      }
+    const startedAt = performance.now()
+    this.emitAudit({ phase: 'start', decision: 'allow', url: redactUrlForAudit(request.url) })
+    try {
+      const outcome = await this.followAndRead(request.url, d.signal)
+      this.emitAudit({
+        phase: 'complete',
+        decision: 'allow',
+        url: redactUrlForAudit(outcome.result.url),
+        statusCode: outcome.result.statusCode,
+        responseBytes: outcome.responseBytes,
+        durationMs: elapsedMs(startedAt),
+      })
+      return outcome.result
+    } catch (error: unknown) {
+      this.emitAudit({
+        phase: 'failure',
+        decision: error instanceof WebError && error.code === 'WEB_BLOCKED_URL' ? 'block' : 'error',
+        url: redactUrlForAudit(request.url),
+        reason: auditReason(error),
+        durationMs: elapsedMs(startedAt),
+      })
+      throw error
     }
   }
 
-  private async requestOnce(url: URL, signal: AbortSignal): Promise<{ response: Response; close: () => Promise<void> }> {
-    let dispatcher: Agent | undefined
-    try {
-      dispatcher = this.limits.allowPrivateNetworks ? undefined : await publicDispatcher(url, signal)
-      const response = await fetch(url, {
-        method: 'GET',
-        redirect: 'manual',
-        headers: { 'user-agent': this.limits.userAgent, 'accept': 'text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8' },
-        signal,
-        ...dispatcher === undefined ? {} : { dispatcher },
-      })
-      return {
-        response,
-        close: async () => {
-          await dispatcher?.close()
-        },
+  /** Follow same-origin redirects up to the hop cap, then read the final response. */
+  private async followAndRead(initialUrl: string, signal: AbortSignal): Promise<HttpFetchReadResult> {
+    let currentUrl = validateFetchUrl(initialUrl, this.limits.maxUrlLength, this.limits.egressPolicy)
+    let addresses = await this.resolveDestination(currentUrl, signal)
+    let redirectsFollowed = 0
+
+    for (;;) {
+      const response = await this.requestOnce(currentUrl, addresses, signal)
+
+      if (isRedirectStatus(response.status)) {
+        const sourceUrl = redactUrlForAudit(currentUrl.toString())
+        const redirectHop = redirectsFollowed + 1
+        // Enforce the redirect budget before resolving or validating the next hop.
+        if (redirectsFollowed >= this.limits.maxRedirects) {
+          await response.body?.cancel()
+          this.emitAudit({
+            phase: 'redirect',
+            decision: 'block',
+            url: sourceUrl,
+            sourceUrl,
+            redirectHop,
+            redirectStatusCode: response.status,
+            reason: 'WEB_REDIRECT_BLOCKED',
+          })
+          throw new WebError(`exceeded the maximum of ${this.limits.maxRedirects} redirects`, 'WEB_REDIRECT_BLOCKED')
+        }
+        const location = response.headers.get('location')
+        if (location === null) {
+          // A redirect status with no Location is not a usable resource. Cancel
+          // the (possibly streaming) body before throwing so no socket leaks.
+          await response.body?.cancel()
+          this.emitAudit({
+            phase: 'redirect',
+            decision: 'error',
+            url: sourceUrl,
+            sourceUrl,
+            redirectHop,
+            redirectStatusCode: response.status,
+            reason: 'WEB_PROVIDER_ERROR',
+          })
+          throw new WebError(`redirect response (HTTP ${response.status}) without a Location header`, 'WEB_PROVIDER_ERROR')
+        }
+        let target: URL
+        try {
+          target = resolveRedirect(location, currentUrl)
+        } catch (error: unknown) {
+          /* v8 ignore next 2 -- URL resolution against a valid current URL cannot throw. */
+          await response.body?.cancel()
+          /* v8 ignore next -- the preceding URL resolution guard is unreachable for a valid base. */
+          throw error
+        }
+        // Re-validate the target against the same transport hygiene a direct request gets: a
+        // redirect must not be a back door to a credentialed, non-http(s), or over-long URL
+        // that validateFetchUrl would reject.
+        let validatedTarget: URL
+        try {
+          validatedTarget = validateFetchUrl(target.toString(), this.limits.maxUrlLength, this.limits.egressPolicy)
+          if (!isSameOrigin(validatedTarget, currentUrl)) {
+            const targetUrl = redactUrlForAudit(validatedTarget.toString())
+            this.emitAudit({
+              phase: 'redirect',
+              decision: 'block',
+              url: targetUrl,
+              sourceUrl,
+              targetUrl,
+              redirectHop,
+              redirectStatusCode: response.status,
+              reason: 'WEB_REDIRECT_BLOCKED',
+            })
+            throw new WebError(
+              'cross-origin redirects are not followed automatically; retry against the target URL directly',
+              'WEB_REDIRECT_BLOCKED',
+            )
+          }
+          await response.body?.cancel()
+          addresses = await this.resolveDestination(validatedTarget, signal)
+          this.emitAudit({
+            phase: 'redirect',
+            decision: 'allow',
+            url: redactUrlForAudit(validatedTarget.toString()),
+            sourceUrl,
+            targetUrl: redactUrlForAudit(validatedTarget.toString()),
+            redirectHop,
+            redirectStatusCode: response.status,
+            hostname: validatedTarget.hostname,
+            resolvedAddresses: addresses.map(address => address.address),
+          })
+        } catch (error: unknown) {
+          await response.body?.cancel()
+          throw error
+        }
+        currentUrl = validatedTarget
+        redirectsFollowed++
+        continue
       }
+
+      return await this.readBody(response, currentUrl, signal)
+    }
+  }
+
+  private async resolveDestination(url: URL, signal: AbortSignal): Promise<readonly ResolvedAddress[]> {
+    const hostname = stripIpv6Brackets(url.hostname)
+    try {
+      const family = isIP(hostname)
+      const rawAddresses: readonly LookupAddress[] = family === 4 || family === 6
+        ? [{ address: hostname, family }]
+        : await this.resolveHostWithAbort(hostname, signal)
+      const addresses = validateResolvedAddresses(rawAddresses, this.limits.egressPolicy, hostname)
+      this.emitAudit({
+        phase: 'destination',
+        decision: 'allow',
+        url: redactUrlForAudit(url.toString()),
+        hostname,
+        resolvedAddresses: addresses.map(address => address.address),
+      })
+      return addresses
     } catch (error: unknown) {
-      await dispatcher?.close()
-      if (error instanceof WebError) throw error
+      this.emitAudit({
+        phase: 'destination',
+        decision: error instanceof WebError && error.code === 'WEB_BLOCKED_URL' ? 'block' : 'error',
+        url: redactUrlForAudit(url.toString()),
+        hostname,
+        reason: auditReason(error),
+      })
+      throw error
+    }
+  }
+
+  private async resolveHostWithAbort(hostname: string, signal: AbortSignal): Promise<readonly LookupAddress[]> {
+    const operation = Promise.resolve().then(() => this.resolveHost(hostname))
+    // The platform resolver has no AbortSignal parameter. Attach a rejection
+    // handler before racing it so a late DNS failure cannot become unhandled
+    // after the request deadline has already settled.
+    /* v8 ignore next -- this handler only runs for a late DNS rejection after the caller has timed out. */
+    void operation.catch(() => {})
+    try {
+      return await withAbort(operation, signal)
+    } catch (error: unknown) {
       throw translateAbortOrNetwork(error, signal)
     }
   }
 
+  private async requestOnce(url: URL, addresses: readonly ResolvedAddress[], signal: AbortSignal): Promise<Response> {
+    try {
+      return await this.getTransport().request({
+        url,
+        addresses,
+        headers: {
+          'user-agent': this.limits.userAgent,
+          'accept': 'text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8',
+        },
+        egressPolicy: this.limits.egressPolicy,
+        signal,
+      })
+    } catch (error: unknown) {
+      throw translateAbortOrNetwork(error, signal)
+    }
+  }
+
+  private async resolveHost(hostname: string): Promise<readonly LookupAddress[]> {
+    const override = TEST_PROVIDER_OPTIONS.get(this)?.resolveHost
+    return override === undefined
+      ? await dnsLookup(hostname, { all: true, order: 'verbatim' })
+      : await override(hostname)
+  }
+
+  private getTransport(): HttpFetchTransport {
+    return TEST_PROVIDER_OPTIONS.get(this)?.transport ?? NODE_HTTP_TRANSPORT
+  }
+
   /** Read, byte-cap, classify, and decode the final response body. */
-  private async readBody(response: Response, finalUrl: URL, signal: AbortSignal): Promise<WebFetchResult> {
+  private async readBody(response: Response, finalUrl: URL, signal: AbortSignal): Promise<HttpFetchReadResult> {
     const contentType = response.headers.get('content-type')
     const kind = classifyContentType(contentType)
     if (kind === undefined) {
@@ -162,11 +495,19 @@ export class HttpFetchProvider implements WebFetchProvider {
     const body: WebFetchBody = kind === 'html' ? { kind: 'html', content } : { kind: 'text', content }
 
     return {
-      url: finalUrl.toString(),
-      statusCode: response.status,
-      body,
-      truncated: truncatedByBytes || truncatedByChars,
+      responseBytes: bytes.byteLength,
+      result: {
+        url: finalUrl.toString(),
+        statusCode: response.status,
+        body,
+        truncated: truncatedByBytes || truncatedByChars,
+      },
     }
+  }
+
+  /** Send one redacted observation without making telemetry failures affect retrieval. */
+  private emitAudit(event: HttpFetchAuditEvent): void {
+    emitAuditSafely(TEST_PROVIDER_OPTIONS.get(this)?.audit ?? this.auditSink, event)
   }
 
   /**
@@ -176,58 +517,31 @@ export class HttpFetchProvider implements WebFetchProvider {
    * server that under-reports still yields a bounded usable body.
    */
   private async readCapped(response: Response, signal: AbortSignal): Promise<{ bytes: Uint8Array; truncatedByBytes: boolean }> {
-    const declared = response.headers.get('content-length')
-    if (declared !== null) {
-      const length = Number(declared)
-      if (Number.isFinite(length) && length > this.limits.maxResponseBytes) {
-        await response.body?.cancel()
-        throw new WebError(`response exceeds the maximum of ${this.limits.maxResponseBytes} bytes`, 'WEB_FETCH_TOO_LARGE')
-      }
-    }
-
-    /* v8 ignore next -- a 2xx Response from fetch always exposes a body stream; the null guard is defensive. */
-    if (response.body === null) return { bytes: new Uint8Array(0), truncatedByBytes: false }
-
-    const chunks: Uint8Array[] = []
-    let total = 0
-    let truncatedByBytes = false
-    const reader = response.body.getReader()
-    try {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        const remaining = this.limits.maxResponseBytes - total
-        // Only DROPPED bytes count as truncation: a chunk that exactly fills the
-        // remaining capacity keeps all its bytes and we read on to observe EOF,
-        // so an exactly-at-cap body is not falsely flagged truncated.
-        if (value.byteLength > remaining) {
-          chunks.push(value.subarray(0, remaining))
-          total += remaining
-          truncatedByBytes = true
-          break
-        }
-        chunks.push(value)
-        total += value.byteLength
-      }
-    } catch (error: unknown) {
-      /* v8 ignore next -- mid-stream read fault needs a network drop after headers; translate path covered by request-phase tests. */
-      throw translateAbortOrNetwork(error, signal)
-    } finally {
-      /* v8 ignore next 4 -- cancel() after a completed/broken read settles without rejecting; unobserved best-effort cleanup. */
-      await reader.cancel().catch(() => {
-        // Cancel after a successful read (or after we broke past the cap) is
-        // best-effort cleanup; the bytes we need are already collected.
-      })
-    }
-
-    const bytes = new Uint8Array(total)
-    let offset = 0
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    return { bytes, truncatedByBytes }
+    return await readCappedResponse(response, this.limits.maxResponseBytes, signal)
   }
+}
+
+/**
+ * Create a provider with deterministic resolver or transport seams for package
+ * tests. This helper is intentionally absent from the package barrel and is
+ * not part of the deployed plugin API.
+ * @internal
+ * @param limits - validated resource and redirect limits.
+ * @param options - deterministic test-only dependency replacements.
+ * @returns a provider backed by the supplied test dependencies.
+ */
+export function createHttpFetchProviderForTests(
+  limits: HttpFetchLimits,
+  options: HttpFetchProviderOptions = {},
+): HttpFetchProvider {
+  const provider = new HttpFetchProvider(limits)
+  TEST_PROVIDER_OPTIONS.set(provider, options)
+  return provider
+}
+
+/** HTTP redirect status codes that carry a `Location`. */
+function isRedirectStatus(status: number): boolean {
+  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308
 }
 
 /** Resolve a (possibly relative) `Location` against the current URL. */
@@ -236,91 +550,396 @@ function resolveRedirect(location: string, base: URL): URL {
     return new URL(location, base)
   } catch (error: unknown) {
     /* v8 ignore next 2 -- URL resolution against a valid absolute base effectively never throws; defensive guard. */
-    throw new WebError(`invalid redirect Location "${location}"`, 'WEB_PROVIDER_ERROR', { cause: error })
+    throw new WebError('invalid redirect Location', 'WEB_PROVIDER_ERROR', { cause: error })
   }
-}
-
-type PinnedDnsRecord = { address: string; family: 4 | 6; ttl: number }
-type PinnedLookupCallback = (error: NodeJS.ErrnoException | null, addresses: PinnedDnsRecord[]) => void
-
-/**
- * Resolve and pin one public destination for one request. The preflight rejects
- * every special-use answer; the DNS interceptor then connects to exactly that
- * answer while retaining the original host for HTTP Host and TLS SNI.
- */
-async function publicDispatcher(url: URL, signal: AbortSignal): Promise<Agent> {
-  const records = await resolvePublicAddresses(url.hostname, signal)
-  const lookupPinned = (_origin: URL, _options: LookupOptions, callback: PinnedLookupCallback): void => {
-    callback(null, records.map(record => ({ ...record })))
-  }
-  return new Agent({
-    interceptors: {
-      Agent: [interceptors.dns({ lookup: lookupPinned })],
-      Client: [],
-    },
-  })
-}
-
-/** Resolve a literal or host name and fail closed if any answer is non-public. */
-async function resolvePublicAddresses(hostname: string, signal: AbortSignal): Promise<PinnedDnsRecord[]> {
-  const literal = hostname.replace(/^\[|\]$/g, '')
-  const family = isIP(literal)
-  if (family !== 0) {
-    if (!isPublicIp(literal)) throw blockedDestination(literal)
-    return [{ address: literal, family: family as 4 | 6, ttl: 0 }]
-  }
-
-  const addresses = await lookupHost(literal, signal)
-  if (addresses.length === 0) {
-    throw new WebError(`host name "${literal}" resolved without an address`, 'WEB_PROVIDER_ERROR')
-  }
-  const blocked = addresses.find(entry => !isPublicIp(entry.address))
-  if (blocked !== undefined) throw blockedDestination(`${literal} (${blocked.address})`)
-  return addresses.map(entry => ({ address: entry.address, family: entry.family as 4 | 6, ttl: 0 }))
-}
-
-/** Resolve all address families while allowing the provider deadline to reject the caller. */
-function lookupHost(hostname: string, signal: AbortSignal): Promise<LookupAddress[]> {
-  if (signal.aborted) return Promise.reject(new WebError('web fetch aborted', 'WEB_ABORTED'))
-  return new Promise((resolve, reject) => {
-    let settled = false
-    const onAbort = (): void => {
-      if (settled) return
-      settled = true
-      reject(new WebError('web fetch aborted', 'WEB_ABORTED'))
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-    lookup(hostname, { all: true, order: 'verbatim' }, (error, addresses) => {
-      if (settled) return
-      settled = true
-      signal.removeEventListener('abort', onAbort)
-      if (error !== null) {
-        reject(new WebError(`could not resolve host "${hostname}"`, 'WEB_PROVIDER_ERROR', { cause: error }))
-        return
-      }
-      resolve(addresses)
-    })
-  })
-}
-
-/** Construct the stable public-destination error used for direct and DNS answers. */
-function blockedDestination(destination: string): WebError {
-  return new WebError(`destination "${destination}" is not a public network address`, 'WEB_BLOCKED_URL')
 }
 
 /**
  * Translate a thrown fetch/stream error into a `WebError`, classified by the
  * deadline signal rather than the thrown value (which differs by phase: the
- * request-phase `fetch` rejects with the abort reason, while the read-phase
- * reader surfaces a bare `AbortError`). `timeoutOf(signal, 'WEB_FETCH_TIMEOUT')`
+ * request transport rejects with its abort reason, while the read-phase
+ * stream can surface a bare abort error). `timeoutOf(signal, 'WEB_FETCH_TIMEOUT')`
  * recovering OUR reason means our timeout fired (`WEB_FETCH_TIMEOUT`); any other
  * abort — an upstream cancel, or a foreign/outer deadline's timeout under
  * nesting — is `WEB_ABORTED`; a throw with the signal NOT aborted is a
  * transport/network failure (`WEB_PROVIDER_ERROR`).
  */
 function translateAbortOrNetwork(error: unknown, signal: AbortSignal): WebError {
+  if (error instanceof WebError) return error
   const timeout = timeoutOf(signal, 'WEB_FETCH_TIMEOUT')
-  if (timeout !== undefined) return new WebError('web fetch timed out', 'WEB_FETCH_TIMEOUT', { cause: timeout })
-  if (signal.aborted) return new WebError('web fetch aborted', 'WEB_ABORTED', { cause: error })
-  return new WebError(`web fetch failed: ${String(error)}`, 'WEB_PROVIDER_ERROR', { cause: error })
+  if (timeout !== undefined) return new WebError('web fetch timed out', 'WEB_FETCH_TIMEOUT')
+  if (signal.aborted) return new WebError('web fetch aborted', 'WEB_ABORTED')
+  // Do not attach arbitrary resolver/socket errors: their messages can echo a
+  // request path, credentials, or query values supplied by the caller.
+  return new WebError('web fetch failed', 'WEB_PROVIDER_ERROR')
+}
+
+/** Redact URL credentials, query values, and fragments before audit emission. */
+function redactUrlForAudit(input: string): string {
+  try {
+    const url = new URL(input)
+    if (url.username.length > 0 || url.password.length > 0) {
+      url.username = 'REDACTED'
+      url.password = 'REDACTED'
+    }
+    for (const key of url.searchParams.keys()) url.searchParams.set(key, 'REDACTED')
+    if (url.hash.length > 0) url.hash = '#REDACTED'
+    return url.toString()
+  } catch {
+    return '[invalid URL]'
+  }
+}
+
+/** Expose elapsed time without leaking request-specific transport details. */
+function elapsedMs(startedAt: number): number {
+  return Math.max(0, Math.round(performance.now() - startedAt))
+}
+
+/** Keep audit failure reasons on the stable provider error vocabulary. */
+function auditReason(error: unknown): string {
+  /* v8 ignore next -- every provider failure is normalized to WebError before audit emission. */
+  return error instanceof WebError ? error.code : 'WEB_PROVIDER_ERROR'
+}
+
+/** Classify only policy failures as blocks; all other failures are transport errors. */
+function auditDecision(error: unknown): 'block' | 'error' {
+  return error instanceof WebError && (error.code === 'WEB_BLOCKED_URL' || error.code === 'WEB_REDIRECT_BLOCKED')
+    ? 'block'
+    : 'error'
+}
+
+/** Keep audit sinks observational: a logging failure cannot change a request result. */
+function emitAuditSafely(sink: HttpFetchAuditSink, event: HttpFetchAuditEvent): void {
+  try {
+    sink(event)
+  } catch {
+    // Observability extensions are best effort and must not alter the network decision.
+  }
+}
+
+/** Resolve every address before a credentialed request and fail closed on policy errors. */
+async function resolveHardenedDestination(
+  url: URL,
+  egressPolicy: EgressPolicy,
+  signal: AbortSignal,
+): Promise<readonly ResolvedAddress[]> {
+  const hostname = stripIpv6Brackets(url.hostname)
+  const family = isIP(hostname)
+  const operation = family === 4 || family === 6
+    ? Promise.resolve<readonly LookupAddress[]>([{ address: hostname, family }])
+    : dnsLookup(hostname, { all: true, order: 'verbatim' })
+  // DNS promises cannot be cancelled; consume a late rejection after the
+  // caller's deadline has already settled so it cannot become unhandled.
+  void operation.catch(() => {})
+  try {
+    const rawAddresses = await withAbort(operation, signal)
+    return validateResolvedAddresses(rawAddresses, egressPolicy, hostname)
+  } catch (error: unknown) {
+    throw translateAbortOrNetwork(error, signal)
+  }
+}
+
+/** Read one API response with the same declared-length and streaming byte cap as page fetches. */
+async function readCappedResponse(
+  response: Response,
+  maxResponseBytes: number,
+  signal: AbortSignal,
+): Promise<{ bytes: Uint8Array; truncatedByBytes: boolean }> {
+  const declared = response.headers.get('content-length')
+  if (declared !== null) {
+    const length = Number(declared)
+    if (Number.isFinite(length) && length > maxResponseBytes) {
+      await response.body?.cancel()
+      throw new WebError(`response exceeds the maximum of ${maxResponseBytes} bytes`, 'WEB_FETCH_TOO_LARGE')
+    }
+  }
+  if (response.body === null) return { bytes: new Uint8Array(0), truncatedByBytes: false }
+  const chunks: Uint8Array[] = []
+  let total = 0
+  let truncatedByBytes = false
+  const reader = response.body.getReader()
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const remaining = maxResponseBytes - total
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining))
+        total += remaining
+        truncatedByBytes = true
+        break
+      }
+      chunks.push(value)
+      total += value.byteLength
+    }
+  } catch (error: unknown) {
+    throw translateAbortOrNetwork(error, signal)
+  } finally {
+    await reader.cancel().catch(() => {
+      // The response is already bounded and no further consumer can use it.
+    })
+  }
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return { bytes, truncatedByBytes }
+}
+
+/** Default transport: connect to one literal address from the validated destination set. */
+const NODE_HTTP_TRANSPORT: HttpFetchTransport = { request: requestWithNodeHttp }
+
+/** Make one HTTP or HTTPS request without allowing the platform to resolve the hostname again. */
+async function requestWithNodeHttp(input: HttpFetchTransportRequest): Promise<Response> {
+  const address = input.addresses[0]
+  /* v8 ignore next -- resolveDestination validates a non-empty address set before every request. */
+  if (address === undefined) throw new WebError('destination did not resolve to an address', 'WEB_PROVIDER_ERROR')
+  const hostname = stripIpv6Brackets(input.url.hostname)
+  const port = Number(input.url.port || (input.url.protocol === 'https:' ? 443 : 80))
+  const path = `${input.url.pathname}${input.url.search}`
+  if (input.url.protocol === 'https:') {
+    return await requestHttps(input, address, hostname, port, path)
+  }
+  return await requestHttp(input, address, hostname, port, path)
+}
+
+type PinnedResponseCallback = (response: IncomingMessage) => void
+
+type PinnedRequestFunction<Options> = (options: Options, callback: PinnedResponseCallback) => ClientRequest
+
+/** Issue one request with a peer-validated pinned agent. */
+async function requestHttp(
+  input: HttpFetchTransportRequest,
+  address: ResolvedAddress,
+  hostname: string,
+  port: number,
+  path: string,
+): Promise<Response> {
+  const agent = new PinnedHttpAgent(address, port, input.egressPolicy, hostname)
+  const request = (options: ClientRequestArgs, callback: PinnedResponseCallback): ClientRequest => httpRequest(options, callback)
+  return await requestPinned(input, agent, request, {
+    hostname,
+    port,
+    path,
+    method: input.method ?? 'GET',
+    headers: input.headers,
+    agent,
+    signal: input.signal,
+  })
+}
+
+/** Issue one HTTPS request while retaining the URL hostname for certificate/SNI checks. */
+async function requestHttps(
+  input: HttpFetchTransportRequest,
+  address: ResolvedAddress,
+  hostname: string,
+  port: number,
+  path: string,
+): Promise<Response> {
+  const agent = new PinnedHttpsAgent(address, port, input.egressPolicy, hostname)
+  const request = (options: HttpsRequestOptions, callback: PinnedResponseCallback): ClientRequest => httpsRequest(options, callback)
+  return await requestPinned(input, agent, request, {
+    hostname,
+    servername: hostname,
+    port,
+    path,
+    method: input.method ?? 'GET',
+    headers: input.headers,
+    agent,
+    signal: input.signal,
+  })
+}
+
+async function requestPinned<Options>(
+  input: HttpFetchTransportRequest,
+  agent: { destroy(): void },
+  request: PinnedRequestFunction<Options>,
+  options: Options,
+): Promise<Response> {
+  return await new Promise<Response>((resolve, reject) => {
+    const state = { settled: false }
+    try {
+      const nodeRequest = request(options, (response) => {
+        state.settled = true
+        try {
+          resolve(responseToFetch(response))
+        } catch (error: unknown) {
+          /* v8 ignore next 2 -- Node only invokes this callback with a parsed response. */
+          response.destroy()
+          /* v8 ignore next -- Node only invokes this callback with a parsed response. */
+          reject(error instanceof Error ? error : new Error(String(error)))
+        }
+      })
+      nodeRequest.once('error', (error) => {
+        agent.destroy()
+        /* v8 ignore next -- a request error after its response is settled cannot change the result. */
+        if (!state.settled) reject(error instanceof Error ? error : new Error(String(error)))
+      })
+      nodeRequest.end(input.body)
+    } catch (error: unknown) {
+      /* v8 ignore next 2 -- validated URL fields and the Node agent make this synchronous call safe. */
+      agent.destroy()
+      /* v8 ignore next -- validated URL fields and the Node agent make this synchronous call safe. */
+      reject(error instanceof Error ? error : new Error(String(error)))
+    }
+  })
+}
+
+interface PinnedConnectionState {
+  settled: boolean
+}
+
+type PinnedConnectionCallback = (error: Error | null, socket: Duplex) => void
+
+/** Fail one pinned socket exactly once before handing it to the request writer. */
+function failPinnedConnection(
+  state: PinnedConnectionState,
+  socket: Duplex,
+  callback: PinnedConnectionCallback,
+  error: Error,
+): void {
+  /* v8 ignore next -- a pinned socket reports at most one terminal error before settlement. */
+  if (state.settled) return
+  state.settled = true
+  socket.destroy()
+  callback(error, socket)
+}
+
+/** HTTP agent that validates the TCP peer before handing the socket to Node's request writer. */
+class PinnedHttpAgent extends HttpAgent {
+  constructor(
+    private readonly address: ResolvedAddress,
+    private readonly port: number,
+    private readonly egressPolicy: EgressPolicy,
+    private readonly hostname: string,
+  ) {
+    super({ keepAlive: false, maxSockets: 1 })
+  }
+
+  override createConnection(
+    _options: ClientRequestArgs,
+    callback?: (error: Error | null, socket: Duplex) => void,
+  ): Duplex | null | undefined {
+    return createPinnedSocket(this.address, this.port, this.egressPolicy, this.hostname, callback)
+  }
+}
+
+/** HTTPS agent that performs the same peer check before starting TLS. */
+class PinnedHttpsAgent extends HttpsAgent {
+  constructor(
+    private readonly address: ResolvedAddress,
+    private readonly port: number,
+    private readonly egressPolicy: EgressPolicy,
+    private readonly hostname: string,
+  ) {
+    super({ keepAlive: false, maxSockets: 1 })
+  }
+
+  override createConnection(
+    options: HttpsRequestOptions,
+    callback?: (error: Error | null, socket: Duplex) => void,
+  ): Duplex | null | undefined {
+    /* v8 ignore next -- Node's https.Agent always supplies its connection callback. */
+    if (callback === undefined) throw new Error('pinned connection callback is required')
+    const socket = netConnect({ host: this.address.address, port: this.port, family: this.address.family })
+    const state = { settled: false }
+    const fail = failPinnedConnection.bind(undefined, state, socket, callback)
+    socket.once('error', fail)
+    socket.once('connect', () => {
+      if (!isAllowedPeerAddress(this.address, socket.remoteAddress, this.egressPolicy, this.hostname)) {
+        fail(new WebError('connection peer is blocked by the egress policy', 'WEB_BLOCKED_URL'))
+        return
+      }
+      socket.off('error', fail)
+      try {
+        /* v8 ignore next -- the provider always supplies servername, so the fallback fields are not used. */
+        const tlsOptions = { socket, servername: stripIpv6Brackets(options.servername ?? options.hostname ?? options.host ?? '') }
+        const secureSocket = tlsConnect(tlsOptions)
+        state.settled = true
+        callback(null, secureSocket)
+      } catch (error: unknown) {
+        /* v8 ignore next -- node:tls reports Error instances for setup failures. */
+        fail(error instanceof Error ? error : new Error('TLS connection failed'))
+      }
+    })
+    return undefined
+  }
+}
+
+/** Create a TCP socket that cannot be handed to the request writer before peer validation. */
+function createPinnedSocket(
+  address: ResolvedAddress,
+  port: number,
+  egressPolicy: EgressPolicy,
+  hostname: string,
+  callback?: (error: Error | null, socket: Duplex) => void,
+): Duplex | null | undefined {
+  /* v8 ignore next -- Node's http.Agent always supplies its connection callback. */
+  if (callback === undefined) throw new Error('pinned connection callback is required')
+  const socket = netConnect({ host: address.address, port, family: address.family })
+  const state = { settled: false }
+  const fail = failPinnedConnection.bind(undefined, state, socket, callback)
+  socket.once('error', fail)
+  socket.once('connect', () => {
+    if (!isAllowedPeerAddress(address, socket.remoteAddress, egressPolicy, hostname)) {
+      fail(new WebError('connection peer is blocked by the egress policy', 'WEB_BLOCKED_URL'))
+      return
+    }
+    state.settled = true
+    socket.off('error', fail)
+    callback(null, socket)
+  })
+  return undefined
+}
+
+/** Convert a Node response into the Fetch response used by the existing body pipeline. */
+function responseToFetch(response: IncomingMessage): Response {
+  const status = response.statusCode
+  /* v8 ignore next 2 -- Node's HTTP parser supplies a defined status in this callback. */
+  if (status === undefined || status < 200 || status > 599) {
+    response.destroy()
+    throw new WebError('invalid HTTP response status', 'WEB_PROVIDER_ERROR')
+  }
+  const headers = new Headers()
+  for (const [name, value] of Object.entries(response.headers)) {
+    if (Array.isArray(value)) {
+      for (const item of value) headers.append(name, item)
+    /* v8 ignore start -- Node's response headers expose string or string[] values here. */
+    } else if (value !== undefined) {
+      headers.set(name, value)
+    }
+    /* v8 ignore stop */
+  }
+  if (status === 204 || status === 205 || status === 304) {
+    response.resume()
+    return new Response(null, { status, headers })
+  }
+  return new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, { status, headers })
+}
+
+/** Remove URL brackets before passing a hostname or address to Node's socket APIs. */
+function stripIpv6Brackets(hostname: string): string {
+  return hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname
+}
+
+/** Race a non-cancellable DNS operation against the provider signal. */
+async function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+  /* v8 ignore next -- the provider's initial signal check handles caller cancellation before DNS starts. */
+  if (signal.aborted) throw signal.reason ?? new Error('operation aborted')
+  let onAbort: (() => void) | undefined
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      /* v8 ignore next -- native AbortSignal always supplies a reason after abort. */
+      reject(signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason ?? 'operation aborted')))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  try {
+    return await Promise.race([operation, aborted])
+  } finally {
+    /* v8 ignore next -- the Promise executor assigns onAbort synchronously. */
+    if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
+  }
 }
