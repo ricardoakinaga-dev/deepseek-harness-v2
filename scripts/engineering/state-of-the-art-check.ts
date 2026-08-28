@@ -75,10 +75,36 @@ export const PHASE_ZERO_DOCUMENTS = [
   'release-gap-analysis.md',
 ] as const
 
+/** The eleven required English Phase-3 production-boundary document names. */
+export const PHASE_THREE_DOCUMENTS = [
+  '00-current-baseline.md',
+  '01-quality-bar-and-classification.md',
+  '02-runtime-and-capability-map.md',
+  '03-plugin-isolation.md',
+  '04-provider-qualification.md',
+  '05-cross-platform-qualification.md',
+  '06-workflow-and-session-lifecycle.md',
+  '07-long-run-reliability.md',
+  '08-release-data-and-performance.md',
+  '09-knowledge-and-operations.md',
+  '10-phase3-execution-plan.md',
+] as const
+
+/** The five required English current-state knowledge document names. */
+export const KNOWLEDGE_DOCUMENTS = [
+  'README.md',
+  'architecture-current.md',
+  'security-current.md',
+  'testing-current.md',
+  'release-current.md',
+] as const
+
 /** The required final-audit English and Chinese document paths. */
 export const FINAL_AUDIT_DOCUMENTS = [
   'docs/engineering/state-of-the-art-final-audit.md',
   'docs/engineering/state-of-the-art-final-audit.zh.md',
+  'docs/engineering/production-boundary/final-audit.md',
+  'docs/engineering/production-boundary/final-audit.zh.md',
 ] as const
 
 /** The accepted command result states. */
@@ -244,6 +270,8 @@ const SECRET_PATTERN = new RegExp([
   '-----BEGIN [^-\\n]+ PRIVATE KEY-----',
 ].join('|'), 'i')
 const PHASE_ZERO_ROOT = 'docs/engineering/v2-state-of-the-art'
+const PHASE_THREE_ROOT = 'docs/engineering/production-boundary'
+const KNOWLEDGE_ROOT = 'docs/knowledge'
 
 function objectRecord(value: unknown, context: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -424,16 +452,23 @@ function parseSkippedArray(value: unknown, context: string): SkippedCategory[] {
 
 function requiredDocumentPaths(): string[] {
   const paths: string[] = []
-  for (const english of PHASE_ZERO_DOCUMENTS) {
-    const stem = english.slice(0, -'.md'.length)
-    paths.push(join(PHASE_ZERO_ROOT, english).replaceAll('\\', '/'))
-    paths.push(join(PHASE_ZERO_ROOT, `${stem}.zh.md`).replaceAll('\\', '/'))
-    paths.push(join(PHASE_ZERO_ROOT, `${stem}.i18n.yaml`).replaceAll('\\', '/'))
+  for (const [root, documents] of [
+    [PHASE_ZERO_ROOT, PHASE_ZERO_DOCUMENTS],
+    [PHASE_THREE_ROOT, PHASE_THREE_DOCUMENTS],
+    [KNOWLEDGE_ROOT, KNOWLEDGE_DOCUMENTS],
+  ] as const) {
+    for (const english of documents) {
+      const stem = english.slice(0, -'.md'.length)
+      paths.push(join(root, english).replaceAll('\\', '/'))
+      paths.push(join(root, `${stem}.zh.md`).replaceAll('\\', '/'))
+      paths.push(join(root, `${stem}.i18n.yaml`).replaceAll('\\', '/'))
+    }
   }
   for (const audit of FINAL_AUDIT_DOCUMENTS) {
     paths.push(audit)
   }
   paths.push('docs/engineering/state-of-the-art-final-audit.i18n.yaml')
+  paths.push('docs/engineering/production-boundary/final-audit.i18n.yaml')
   return paths
 }
 
@@ -448,7 +483,7 @@ function assertRegularFile(path: string, context: string): void {
 }
 
 /**
- * Validate the required bilingual Phase-0 and final-audit document set.
+ * Validate the required bilingual Phase-0, Phase-3, current-state, and final-audit document set.
  * @param repoRoot - repository checkout to inspect.
  * @returns The normalized paths that must be hash-bound to the evidence.
  */

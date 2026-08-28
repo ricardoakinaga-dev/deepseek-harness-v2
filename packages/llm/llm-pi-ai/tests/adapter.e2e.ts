@@ -11,11 +11,12 @@ import { assemble, type AssembledResult } from './assemble.ts'
  * Real-API e2e for the pi-ai-backed adapter: V4 Flash + V4 Pro with provider
  * defaults and representative off/high/max reasoning. Mirrors the native
  * adapter's StreamChunk contract and exercises a replayed tool follow-up.
- * Key-gated.
+ * Requires both $DEEPSEEK_API_KEY and $DSH_REAL_PROVIDER_TESTS=1.
  */
 
 const FLASH = 'deepseek-v4-flash'
 const PRO = 'deepseek-v4-pro'
+const REAL_PROVIDER_TESTS_ENABLED = process.env.DSH_REAL_PROVIDER_TESTS === '1'
 const contexts: Context[] = []
 
 async function harness(_model: string, config: Partial<PiAiProviderProfile> = {}) {
@@ -66,7 +67,9 @@ const weatherTool: ToolSchema = {
   },
 }
 
-describe.skipIf(!process.env.DEEPSEEK_API_KEY)('llm-pi-ai e2e (real API)', () => {
+describe.skipIf(
+  !process.env.DEEPSEEK_API_KEY?.trim() || !REAL_PROVIDER_TESTS_ENABLED,
+)('llm-pi-ai e2e (real API)', () => {
   it.each([FLASH, PRO])('%s + provider-default reasoning: plain text generation', async (model) => {
     const ctx = await harness(model)
     const result = await assemble(ctx,{

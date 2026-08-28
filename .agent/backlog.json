@@ -26,6 +26,19 @@
       "acceptance_summary": "Reject above-MVP readiness claims with any non-proven category, bind recorded evidence to the executing host identity, and add a keyless real AgentLoop long-run path or document the seam blocker; preserve explicit provider, platform, signing, retention, isolation, and generic-control limitations.",
       "evidence_refs": [".agent/plans/state-of-the-art-follow-up.md", ".agent/verification.jsonl#VER-SAT-001-FINAL", ".agent/gates/SAT-001-verified.json", ".agent/authority.jsonl#AUTH-SAT-001-LOCAL", "artifacts/engineering/evidence.json", "artifacts/engineering/readiness.json"],
       "next_action": "Open a new authorized task before provider, platform, signing, publication, retention, or generic live-control work"
+    },
+    {
+      "id": "SAT-002",
+      "title": "Complete the Phase 3 production-boundary foundation and local acceptance slices",
+      "stage": "BUILD",
+      "priority": "critical",
+      "status": "IN_PROGRESS",
+      "origin": "user-program:pasted-text-1.txt",
+      "dependencies": ["SAT-001"],
+      "owner": "lead",
+      "acceptance_summary": "Create the six-workstream Phase 3 baseline and paired references, bind the program to current evidence, implement locally provable safety/lifecycle/release slices, and preserve explicit unavailable provider, native, signing, publication, retention, and production limits.",
+      "evidence_refs": [".agent/plans/phase3-production-boundary.md", ".agent/authority.jsonl#AUTH-SAT-002-LOCAL", "scripts/engineering/production-boundary-check.ts"],
+      "next_action": "Generate a current baseline after the non-ignored worktree stabilizes, then run independent criticism and implement the highest-risk local slice"
     }
   ]
 }

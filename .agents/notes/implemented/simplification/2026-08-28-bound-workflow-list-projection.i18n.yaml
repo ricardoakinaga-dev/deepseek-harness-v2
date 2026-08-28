@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/simplification/2026-08-28-bound-workflow-list-projection.md
+2026-08-28-bound-workflow-list-projection.md: cc8a56b91467c2c9c4aef063c5039742b27c67cd
+2026-08-28-bound-workflow-list-projection.zh.md: 44a989d575a8e3414701d6bf3753b8e2a0c6310c

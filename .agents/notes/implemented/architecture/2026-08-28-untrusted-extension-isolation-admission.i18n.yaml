@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-28-untrusted-extension-isolation-admission.md
+2026-08-28-untrusted-extension-isolation-admission.md: 76296cdb8828ff3a68dc74c43405a412be14e7dc
+2026-08-28-untrusted-extension-isolation-admission.zh.md: cb4a12aafab4cc384dfca595fcea34c56333c8fd

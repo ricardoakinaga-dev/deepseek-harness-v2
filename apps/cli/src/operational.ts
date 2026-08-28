@@ -425,6 +425,9 @@ interface OperationalErrorReport {
   error: { category: CliExitCategory; code: number; message: string }
 }
 
+/** Status derived from a durable workflow run and its owning session boundaries. */
+type WorkflowRunStatus = 'running' | 'interrupted' | 'completed' | 'cancelled' | 'error'
+
 /** One durable workflow run projected from tool-workflow session records. */
 interface WorkflowRunSummary {
   /** Durable workflow run id. */
@@ -435,6 +438,8 @@ interface WorkflowRunSummary {
   name: string
   /** Timestamp of the run-start record. */
   startedAt: number
+  /** Whether the run is live, interrupted, or explicitly settled. */
+  status: WorkflowRunStatus
   /** Timestamp of the run-end record, when the run settled. */
   endedAt?: number
   /** Terminal stop reason, when the run settled. */
@@ -1296,6 +1301,9 @@ interface WorkflowRunState {
   session: string
   name: string
   startedAt: number
+  ownerTurnOpen: boolean
+  ownerStepOpen: boolean
+  interrupted: boolean
   endedAt?: number
   stopReason?: 'completed' | 'cancelled' | 'error'
   ended: boolean
@@ -1311,6 +1319,14 @@ interface WorkflowSessionIssue {
   seq: number
   /** Deterministic diagnostic for the record. */
   detail: string
+}
+
+/** Read-only workflow summaries and session-level projection issues. */
+export interface WorkflowProjection {
+  /** Workflow summaries in durable event order. */
+  workflows: readonly WorkflowRunSummary[]
+  /** Session-level issues that could not be attributed to one run. */
+  issues: readonly WorkflowSessionIssue[]
 }
 
 interface WorkflowSessionProjection {
@@ -1334,13 +1350,38 @@ function workflowSeq(value: unknown): number | undefined {
 }
 
 /** Fold existing tool-workflow records without starting the workflow engine. */
-function projectWorkflowSession(session: string, events: readonly SessionEventLike[]): WorkflowSessionProjection {
+function foldWorkflowSession(
+  session: string,
+  events: readonly SessionEventLike[],
+  includeTimeline: boolean,
+): WorkflowSessionProjection {
   const byId = new Map<string, WorkflowRunState>()
   const issues: WorkflowSessionIssue[] = []
+  let turnOpen = false
+  let stepOpen = false
   for (const event of events) {
+    if (event.type === 'turn/start') {
+      turnOpen = true
+      stepOpen = false
+    } else if (event.type === 'step/start') {
+      stepOpen = true
+    } else if (event.type === 'step/end') {
+      for (const state of byId.values()) {
+        if (!state.ended && state.ownerStepOpen) state.interrupted = true
+      }
+      stepOpen = false
+    } else if (event.type === 'turn/end') {
+      for (const state of byId.values()) {
+        if (!state.ended && state.ownerTurnOpen) state.interrupted = true
+      }
+      stepOpen = false
+      turnOpen = false
+    }
     if (!event.type.startsWith('tool-workflow/')) continue
     const data = isRecord(event.data) ? { ...event.data } : {}
-    const workflowEvent: WorkflowTimelineEvent = { seq: event.seq, time: event.time, type: event.type, data }
+    const workflowEvent: WorkflowTimelineEvent | undefined = includeTimeline
+      ? { seq: event.seq, time: event.time, type: event.type, data }
+      : undefined
     if (!isRecord(event.data)) {
       issues.push({ session, seq: event.seq, detail: `event ${event.seq}: ${event.type} data must be a JSON object` })
       continue
@@ -1352,7 +1393,7 @@ function projectWorkflowSession(session: string, events: readonly SessionEventLi
     }
     if (!WORKFLOW_RECORD_TYPES.has(event.type)) {
       const state = byId.get(runId)
-      state?.events.push(workflowEvent)
+      if (workflowEvent !== undefined) state?.events.push(workflowEvent)
       issues.push({ session, seq: event.seq, detail: `event ${event.seq}: unknown tool-workflow event type ${event.type}` })
       continue
     }
@@ -1360,7 +1401,7 @@ function projectWorkflowSession(session: string, events: readonly SessionEventLi
       const existing = byId.get(runId)
       if (existing !== undefined) {
         existing.violations.push(`event ${event.seq}: workflow start repeats run ${JSON.stringify(runId)}`)
-        existing.events.push(workflowEvent)
+        if (workflowEvent !== undefined) existing.events.push(workflowEvent)
         continue
       }
       const name = workflowString(data.name)
@@ -1369,9 +1410,12 @@ function projectWorkflowSession(session: string, events: readonly SessionEventLi
         session,
         name: name ?? '<invalid>',
         startedAt: event.time,
+        ownerTurnOpen: turnOpen,
+        ownerStepOpen: stepOpen,
+        interrupted: !turnOpen,
         ended: false,
         members: new Map(),
-        events: [workflowEvent],
+        events: workflowEvent === undefined ? [] : [workflowEvent],
         violations: name === undefined ? [`event ${event.seq}: workflow name must be a non-empty string`] : [],
       }
       byId.set(runId, state)
@@ -1387,7 +1431,7 @@ function projectWorkflowSession(session: string, events: readonly SessionEventLi
       })
       continue
     }
-    state.events.push(workflowEvent)
+    if (workflowEvent !== undefined) state.events.push(workflowEvent)
     if (state.ended) {
       state.violations.push(`event ${event.seq}: ${event.type} appears after workflow end`)
       continue
@@ -1457,6 +1501,25 @@ function projectWorkflowSession(session: string, events: readonly SessionEventLi
   return { runs: [...byId.values()], issues }
 }
 
+/** Project one session's workflow records without starting the workflow engine.
+ * @param session - durable session id that owns the records.
+ * @param events - session events, either a live prefix or an existing repaired view.
+ * @returns workflow summaries and session-level projection issues.
+ */
+export function projectWorkflowSession(session: string, events: readonly SessionEventLike[]): WorkflowProjection {
+  const projection = foldWorkflowSession(session, events, false)
+  return {
+    workflows: projection.runs.map(workflowSummary),
+    issues: projection.issues,
+  }
+}
+
+/** Return the externally visible status for one projected workflow run. */
+function workflowStatus(state: WorkflowRunState): WorkflowRunStatus {
+  if (state.stopReason !== undefined) return state.stopReason
+  return state.interrupted || state.ended ? 'interrupted' : 'running'
+}
+
 /** Convert a mutable workflow projection into the public summary. */
 function workflowSummary(state: WorkflowRunState): WorkflowRunSummary {
   let agentsCompleted = 0
@@ -1474,6 +1537,7 @@ function workflowSummary(state: WorkflowRunState): WorkflowRunSummary {
     session: state.session,
     name: state.name,
     startedAt: state.startedAt,
+    status: workflowStatus(state),
     ...(state.endedAt === undefined ? {} : { endedAt: state.endedAt }),
     ...(state.stopReason === undefined ? {} : { stopReason: state.stopReason }),
     agentsStarted: state.members.size,
@@ -1493,6 +1557,7 @@ interface WorkflowCandidates {
 async function workflowCandidates(
   persistence: SessionPersistenceLike,
   sessionId?: string,
+  includeTimeline = false,
 ): Promise<WorkflowCandidates> {
   const ids = sessionId === undefined
     ? (await persistence.list()).map(header => header.id)
@@ -1501,7 +1566,7 @@ async function workflowCandidates(
   const issues: WorkflowSessionIssue[] = []
   for (const id of ids) {
     const inspected = await persistence.inspect(id)
-    const projection = projectWorkflowSession(inspected.meta.id, inspected.events)
+    const projection = foldWorkflowSession(inspected.meta.id, inspected.events, includeTimeline)
     states.push(...projection.runs)
     issues.push(...projection.issues)
   }
@@ -1512,7 +1577,7 @@ async function workflowCandidates(
 export async function runWorkflowList(invocation: Extract<DshInvocation, { mode: 'workflow-list' }>): Promise<number> {
   try {
     const workflows = await withPersistence(invocation.profile, async (persistence) => {
-      const projection = await workflowCandidates(persistence)
+      const projection = await workflowCandidates(persistence, undefined, false)
       return {
         workflows: projection.states
           .map(workflowSummary)
@@ -1536,8 +1601,7 @@ export async function runWorkflowList(invocation: Extract<DshInvocation, { mode:
       process.stdout.write(`dsh workflow list — profile ${invocation.profile}\n`)
       if (workflows.workflows.length === 0) process.stdout.write('no durable workflow records found\n')
       for (const workflow of workflows.workflows) {
-        const state = workflow.stopReason ?? 'running'
-        process.stdout.write(`${state.padEnd(9)} ${workflow.id}  ${workflow.name}  session=${workflow.session}\n`)
+        process.stdout.write(`${workflow.status.padEnd(9)} ${workflow.id}  ${workflow.name}  session=${workflow.session}\n`)
       }
       if (workflows.issues.length > 0) {
         for (const issue of workflows.issues) process.stdout.write(`issue: session=${issue.session} seq=${issue.seq} ${issue.detail}\n`)
@@ -1556,7 +1620,7 @@ async function findWorkflow(
   runId: string,
   sessionId?: string,
 ): Promise<{ state: WorkflowRunState; issues: WorkflowSessionIssue[] }> {
-  const projection = await workflowCandidates(persistence, sessionId)
+  const projection = await workflowCandidates(persistence, sessionId, true)
   const matches = projection.states.filter(candidate => candidate.id === runId)
   if (matches.length === 0) throw new Error(`workflow run ${JSON.stringify(runId)} was not found in the selected durable sessions`)
   if (matches.length > 1) throw new Error(`workflow run ${JSON.stringify(runId)} appears in more than one session; pass --session to select one`)
@@ -1582,8 +1646,9 @@ export async function runWorkflowInspect(invocation: Extract<DshInvocation, { mo
     if (invocation.json) {
       process.stdout.write(`${JSON.stringify(report)}\n`)
     } else {
+      const workflow = workflowSummary(state)
       process.stdout.write(`dsh workflow inspect ${JSON.stringify(invocation.run)} — session ${state.session}\n`)
-      process.stdout.write(`name: ${state.name}; status: ${state.stopReason ?? 'running'}\n`)
+      process.stdout.write(`name: ${state.name}; status: ${workflow.status}\n`)
       for (const event of state.events) process.stdout.write(`${String(event.seq).padStart(6)}  ${new Date(event.time).toISOString()}  ${event.type}\n`)
       process.stdout.write('note: inspection reads durable tool-workflow records and does not resume or run them\n')
     }

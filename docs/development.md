@@ -98,7 +98,7 @@ DEEPSEEK_API_KEY=sk-...
 DEEPSEEK_BASE_URL=https://... # optional
 ```
 
-`DEEPSEEK_BASE_URL` is optional and defaults to the public API. Never commit real credentials. The real-API e2e suites self-skip when `DEEPSEEK_API_KEY` is not set.
+`DEEPSEEK_BASE_URL` is optional and defaults to the public API. Never commit real credentials. The e2e configurations remove `DEEPSEEK_API_KEY` before test discovery unless the key is non-blank, contains no whitespace, and the explicit paid-test opt-in `DSH_REAL_PROVIDER_TESTS=1` is set. This guard also applies to child processes launched by those suites.
 
 ### Git integrations
 

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/engineering/production-boundary/07-long-run-reliability.md
+07-long-run-reliability.md: d8d4b9caafc3f11175ae83dbfd886d83c8f50f19
+07-long-run-reliability.zh.md: b89ba63cbd7531fd65f9ba7cc1d62ada07933301

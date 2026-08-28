@@ -122,11 +122,16 @@ export function parseExtensionSecurity(value: unknown, expectedScope?: Extension
   if (expectedScope !== undefined && scope !== expectedScope) {
     throw new Error(`security.integrity.scope must be ${JSON.stringify(expectedScope)}`)
   }
+  const trust = literal(object.trust, TRUST_VALUES, 'security.trust')
+  const isolation = literal(object.isolation, ISOLATION_VALUES, 'security.isolation')
+  if (trust === 'untrusted' && isolation === 'in-process') {
+    throw new Error('security.untrusted executable extensions require process or data-only isolation')
+  }
   return {
     schema: 1,
     integrity: { algorithm, scope },
-    trust: literal(object.trust, TRUST_VALUES, 'security.trust'),
-    isolation: literal(object.isolation, ISOLATION_VALUES, 'security.isolation'),
+    trust,
+    isolation,
     capabilities: uniqueLiterals(object.capabilities, CAPABILITY_VALUES, 'security.capabilities'),
     permissions: uniqueLiterals(object.permissions, PERMISSION_VALUES, 'security.permissions'),
     conflicts: uniqueStrings(object.conflicts, 'security.conflicts', false),

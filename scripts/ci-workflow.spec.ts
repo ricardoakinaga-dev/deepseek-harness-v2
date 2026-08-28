@@ -236,6 +236,32 @@ describe('CI workflow', () => {
 })
 
 describe('DeepSeek e2e workflow', () => {
+  it('requires the API key and explicit real-provider opt-in before live tests', () => {
+    const workflow = loadWorkflow('.github/workflows/e2e.yml')
+    const e2e = workflowJob(workflow, 'e2e')
+    if (!Array.isArray(e2e.steps)) throw new TypeError('DeepSeek e2e workflow must define steps')
+
+    const steps = e2e.steps.filter(isRecord)
+    const preflight = steps.find(step => step.name === 'Preflight (require DeepSeek qualification)')
+    const tests = steps.find(step => step.name === 'E2E tests (real DeepSeek API)')
+
+    expect(preflight).toMatchObject({
+      env: {
+        DEEPSEEK_API_KEY: '${{ secrets.DEEPSEEK_API_KEY_EXTERNAL }}',
+        DSH_REAL_PROVIDER_TESTS: '1',
+      },
+    })
+    expect(preflight?.run).toContain('if [ -z "${DEEPSEEK_API_KEY:-}" ] || [[ "${DEEPSEEK_API_KEY}" =~ [[:space:]] ]]; then')
+    expect(preflight?.run).toContain("[ \"${DSH_REAL_PROVIDER_TESTS:-}\" != '1' ]")
+    expect(preflight?.run).not.toMatch(/echo[^\n]*DEEPSEEK_API_KEY=/u)
+    expect(tests).toMatchObject({
+      env: {
+        DEEPSEEK_API_KEY: '${{ secrets.DEEPSEEK_API_KEY_EXTERNAL }}',
+        DSH_REAL_PROVIDER_TESTS: '1',
+      },
+    })
+  })
+
   it('prepares bubblewrap from the pinned payload without a package transaction', () => {
     const workflow = loadWorkflow('.github/workflows/e2e.yml')
     const e2e = workflowJob(workflow, 'e2e')

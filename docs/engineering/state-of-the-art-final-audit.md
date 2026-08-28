@@ -6,13 +6,13 @@ This document is the current evidence ledger for the State-of-the-Art program. I
 
 ## Executive summary
 
-The program delivers a verified Linux x64 MVP foundation for agentic operation: composed Cordis capabilities, guarded operational CLI paths, page-bound approval, loopback and identity-bound export, public-destination Web policy, deadline-bounded ownership release with safe-settlement semantics, durable deletion with a cross-process JSONL mutation fence, keyless persistence and real-AgentLoop soaks, benchmark evidence, and executable release records.
+The program delivers a verified Linux x64 MVP foundation for agentic operation: composed Cordis capabilities, guarded operational CLI paths, page-bound approval, loopback and identity-bound export, public-destination Web policy, deadline-bounded ownership release with safe-settlement semantics, durable deletion with a cross-process JSONL mutation fence, keyless persistence and real-AgentLoop soaks, benchmark evidence, executable release records, fail-closed admission for untrusted in-process extensions, honest interrupted workflow projection, reduced workflow-list timeline retention, explicit real-provider opt-in, Web entry budgets, and a checksum-bound production-boundary baseline plus readiness companion.
 
-The evidence does not support an RC or production claim. Real provider traffic, Windows and macOS runs, OS-level plugin isolation, long-running model-backed workflows, retention policy, separate-OS-process race evidence, release signing, and full operational lifecycle control remain unavailable or incomplete.
+The evidence does not support an RC or production claim. Real provider traffic, Windows and macOS runs, OS-level plugin isolation, long-running model-backed workflows, retention policy, separate-OS-process race evidence, release signing, and full operational lifecycle control remain unavailable or incomplete. Five curated current-state knowledge summaries and a bounded active Agent Note query improve discovery without creating a second note index or authority. The Phase 3 production-boundary final audit records the owner, contract, evidence, limitation, and smallest extension for each workstream.
 
 ## Readiness decision
 
-Current classification: `MVP`. The implemented slices are suitable for continued pre-release engineering, but this audit does not claim `Release Candidate`, `Production Candidate`, or `Production Ready`. Provider credentials, non-Linux platform runs, cryptographic release signing, and stronger isolation evidence remain unavailable or incomplete.
+Current classification: `MVP`. The implemented slices are suitable for continued pre-release engineering, but this audit does not claim `Release Candidate`, `Production Candidate`, or `Production Ready`. Provider credentials, non-Linux platform runs, cryptographic release signing, and stronger isolation evidence remain unavailable or incomplete. The machine-readable production-boundary baseline and readiness companion record every workstream, but their validation does not execute the commands named in the record.
 
 | Category | Status | Direct evidence | Remaining limit |
 | --- | --- | --- | --- |
@@ -36,7 +36,7 @@ The extension runner now requires an approval capability bound to its WebSocket 
 
 Session export is loopback-only on the actual HTTP carrier, requires the requested agent identity, and resolves the canonical Agent/Session relationship before any raw or safe log read. Raw export remains an explicit format with acknowledgement rather than the default. Public HTTP fetch validates schemes, credentials, literal addresses, DNS answers, redirects, and special-use IPv4/IPv6 ranges, including mapped and compatible forms.
 
-Telemetry scrubs common credential forms before the outbound copy reaches an extension waterfall. The canonical session log retains model-visible data needed for replay; export and telemetry projections apply their own policy. The security model explicitly does not treat worker threads, Cordis realms, or `node:vm` as hostile-code containment.
+Telemetry scrubs common credential forms before the outbound copy reaches an extension waterfall. The canonical session log retains model-visible data needed for replay; export and telemetry projections apply their own policy. The extension manifest parser now rejects `trust: untrusted` with `isolation: in-process`, while the security model explicitly does not treat worker threads, Cordis realms, or `node:vm` as hostile-code containment.
 
 ## Reliability and lifecycle
 
@@ -56,7 +56,7 @@ The local skill registry supports discovery, inspection, validation, and checked
 
 ## Workflows
 
-Durable workflow records can be listed, inspected, and validated from session logs; unowned malformed records are reported as session-level issues rather than being discarded or attached to every run. A live workflow driver, durable retry/resume, and complete CLI lifecycle are not implemented, so the audit records workflow evidence as bounded inspection rather than execution readiness.
+Durable workflow records can be listed, inspected, and validated from session logs; unowned malformed records are reported as session-level issues rather than being discarded or attached to every run. The CLI reports an open run as `running` only while its owning turn remains open and reports a prefix whose owner closes without a terminal event as `interrupted`; inspection does not append repair events or resume work. Workflow list folds retain summaries and issues without copying lifecycle timelines, while inspect retains the selected timeline. The persistence `inspect()` call still materializes the complete session event array, so the list optimization removes projection retention but does not provide a memory-bounded physical scan. A live workflow driver, durable retry/resume, and complete CLI lifecycle are not implemented, so the audit records workflow evidence as read-only inspection rather than execution readiness.
 
 ## Sessions
 
@@ -64,13 +64,13 @@ Safe, diagnostic, and acknowledged raw session export paths are distinct. Sessio
 
 ## Provider and cross-platform evidence
 
-The keyless provider lane is green only for provider-independent assembly and replay. Live DeepSeek validation is unavailable because this run deliberately used no credential. The Web tests cover private-network refusal, redirect revalidation, size/time limits, content decoding, and local fixtures with an explicit private-network test configuration.
+The keyless provider lane is green only for provider-independent assembly and replay. Live DeepSeek validation is unavailable because this run deliberately used no credential. The E2E and Web configurations remove provider credentials unless the explicit `DSH_REAL_PROVIDER_TESTS=1` flag and a non-blank whitespace-free key are present. The Web tests cover private-network refusal, redirect revalidation, size/time limits, content decoding, and local fixtures with an explicit private-network test configuration.
 
 The TypeScript and Python SDK surfaces remain separate projections of the loop and no SDK contract change was introduced by this program. Linux x64 is the only platform executed for this audit; Windows, macOS, native ACL, and platform-specific provider behavior are not inferred.
 
 ## Web
 
-The Web capability rejects private and special-use destinations, validates DNS answers and redirects, enforces response size and timing limits, and handles content decoding and cancellation. The focused suite uses deterministic local fixtures; no external Web or provider traffic is part of this evidence.
+The Web capability rejects private and special-use destinations, validates DNS answers and redirects, enforces response size and timing limits, and handles content decoding and cancellation. The focused suite uses deterministic local fixtures; no external Web or provider traffic is part of this evidence. `quality:web-assets` inventories the built output and applies raw, gzip, and Brotli budgets to the initial JavaScript and CSS entries; the current run reports 114 assets and passing configured budgets.
 
 ## SDK
 
@@ -88,7 +88,7 @@ Full model-backed agent-loop latency, workflow scheduler behavior, browser-bundl
 
 ## Supply-chain and release
 
-Release evidence now executes the declared check commands before writing its manifest, rejects a dirty checkout including untracked files, and verifies artifact bytes and hashes. Release workflows also generate CycloneDX 1.5 SBOM and commit-bound provenance records. Those records are integrity evidence, not signatures or a complete supply-chain attestation.
+Release evidence now executes the declared check commands before writing its manifest, rejects a dirty checkout including untracked files, and verifies artifact bytes and hashes. Release workflows also generate CycloneDX 1.5 SBOM and commit-bound provenance records. The Phase 3 baseline and State-of-the-Art ledger add commit, worktree, host, document, evidence-file, and artifact freshness checks. Those records are integrity evidence, not signatures or a complete supply-chain attestation.
 
 The final State-of-the-Art input enumerates every publishable file in the CLI `lib/*.js`, the trajectory package's declared runtime and TypeScript declaration files, and the Web application's `dist/` output excluding source maps excluded by its package manifest. The writer hashes that explicit inventory into the evidence record.
 
@@ -127,10 +127,10 @@ The provider and cross-platform categories are recorded as `unavailable`, not as
 
 Before this program, the requested reconnaissance and readiness records were absent, the operational CLI had no coherent session/agent/workflow reporting surface, job teardown could remain pending indefinitely, session deletion had no durable coordinator contract, Web export and dynamic approval lacked complete carrier-bound checks, and release evidence did not execute its declared checks.
 
-After the implemented slices, the repository has thirteen paired current-state documents, executable machine-readable readiness checks, guarded operational commands, bounded teardown and deletion contracts, page-bound dynamic approval, loopback and identity-bound session export, public-destination Web policy, keyless soak and benchmark artifacts, commit-bound release evidence, and refreshed generated catalogs and notices. Unsupported capabilities are reported as refusals rather than simulated success.
+After the implemented slices, the repository has thirteen Phase-0 documents, eleven Phase 3 boundary documents, a Phase 3 final audit, five curated current-state knowledge documents, executable machine-readable readiness checks, guarded operational commands, bounded teardown and deletion contracts, page-bound dynamic approval, loopback and identity-bound session export, public-destination Web policy, keyless soak and benchmark artifacts, commit-bound release evidence, honest workflow interruption status, workflow-list projection without retained normalized timelines, explicit real-provider opt-in, and refreshed generated catalogs and notices. Unsupported capabilities are reported as refusals rather than simulated success.
 
 ## Final limitations
 
-This audit is a high-confidence Linux pre-release assessment, not a universal production certification. The remaining limitations are material: cooperative rather than OS-level plugin isolation, same-origin page races before approval ownership, cross-process lock tests that do not use separate OS processes, no retention policy, no generic live resume/fork/workflow driver, unavailable provider and non-Linux evidence, allocation-heavy benchmark observations without a historical baseline, unsigned release provenance, and MPA output ownership that refuses legacy or externally modified files rather than guessing their origin.
+This audit is a high-confidence Linux pre-release assessment, not a universal production certification. The remaining limitations are material: cooperative rather than OS-level plugin isolation, same-origin page races before approval ownership, cross-process lock tests that do not use separate OS processes, no retention policy, no generic live resume/fork/workflow driver, unavailable provider and non-Linux evidence, allocation-heavy benchmark observations without a historical baseline, workflow list reads whose underlying persistence inspection still materializes a full session log, unsigned release provenance, a baseline validator that checks checksum-bound generated evidence markers but does not execute or independently attest its command records, and MPA output ownership that refuses legacy or externally modified files rather than guessing their origin.
 
 The readiness pair must be regenerated whenever any non-ignored source, documentation, or control-plane file changes. The checker rejects stale hashes, missing bilingual documents, missing category evidence, and `Production Ready` claims with non-proven categories. It validates the supplied record and its digests; it does not execute the named commands or provide independent attestation, and it does not semantically compare this prose with the JSON input.

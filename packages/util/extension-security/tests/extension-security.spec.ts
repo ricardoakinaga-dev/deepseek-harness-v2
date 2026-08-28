@@ -93,6 +93,14 @@ describe('extension security metadata', () => {
     expect(() => parseExtensionSecurity({ ...manifest, integrity: { algorithm: 'sha256', scope: 'skill-directory' } }, 'package-tree')).toThrow('scope')
     expect(() => parseExtensionSecurity({ ...manifest, trust: 'other' })).toThrow('trust')
     expect(() => parseExtensionSecurity({ ...manifest, isolation: 'thread' })).toThrow('isolation')
+    expect(() => parseExtensionSecurity({ ...manifest, trust: 'untrusted' })).toThrow('require process or data-only isolation')
+    expect(parseExtensionSecurity({
+      ...manifest,
+      trust: 'untrusted',
+      isolation: 'data-only',
+      capabilities: ['instructions'],
+      permissions: [],
+    })).toMatchObject({ trust: 'untrusted', isolation: 'data-only' })
     expect(() => parseExtensionSecurity({ ...manifest, capabilities: ['tool', 'tool'] })).toThrow('duplicates')
     expect(() => parseExtensionSecurity({ ...manifest, capabilities: ['unknown'] })).toThrow('capabilities')
     expect(() => parseExtensionSecurity({ ...manifest, permissions: 'network.connect' })).toThrow('permissions')

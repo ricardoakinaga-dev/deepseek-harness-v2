@@ -2,7 +2,7 @@
 
 English | [中文](plugin-extensions.zh.md)
 
-The harness treats plugin and skill metadata as an admission decision, not as a sandbox. A loaded in-process plugin can still call whatever the host process can call, so only trusted code belongs in an in-process bundle.
+The harness treats plugin and skill metadata as an admission decision, not as a sandbox. A loaded in-process plugin can still call whatever the host process can call, so only trusted code belongs in an in-process bundle; the manifest parser rejects `untrusted` executable extensions that request `in-process` isolation.
 
 ## Bundle metadata
 

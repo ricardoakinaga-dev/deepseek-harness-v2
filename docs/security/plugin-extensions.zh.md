@@ -2,7 +2,7 @@
 
 [English](plugin-extensions.md) | 中文
 
-Harness 将插件和 skill 元数据视为准入决策，而不是沙箱。已加载的 in-process 插件仍然可以调用宿主进程能够调用的内容，因此只有受信代码才应进入 in-process bundle。
+Harness 将插件和 skill 元数据视为准入决策，而不是沙箱。已加载的 in-process 插件仍然可以调用宿主进程能够调用的内容，因此只有受信代码才应进入 in-process bundle；manifest parser 会拒绝请求 `in-process` 隔离的不受信可执行扩展。
 
 ## Bundle 元数据
 

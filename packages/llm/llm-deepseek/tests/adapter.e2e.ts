@@ -24,14 +24,16 @@ import { assemble, type AssembledResult } from './assemble.ts'
 /**
  * Real-API e2e for the direct-fetch adapter: V4 Flash + V4 Pro across
  * thinking modes and all official effort levels. The suite skips entirely
- * without $DEEPSEEK_API_KEY; the pre-release vision smoke additionally
- * requires $DEEPSEEK_VISION_E2E=1 (see vitest.e2e.config.ts).
+ * unless both $DEEPSEEK_API_KEY and $DSH_REAL_PROVIDER_TESTS=1 are set; the
+ * pre-release vision smoke additionally requires $DEEPSEEK_VISION_E2E=1 (see
+ * vitest.e2e.config.ts).
  */
 
 const FLASH = 'deepseek-v4-flash'
 const PRO = 'deepseek-v4-pro'
 const VISION = 'deepseek-v4-flash-vision-exp'
 const VISION_E2E_ENABLED = process.env.DEEPSEEK_VISION_E2E === '1'
+const REAL_PROVIDER_TESTS_ENABLED = process.env.DSH_REAL_PROVIDER_TESTS === '1'
 const TEST_PNG = Uint8Array.from(readFileSync(
   new URL('../../llm-pi-ai/tests/fixtures/qr-code.png', import.meta.url),
 ))
@@ -134,7 +136,9 @@ const weatherTool: ToolSchema = {
   },
 }
 
-describe.skipIf(!process.env.DEEPSEEK_API_KEY)('llm-deepseek e2e (real API)', () => {
+describe.skipIf(
+  !process.env.DEEPSEEK_API_KEY?.trim() || !REAL_PROVIDER_TESTS_ENABLED,
+)('llm-deepseek e2e (real API)', () => {
   it.skipIf(!VISION_E2E_ENABLED)('uses the built-in official route to upload, reference, and delete one image', async () => {
     const key = process.env.DEEPSEEK_API_KEY
     if (key === undefined) throw new Error('e2e ran without DEEPSEEK_API_KEY')

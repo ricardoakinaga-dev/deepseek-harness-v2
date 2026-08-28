@@ -24,6 +24,7 @@ import {
   runSessionTimeline,
   runSessionVerify,
   runVersion,
+  projectWorkflowSession,
   runWorkflowInspect,
   runWorkflowList,
   runWorkflowValidate,
@@ -75,6 +76,50 @@ function seedSession(homeDir: string, id: string): void {
     '',
   ].join('\n'))
 }
+
+/** Seed a durable workflow prefix whose owning turn is still open on disk. */
+function seedIncompleteWorkflowSession(homeDir: string, id: string): void {
+  const sessionDir = join(homeDir, 'sessions', '_no-cwd', id)
+  mkdirSync(sessionDir, { recursive: true })
+  const events = [
+    { type: 'turn/start', seq: 0, time: 2000, data: { turn: 1 } },
+    { type: 'step/start', seq: 1, time: 2001, data: { turn: 1, step: 1 } },
+    { type: 'tool-workflow/run-start', seq: 2, time: 2002, data: { runId: 'run-incomplete', name: 'batch' } },
+    {
+      type: 'tool-workflow/agent-start',
+      seq: 3,
+      time: 2003,
+      data: { runId: 'run-incomplete', seq: 1, label: 'one', childId: 'child-1' },
+    },
+  ]
+  writeFileSync(join(sessionDir, 'session.jsonl'), [
+    JSON.stringify({ type: 'session', version: 0, id, createdAt: 2000, delegationDepth: 0 }),
+    ...events.map(event => JSON.stringify(event)),
+    '',
+  ].join('\n'))
+}
+
+describe('workflow projection', () => {
+  it('reports an open in-process workflow as running', () => {
+    const events = [
+      { type: 'turn/start', seq: 0, time: 1000, data: { turn: 1 } },
+      { type: 'step/start', seq: 1, time: 1001, data: { turn: 1, step: 1 } },
+      { type: 'tool-workflow/run-start', seq: 2, time: 1002, data: { runId: 'run-live', name: 'batch' } },
+      {
+        type: 'tool-workflow/agent-start',
+        seq: 3,
+        time: 1003,
+        data: { runId: 'run-live', seq: 1, label: 'one', childId: 'child-1' },
+      },
+    ]
+
+    expect(projectWorkflowSession('session-live', events).workflows).toMatchObject([{
+      id: 'run-live',
+      status: 'running',
+      agentsOpen: 1,
+    }])
+  })
+})
 
 describe('profile operational commands', () => {
   it('discovers only existing profile directories without initializing them', () => {
@@ -472,13 +517,13 @@ describe('session operational commands', () => {
     output.length = 0
     expect(await runWorkflowList({ mode: 'workflow-list', profile: 'storage', json: true })).toBe(0)
     expect(JSON.parse(output.join(''))).toMatchObject({
-      workflows: [{ id: 'run-1', session: 'session-1', name: 'batch', agentsCompleted: 1, agentsOpen: 0, stopReason: 'completed' }],
+      workflows: [{ id: 'run-1', session: 'session-1', name: 'batch', agentsCompleted: 1, agentsOpen: 0, status: 'completed', stopReason: 'completed' }],
     })
 
     output.length = 0
     expect(await runWorkflowInspect({ mode: 'workflow-inspect', profile: 'storage', run: 'run-1', json: true })).toBe(0)
-    const inspection = JSON.parse(output.join('')) as { workflow: { id: string }; events: { type: string }[] }
-    expect(inspection.workflow.id).toBe('run-1')
+    const inspection = JSON.parse(output.join('')) as { workflow: { id: string; status: string }; events: { type: string }[] }
+    expect(inspection.workflow).toMatchObject({ id: 'run-1', status: 'completed' })
     expect(inspection.events[0]?.type).toBe('tool-workflow/run-start')
 
     output.length = 0
@@ -501,6 +546,42 @@ describe('session operational commands', () => {
     output.length = 0
     expect(await runSessionList({ mode: 'session-list', profile: 'storage', json: true })).toBe(0)
     expect(JSON.parse(output.join(''))).toMatchObject({ sessions: [{ id: 'session-1' }] })
+  })
+
+  it('reports an incomplete workflow as interrupted after durable restart repair', async () => {
+    const homeDir = home()
+    const profileDir = profile(homeDir, 'storage', JSON.stringify({
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
+    }))
+    writeFileSync(join(profileDir, 'cordis.patch.yml'), [
+      '- id: session-persistence-jsonl',
+      '  config:',
+      "    root: !!js dshHomePath('sessions')",
+      '    compression: none',
+      '',
+    ].join('\n'))
+    seedIncompleteWorkflowSession(homeDir, 'session-incomplete')
+    const output: string[] = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      output.push(String(chunk))
+      return true
+    })
+
+    expect(await runWorkflowList({ mode: 'workflow-list', profile: 'storage', json: true })).toBe(0)
+    expect(JSON.parse(output.join(''))).toMatchObject({
+      workflows: [{
+        id: 'run-incomplete',
+        session: 'session-incomplete',
+        status: 'interrupted',
+        agentsOpen: 1,
+      }],
+    })
+
+    output.length = 0
+    expect(await runWorkflowInspect({ mode: 'workflow-inspect', profile: 'storage', run: 'run-incomplete', json: true })).toBe(0)
+    expect(JSON.parse(output.join(''))).toMatchObject({
+      workflow: { id: 'run-incomplete', status: 'interrupted', agentsOpen: 1 },
+    })
   })
 
   it('lists durable workflows from existing session records and fails clearly for unknown runs', async () => {
@@ -578,7 +659,7 @@ describe('session operational commands', () => {
       workflows: { id: string }[]
       issues: { session: string; seq: number; detail: string }[]
     }
-    expect(listing.workflows).toEqual([{ id: 'run-1', session: 'session-1', name: 'batch', startedAt: 1001, endedAt: 1004, stopReason: 'completed', agentsStarted: 1, agentsCompleted: 1, agentsFailed: 0, agentsCancelled: 0, agentsOpen: 0 }])
+    expect(listing.workflows).toEqual([{ id: 'run-1', session: 'session-1', name: 'batch', startedAt: 1001, endedAt: 1004, status: 'completed', stopReason: 'completed', agentsStarted: 1, agentsCompleted: 1, agentsFailed: 0, agentsCancelled: 0, agentsOpen: 0 }])
     expect(listing.issues).toEqual([{
       session: 'session-1',
       seq: 6,

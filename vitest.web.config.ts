@@ -1,17 +1,20 @@
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { defineConfig } from 'vitest/config'
+import { enforceRealProviderOptIn } from './scripts/real-provider-opt-in.ts'
 import { standardDecoratorPlugin, vitestExecArgv } from './vitest.shared.ts'
 
 // Web browser lane: real host entry points, built-client interaction snapshots,
 // and replayed keyless e2e scenarios outside the unit/e2e includes. Linux PR CI
 // pins DSH_SNAPSHOT=replay and compares committed goldens; record/refresh remain
-// explicit local workflows. Real-model cases self-skip without DEEPSEEK_API_KEY.
+// explicit local workflows. The config removes provider credentials unless the
+// explicit paid-test opt-in is exact.
 try {
   // Node >= 21.7 native; throws when the file does not exist.
   process.loadEnvFile(new URL('.env', import.meta.url).pathname)
 } catch {
   // No .env — fine, the environment may already carry the variables.
 }
+enforceRealProviderOptIn()
 
 export default defineConfig({
   // Same resolution note as vitest.config.ts: the tsconfig.base.json paths

@@ -1,6 +1,7 @@
 import { availableParallelism } from 'node:os'
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { defineConfig } from 'vitest/config'
+import { enforceRealProviderOptIn } from './scripts/real-provider-opt-in.ts'
 import { standardDecoratorPlugin, vitestExecArgv } from './vitest.shared.ts'
 
 const DEFAULT_SNAPSHOT_MAX_CONCURRENCY = 5
@@ -24,8 +25,8 @@ const snapshotMaxConcurrency = positiveIntFromEnv(
 // Replay is the keyless default: boot real subprocess paths from recorded model responses and diff
 // assembled requests, normalized protocol or transcript output, and persisted-log expected outputs.
 // `record` calls the real API and updates fixtures and expected outputs; `refresh` replays committed scripts
-// and updates current expected outputs. Replay/refresh never load `.env`; only record reads a key from the
-// environment or root `.env`.
+// and updates current expected outputs. Only record loads `.env`, and the shared opt-in guard below removes
+// the provider key unless the operator also sets DSH_REAL_PROVIDER_TESTS=1.
 if (process.env.DSH_SNAPSHOT === 'record') {
   try {
     process.loadEnvFile(new URL('.env', import.meta.url).pathname)
@@ -35,6 +36,7 @@ if (process.env.DSH_SNAPSHOT === 'record') {
     if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') throw error
   }
 }
+enforceRealProviderOptIn()
 
 export default defineConfig({
   // Same resolution note as vitest.config.ts: bare workspace names resolve

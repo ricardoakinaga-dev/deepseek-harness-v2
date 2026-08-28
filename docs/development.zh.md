@@ -102,7 +102,7 @@ DEEPSEEK_API_KEY=sk-...
 DEEPSEEK_BASE_URL=https://... # optional
 ```
 
-`DEEPSEEK_BASE_URL` 可选，默认为公开 API。请勿提交真实凭证。未设置 `DEEPSEEK_API_KEY` 时，真实 API 的 e2e 套件会自动跳过。
+`DEEPSEEK_BASE_URL` 可选，默认为公开 API。请勿提交真实凭证。e2e 配置会在测试发现前移除 `DEEPSEEK_API_KEY`，只有当 key 非空白、不含空白字符且明确设置付费测试 opt-in `DSH_REAL_PROVIDER_TESTS=1` 时才会保留它；该守卫也适用于这些套件启动的子进程。
 
 ### Git 集成
 

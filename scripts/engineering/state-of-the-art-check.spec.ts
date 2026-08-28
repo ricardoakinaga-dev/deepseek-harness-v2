@@ -91,7 +91,7 @@ describe('state-of-the-art evidence gate', () => {
       now: timestamp,
     })
 
-    expect(result.evidence.artifacts).toHaveLength(42)
+    expect(result.evidence.artifacts).toHaveLength(93)
     expect(result.readiness.classification).toBe('MVP')
     const report = await checkStateOfArt({ repoRoot, artifactRoot: root })
     expect(report.status).toBe('valid')

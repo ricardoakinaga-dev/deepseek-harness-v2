@@ -1,17 +1,20 @@
 import tsconfigPaths from 'vite-tsconfig-paths'
 import { defineConfig } from 'vitest/config'
+import { enforceRealProviderOptIn } from './scripts/real-provider-opt-in.ts'
 import { standardDecoratorPlugin, vitestExecArgv } from './vitest.shared.ts'
 
 // Real-API suite, separate because it spends tokens. Each test self-skips without
 // its provider credential for keyless CI; credentialed workflows preflight the
-// secrets they require. Values may come from the environment or gitignored root
-// `.env`, with provider-specific endpoint overrides where supported.
+// secrets they require. The config removes the credential unless the explicit
+// paid-test opt-in is exact. Values may come from the environment or gitignored
+// root `.env`, with provider-specific endpoint overrides where supported.
 try {
   // Node >= 21.7 native; throws when the file does not exist.
   process.loadEnvFile(new URL('.env', import.meta.url).pathname)
 } catch {
   // No .env — fine, the environment may already carry the variables.
 }
+enforceRealProviderOptIn()
 
 const DEFAULT_E2E_MAX_WORKERS = 4
 

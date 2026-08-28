@@ -4,7 +4,7 @@ English | [中文](README.zh.md)
 
 `@deepseek-ai/dsh-extension-security` validates the closed security metadata used by installable bundles and local skills, computes deterministic SHA-256 directory digests over published files (excluding package-manager `node_modules`), and checks profile integrity pins.
 
-The helpers validate declarations and admission policy; in-process JavaScript can still access any authority available to its host. `process` isolation is therefore metadata that the current bundle loader rejects until a real process provider exists.
+The helpers validate declarations and admission policy; in-process JavaScript can still access any authority available to its host. Untrusted executable extensions cannot declare `in-process`; `process` isolation is therefore metadata that the current bundle loader rejects until a real process provider exists.
 
 ## Model Experience
 

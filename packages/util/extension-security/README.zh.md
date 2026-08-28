@@ -4,7 +4,7 @@
 
 `@deepseek-ai/dsh-extension-security` 验证可安装 bundle 与本地 skill 使用的封闭安全元数据，针对发布文件（排除包管理器的 `node_modules`）计算确定性的 SHA-256 目录摘要，并检查 profile 的完整性 pin。
 
-这些辅助函数验证声明和准入策略；进程内 JavaScript 仍可访问宿主提供的权限。因此，在真正的进程 provider 可用前，当前 bundle loader 会拒绝声明 `process` 隔离的扩展。
+这些辅助函数验证声明和准入策略；进程内 JavaScript 仍可访问宿主提供的权限。不受信任的可执行扩展不能声明 `in-process`；因此，在真正的进程 provider 可用前，当前 bundle loader 仍会拒绝声明 `process` 隔离的扩展。
 
 ## Model Experience
 

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/engineering/production-boundary/06-workflow-and-session-lifecycle.md
+06-workflow-and-session-lifecycle.md: 250c8c3ac1c8de8b27950caa67b90fce911379ea
+06-workflow-and-session-lifecycle.zh.md: 3b1dc8611a1f33f76e6c8a74f0f8209f3054cef0

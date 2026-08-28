@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/engineering/state-of-the-art-final-audit.md
-state-of-the-art-final-audit.md: 4d725afda8d044326cd7ba517c93ed906b62ea15
-state-of-the-art-final-audit.zh.md: 318cf5eab77febbcd940e8c6063a784577e1fa13
+state-of-the-art-final-audit.md: 83d03e6ce45ef3115a8a22b3fa0b81b7d418b969
+state-of-the-art-final-audit.zh.md: ca5de405aff348df9eeadd7632266fc191d25eb1
