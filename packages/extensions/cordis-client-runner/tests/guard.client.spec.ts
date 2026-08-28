@@ -130,6 +130,11 @@ describe('facade surface', () => {
     expect(() => { bench.facade.slots = 1 }).toThrow(/dynamic ctx is read-only/)
   })
 
+  it.each(['credentials', 'session', 'fs', 'web', 'bash'])('denies an undeclared sensitive service through get(%j)', async (service) => {
+    const bench = await boot([])
+    expect(() => bench.facade.get(service)).toThrow(`sensitive service "${service}" is withheld`)
+  })
+
   it('denies a service value or return that is a cordis Context', async () => {
     const bench = await boot(['leaky'], {
       leaky: { escape: () => new Context(), later: () => Promise.resolve(new Context()), plain: 7 },

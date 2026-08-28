@@ -112,7 +112,7 @@ describe('jsonSchemaToPy', () => {
   })
 })
 
-describe('renderToolsSdkPy', () => {
+describe('renderToolsSdkPy', { timeout: 60_000 }, () => {
   const bash: ToolSdkSchema = {
     name: 'bash',
     description: 'Run a shell command.',

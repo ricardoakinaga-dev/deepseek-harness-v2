@@ -30,7 +30,7 @@ export const name = 'web-fetch-http'
 /** The web seam this provider registers into. */
 export const inject = ['web']
 
-/** Plugin config: the provider's transport and size limits plus its `User-Agent` (all defaulted). */
+/** Plugin config: transport limits, public-destination policy, and its `User-Agent` (all defaulted). */
 export interface Config {
   /** Maximum accepted request URL length. */
   maxUrlLength?: number
@@ -44,6 +44,11 @@ export interface Config {
   maxRedirects?: number
   /** `User-Agent` header sent on every request. */
   userAgent?: string
+  /**
+   * Allow loopback/private destinations. Keep disabled for public web access;
+   * this exists for explicitly isolated local fixtures and deployments.
+   */
+  allowPrivateNetworks?: boolean
 }
 
 export const Config: z<Config> = z.object({
@@ -53,6 +58,7 @@ export const Config: z<Config> = z.object({
   timeoutMs: z.number().default(30_000),
   maxRedirects: z.number().default(5),
   userAgent: z.string().default(DEFAULT_USER_AGENT),
+  allowPrivateNetworks: z.boolean().default(false),
 })
 
 /** Complete config after schemastery applies every field default. */
@@ -96,6 +102,7 @@ export function apply(ctx: Context, config: Config): void {
     timeoutMs: resolved.timeoutMs,
     maxRedirects: resolved.maxRedirects,
     userAgent: resolved.userAgent,
+    allowPrivateNetworks: resolved.allowPrivateNetworks,
   }
   ctx.web.registerFetchProvider(new HttpFetchProvider(limits))
 }

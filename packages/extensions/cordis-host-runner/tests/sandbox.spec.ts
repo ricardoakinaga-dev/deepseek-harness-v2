@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { CallId } from '@deepseek-ai/dsh-llm'
 import { sandboxDefineTool } from '../src/guard.ts'
-import { syntaxErrorContext } from '../src/sandbox.ts'
+import { createSandbox, evaluateHostCode, syntaxErrorContext } from '../src/sandbox.ts'
 import { AGENT_A, call, CONTENT_OUTPUT_CODE, mount, setup, text, running } from './helpers.ts'
 
 /**
@@ -49,6 +50,22 @@ describe('sandbox isolation and Node-API traps', () => {
       return { name: 'probe-' + typeof process + '-' + typeof Buffer, apply(ctx) {} }
     `)
     expect((globalThis as Record<string, unknown>).__cordis_runner_leak).toBeUndefined()
+  })
+
+  it('blocks code-generation escapes through VM and host-realm callables', async () => {
+    const sandbox = createSandbox('escape-probe')
+    for (const expression of [
+      '({}).constructor.constructor(\'return process\')()',
+      'globalThis.constructor.constructor(\'return process\')()',
+      'btoa.constructor(\'return process\')()',
+      'btoa.prototype.constructor.constructor(\'return process\')()',
+      'console.log.constructor(\'return process\')()',
+      'Object.getOwnPropertyDescriptor(console, \'log\').value.constructor(\'return process\')()',
+      'new TextEncoder().encode.constructor(\'return process\')()',
+    ]) {
+      await expect(evaluateHostCode(sandbox, `return ${expression}`, 'escape-probe', 100))
+        .rejects.toThrow(/Code generation from strings disallowed/)
+    }
   })
 
   it.each([
@@ -133,6 +150,40 @@ describe('sandbox isolation and Node-API traps', () => {
     // Symbol.hasInstance was added to them.
     expect(Object.getOwnPropertySymbols(Object)).not.toContain(Symbol.hasInstance)
     expect(Object.getOwnPropertySymbols(Array)).not.toContain(Symbol.hasInstance)
+  })
+
+  it('gives a dynamic tool only an agent identity, never the live Agent context', async () => {
+    const harness = await setup()
+    await mount(harness, `
+      return {
+        name: 'execution-view',
+        inject: ['tools'],
+        apply(ctx) {
+          harness.registerTool(ctx, harness.defineTool({
+            name: 'execution_view',
+            description: 'reports the safe execution view',
+            parameters: {},
+            ${CONTENT_OUTPUT_CODE}
+            async execute(_args, exec) {
+              return [{ type: 'text', text: JSON.stringify({
+                id: exec.agent?.id,
+                hasContext: exec.agent?.ctx !== undefined,
+                hasCancel: typeof exec.agent?.cancel === 'function',
+              }) }]
+            },
+          }))
+        },
+      }
+    `)
+    const result = await harness.ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: CallId('execution-view'),
+      name: 'execution_view',
+      arguments: {},
+      agent: AGENT_A,
+    })
+    expect(result.isError).toBe(false)
+    expect(JSON.parse(text(result))).toEqual({ id: 'S-a', hasContext: false, hasCancel: false })
   })
 
   it('honors the configured vmTimeoutMs for the synchronous portion', async () => {

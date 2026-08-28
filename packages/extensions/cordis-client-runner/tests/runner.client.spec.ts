@@ -353,7 +353,7 @@ describe('observation and disposal', () => {
   it('routes host.call through the invoke seam it was given', async () => {
     const bench = await boot()
     await bench.runner.load(half({ code: 'return { apply: () => host.call("ping", 1) }' }))
-    expect(bench.invoke).toHaveBeenCalledWith(PLUGIN, RUN, 'ping', 1)
+    expect(bench.invoke).toHaveBeenCalledWith(AGENT, PLUGIN, RUN, 'ping', 1)
   })
 })
 

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-08-27-stable-harness-timeout-diagnostics.md
+2026-08-27-stable-harness-timeout-diagnostics.md: 05b3d756ac6e7918922ef0a90de90fea790891d5
+2026-08-27-stable-harness-timeout-diagnostics.zh.md: 987573c9a8deef55cbc1031a313e624e60411f89

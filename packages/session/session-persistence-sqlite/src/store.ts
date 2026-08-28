@@ -198,6 +198,31 @@ export class SqliteStore implements PersistenceBackend<number> {
     }
   }
 
+  /**
+   * Delete a session row and its cascaded event rows in one SQLite transaction.
+   * Cancellation is checked before the delete and before commit; a cancelled
+   * transaction rolls back instead of leaving metadata and events split.
+   * @param id - persisted session id to delete.
+   * @param signal - optional cancellation before the transaction commits.
+   * @returns `true` when a session row existed, otherwise `false`.
+   */
+  async deleteStored(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted()
+    await this.open()
+    signal?.throwIfAborted()
+    this.db.exec(sql('begin-immediate'))
+    try {
+      validateSchemaForMutation(this.databaseConstructor, this.db, this.databasePath)
+      signal?.throwIfAborted()
+      const result = this.db.prepare(sql('delete-session')).run(id)
+      signal?.throwIfAborted()
+      this.db.exec(sql('commit'))
+      return Number(result.changes) === 1
+    } catch (error: unknown) {
+      this.rollback(error, 'delete')
+    }
+  }
+
   async commitRepair(
     meta: SessionHeader,
     tornMarker: number | undefined,

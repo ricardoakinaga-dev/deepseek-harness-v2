@@ -1,0 +1,55 @@
+{
+  "record_id": "SAT-000-VERIFIED",
+  "timestamp": "2026-08-27T13:06:20-03:00",
+  "gate_id": "VERIFIED",
+  "scope": "State-of-the-Art local implementation and evidence program",
+  "scope_ref": "SAT-000",
+  "version": 1,
+  "criteria": [
+    {
+      "id": "V-001-ACCEPTANCE-EVIDENCE",
+      "description": "Implemented slices have current acceptance evidence and an honest readiness classification.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": [".agent/verification.jsonl#VER-SAT-000-FINAL"],
+      "confidence": "HIGH",
+      "limitations": "The classification is MVP; unavailable provider and non-Linux evidence is not treated as a pass."
+    },
+    {
+      "id": "V-002-REGRESSION-RISK",
+      "description": "Risk-shaped regression, static, documentation, artifact, and runtime checks pass on the available host.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": [".agent/verification.jsonl#VER-SAT-000-FINAL"],
+      "confidence": "HIGH",
+      "limitations": "The evidence is host-specific and does not replace the unavailable Windows/macOS or live-provider lanes."
+    },
+    {
+      "id": "V-003-LIMITATIONS-AUTHORITY",
+      "description": "Residual limitations and the authority scope for this local pre-release work are explicit.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": [".agent/verification.jsonl#VER-SAT-000-FINAL", ".agent/authority.jsonl#AUTH-SAT-000-VERIFIED"],
+      "confidence": "HIGH",
+      "limitations": "The confirmation authorizes only repository-local implementation and verification, not production release or external service use."
+    }
+  ],
+  "evidence": [".agent/verification.jsonl#VER-SAT-000-FINAL", ".agent/authority.jsonl#AUTH-SAT-000-VERIFIED"],
+  "confidence": "HIGH",
+  "gaps": [],
+  "conditions": [],
+  "authority": {
+    "required": true,
+    "state": "CONFIRMED",
+    "actor": "requesting user",
+    "scope": "Local pre-release implementation and verification for SAT-000",
+    "decision": "Authorize local implementation and verification only",
+    "evidence_ref": ".agent/authority.jsonl#AUTH-SAT-000-VERIFIED",
+    "expires_or_revalidates": "Revalidate before any provider, platform, publication, or production-release action."
+  },
+  "residual_risk": "HIGH",
+  "decision": "PASS",
+  "next_action": "Regenerate the evidence ledger after any non-ignored worktree change; open a separate authorized task for unavailable provider/platform evidence.",
+  "revalidation_triggers": ["Any non-ignored source, documentation, control-plane, or artifact change", "Any request for provider traffic, external publication, or production release"],
+  "supersedes": null
+}

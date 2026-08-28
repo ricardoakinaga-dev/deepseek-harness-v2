@@ -7,6 +7,7 @@ export class EntryGroup {
   static readonly key = Symbol.for('cordis.group')
 
   public data: EntryOptions[] = []
+  private stopping = false
 
   constructor(public ctx: Context, public tree: EntryTree) {
     const entry = ctx.fiber.entry
@@ -18,6 +19,7 @@ export class EntryGroup {
   }
 
   async create(options: Omit<EntryOptions, 'id'>) {
+    if (this.stopping) throw new Error('cannot create a loader entry while its group is stopping')
     const id = this.tree.ensureId(options)
     const existing = this.tree.store[id]
     const entry: Entry = existing ?? (this.tree.store[id] = new Entry(this.ctx.loader))
@@ -57,6 +59,7 @@ export class EntryGroup {
   }
 
   async update(config: EntryOptions[]) {
+    if (this.stopping) return
     const oldConfig = this.data as EntryOptions[]
     const seen = new Set<string>()
     for (const options of config) {
@@ -72,7 +75,7 @@ export class EntryGroup {
       // Disposal owns termination: sibling starts can still be settling after
       // the containing tree has gone away, but their failures no longer
       // describe a live update to roll back.
-      if (this.ctx.fiber.uid === null) return
+      if (this.stopping || this.ctx.fiber.uid === null) return
       const failures = outcomes
         .filter((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected')
         .map(outcome => outcome.reason)
@@ -106,8 +109,17 @@ export class EntryGroup {
   }
 
   async stop() {
-    for (const options of this.data) {
-      await this.remove(options.id, true)
+    this.stopping = true
+    // A parent can unload while update() is still awaiting concurrent child
+    // starts. Those entries are in the tree store before the transaction
+    // commits `data`, so stopping only the committed list would orphan their
+    // fibers and any resources they registered.
+    for (;;) {
+      const entries = Object.values(this.tree.store).filter(entry => entry.parent === this)
+      if (entries.length === 0) return
+      for (const entry of entries) {
+        await this.remove(entry.options.id, true)
+      }
     }
   }
 }

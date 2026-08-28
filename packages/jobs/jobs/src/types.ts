@@ -78,8 +78,9 @@ export interface JobHooks {
   /**
    * Resolves after the producer releases its resources, not merely when work
    * finishes. Must not reject; the runtime converts a rejection to `failed`.
-   * If teardown cancellation throws, the runtime may force-fail only the
-   * registry record without claiming that the work stopped.
+   * If teardown cancellation throws or this promise remains pending past an
+   * implementation's configured teardown bound, the implementation may
+   * force-fail only the registry record without claiming that the work stopped.
    */
   done: Promise<JobOutcome>
   /**

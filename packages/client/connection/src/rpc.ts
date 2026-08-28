@@ -21,6 +21,18 @@ export type ConnectionRpcHandler = (
 /** Synchronous ownership test for one endpoint on a shared RPC channel. */
 export type ConnectionRpcEndpointMatcher = (endpoint: string) => boolean
 
+/**
+ * Whether one RPC endpoint requires the page-bound Host WebSocket.
+ * Connection owns this selection because only the physical carrier can bind a
+ * call to the socket that received its capability.
+ * @param channel - absolute logical channel.
+ * @param endpoint - channel-relative endpoint.
+ * @returns `true` when HTTP and unbound transports must refuse the call.
+ */
+export function requiresHostDownlinkRpc(channel: string, endpoint: string): boolean {
+  return channel === '/api' && endpoint.startsWith('dynamicCordisRunner/')
+}
+
 /** Host registry for logical RPC channels carried by the current transport. */
 export interface HostConnectionRpc {
   /**

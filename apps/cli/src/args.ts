@@ -10,12 +10,19 @@
  * `dsh --profile tui --resume abc` boots the tui profile with `--resume abc`,
  * and `dsh --profile web -h` prints the web app's help, not this one's.
  *
- * `web` is a hardcoded alias for `--profile web`; `plugin` manages a profile's
- * plugin dependencies by forwarding to pnpm.
+ * `web` is a hardcoded alias for `--profile web`; `plugin` exposes read-only
+ * inventory and a narrowly allowlisted, explicitly confirmed package-manager
+ * escape hatch. `doctor`, `status`, `health`,
+ * `version`, `profile`, `agent`, `workflow`, and `session` expose operational
+ * commands. Read-only and fail-closed modes never enter the profile launcher;
+ * the explicit agent run mode delegates to the existing headless runner only
+ * when its row is present.
  * @module @deepseek-ai/dsh/args
  */
 
+import { resolve } from 'node:path'
 import { Command, CommanderError } from 'commander'
+import { CLI_EXIT_CODES } from './exit-codes.ts'
 
 /** Boot a named profile and hand it the invocation's inner arguments. */
 interface ProfileInvocation {
@@ -36,16 +43,377 @@ interface DumpConfigInvocation {
   patches: string[]
 }
 
-/** Manage a profile's plugins: forward `args` to pnpm inside the profile directory. */
+/** Manage a profile's plugins through the guarded package-manager escape hatch. */
 interface PluginInvocation {
   mode: 'plugin'
   profile: string
-  /** Raw pnpm arguments, verbatim. */
+  /** Package-manager arguments after the parser's profile flags. The runner applies its allowlist. */
   args: string[]
 }
 
+/** Read-only plugin inventory operation. */
+interface PluginListInvocation {
+  mode: 'plugin-list'
+  profile: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Read-only inspection of one declared profile plugin. */
+interface PluginInspectInvocation {
+  mode: 'plugin-inspect'
+  profile: string
+  plugin: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Read-only validation of a profile's declared plugin graph. */
+interface PluginValidateInvocation {
+  mode: 'plugin-validate'
+  profile: string
+  plugin?: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Explicit fail-closed result for plugin lifecycle operations without a safe service. */
+interface PluginUnsupportedInvocation {
+  mode: 'plugin-unsupported'
+  profile: string
+  action: 'install' | 'enable' | 'disable'
+  /** Arguments are retained for an actionable refusal and never executed. */
+  args: string[]
+  /** Emit a stable machine-readable refusal instead of terminal prose. */
+  json: boolean
+}
+
+/** Inspect the local runtime and an optional profile without booting it. */
+interface DoctorInvocation {
+  mode: 'doctor'
+  /** Emit the same report as stable JSON instead of terminal prose. */
+  json: boolean
+  /** Treat diagnostic warnings as a nonzero result. */
+  strict: boolean
+  /** Optional profile to inspect without creating or healing it. */
+  profile?: string
+}
+
+/** Render boot-free runtime diagnostics under the status or health name. */
+interface StatusInvocation {
+  mode: 'status'
+  operation: 'status' | 'health'
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+  /** Treat diagnostic warnings as a nonzero result. */
+  strict: boolean
+  /** Optional profile to inspect without creating or healing it. */
+  profile?: string
+}
+
+/** Print the installed CLI version without loading a profile. */
+interface VersionInvocation {
+  mode: 'version'
+  /** Emit a stable machine-readable report instead of the short version line. */
+  json: boolean
+}
+
+/** Read-only local skill catalog operation. */
+interface SkillListInvocation {
+  mode: 'skill-list'
+  cwd: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Read one local skill through the existing skill registry. */
+interface SkillInspectInvocation {
+  mode: 'skill-inspect'
+  name: string
+  cwd: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Validate one or all local skills through the existing skill registry. */
+interface SkillValidateInvocation {
+  mode: 'skill-validate'
+  name?: string
+  cwd: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Create a local user skill scaffold without remote installation. */
+interface SkillCreateInvocation {
+  mode: 'skill-create'
+  name: string
+  description?: string
+  /** Do not write; report the validated plan. */
+  dryRun: boolean
+  /** Explicitly authorize the local write. */
+  yes: boolean
+  /** State that no interactive confirmation may be attempted. */
+  noInput: boolean
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Fail closed for skill lifecycle actions without a safe local service. */
+interface SkillUnsupportedInvocation {
+  mode: 'skill-unsupported'
+  action: 'install' | 'enable' | 'disable' | 'remove'
+  target?: string
+  /** Emit a stable machine-readable refusal instead of terminal prose. */
+  json: boolean
+}
+
+/** List profile directories without initializing or booting them. */
+interface ProfileListInvocation {
+  mode: 'profile-list'
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Inspect or validate one profile without initializing or booting it. */
+interface ProfileInspectInvocation {
+  mode: 'profile-inspect'
+  profile: string
+  /** `validate` gives the same read-only report an operator can gate on. */
+  operation: 'inspect' | 'validate'
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** List durable sessions through the selected profile's persistence service. */
+interface SessionListInvocation {
+  mode: 'session-list'
+  profile: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Inspect one durable session through the selected profile's persistence service. */
+interface SessionInspectInvocation {
+  mode: 'session-inspect'
+  profile: string
+  session: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Delete one durable session through the existing persistence service. */
+interface SessionDeleteInvocation {
+  mode: 'session-delete'
+  profile: string
+  session: string
+  /** Require an explicit non-interactive confirmation for deletion. */
+  yes: boolean
+  /** Validate that the session exists without deleting it. */
+  dryRun?: boolean
+  /** Refuse any future interactive confirmation attempt. */
+  noInput?: boolean
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Export one durable session's existing backend artifact. */
+interface SessionExportInvocation {
+  mode: 'session-export'
+  profile: string
+  session: string
+  /** Output mode; safe is the default and never includes event payloads. */
+  exportFormat?: 'safe' | 'diagnostic' | 'raw'
+  /** Explicit acknowledgement required before a raw transcript can be emitted. */
+  acknowledgeRaw?: boolean
+  /** Emit a stable machine-readable report instead of terminal text. */
+  json: boolean
+}
+
+/** Verify one durable session through the existing non-mutating inspector. */
+interface SessionVerifyInvocation {
+  mode: 'session-verify'
+  profile: string
+  session: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Render one durable session's event timeline without resuming it. */
+interface SessionTimelineInvocation {
+  mode: 'session-timeline'
+  profile: string
+  session: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Refuse a session fork until a safe generic driver exists. */
+interface SessionForkInvocation {
+  mode: 'session-fork'
+  profile: string
+  session: string
+  /** Emit a stable machine-readable refusal instead of terminal prose. */
+  json: boolean
+}
+
+/** Refuse a session resume until a safe generic driver exists. */
+interface SessionResumeInvocation {
+  mode: 'session-resume'
+  profile: string
+  session: string
+  /** Emit a stable machine-readable refusal instead of terminal prose. */
+  json: boolean
+}
+
+/** List durable workflow records projected from existing session logs. */
+interface WorkflowListInvocation {
+  mode: 'workflow-list'
+  profile: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Inspect one durable workflow record, optionally narrowing to one session. */
+interface WorkflowInspectInvocation {
+  mode: 'workflow-inspect'
+  profile: string
+  run: string
+  session?: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Validate one durable workflow record, optionally narrowing to one session. */
+interface WorkflowValidateInvocation {
+  mode: 'workflow-validate'
+  profile: string
+  run: string
+  session?: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Refuse a standalone workflow run without a live parent agent and model. */
+interface WorkflowRunInvocation {
+  mode: 'workflow-run'
+  profile: string
+  session?: string
+  /** Arguments are retained for an actionable refusal and future driver compatibility. */
+  args: string[]
+  /** Emit a stable machine-readable refusal instead of terminal prose. */
+  json: boolean
+}
+
+/** List the existing profile's agent-preset roster through its service. */
+interface AgentListInvocation {
+  mode: 'agent-list'
+  profile: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Inspect one agent preset's metadata and stored composition. */
+interface AgentInspectInvocation {
+  mode: 'agent-inspect'
+  profile: string
+  preset: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Validate one agent preset using the existing roster discovery health. */
+interface AgentValidateInvocation {
+  mode: 'agent-validate'
+  profile: string
+  preset: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Create a user agent preset by copying an existing preset. */
+interface AgentCreateInvocation {
+  mode: 'agent-create'
+  profile: string
+  preset: string
+  source?: string
+  name?: string
+  dryRun: boolean
+  yes: boolean
+  noInput: boolean
+  json: boolean
+}
+
+/** Clone a user agent preset through the existing copy-only authoring API. */
+interface AgentCloneInvocation {
+  mode: 'agent-clone'
+  profile: string
+  source: string
+  preset: string
+  name?: string
+  dryRun: boolean
+  yes: boolean
+  noInput: boolean
+  json: boolean
+}
+
+/** Fail closed because the existing preset API has no in-place edit operation. */
+interface AgentEditInvocation {
+  mode: 'agent-edit'
+  profile: string
+  preset: string
+  dryRun: boolean
+  yes: boolean
+  noInput: boolean
+  json: boolean
+}
+
+/** Run the existing headless agent driver through a real profile boot. */
+interface AgentRunInvocation {
+  mode: 'agent-run'
+  profile: string
+  /** Arguments for the profile's existing agent driver. */
+  args: string[]
+  /** Emit a stable machine-readable refusal when no driver is present. */
+  json: boolean
+}
+
+/** Fail closed for the absence of a generic CLI resume driver. */
+interface AgentResumeInvocation {
+  mode: 'agent-resume'
+  profile: string
+  session: string
+  /** Emit a stable machine-readable unsupported-operation report. */
+  json: boolean
+}
+
+/** Remove one locally authored agent preset after explicit confirmation. */
+interface AgentRemoveInvocation {
+  mode: 'agent-remove'
+  profile: string
+  preset: string
+  /** Require an explicit non-interactive confirmation for deletion. */
+  yes: boolean
+  /** Validate the target without deleting it. */
+  dryRun?: boolean
+  /** Refuse any future interactive confirmation attempt. */
+  noInput?: boolean
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
 /** The resolved `dsh` invocation. Help, version, and errors exit inside {@link parseDshArgs}. */
-export type DshInvocation = ProfileInvocation | DumpConfigInvocation | PluginInvocation
+export type DshInvocation = ProfileInvocation | DumpConfigInvocation | PluginInvocation | PluginListInvocation
+  | PluginInspectInvocation | PluginValidateInvocation | PluginUnsupportedInvocation | DoctorInvocation
+  | StatusInvocation | VersionInvocation | ProfileListInvocation | ProfileInspectInvocation
+  | SkillListInvocation | SkillInspectInvocation | SkillValidateInvocation | SkillCreateInvocation
+  | SkillUnsupportedInvocation
+  | SessionListInvocation | SessionInspectInvocation | SessionDeleteInvocation | SessionExportInvocation
+  | SessionVerifyInvocation | SessionTimelineInvocation | SessionForkInvocation | SessionResumeInvocation
+  | WorkflowListInvocation | WorkflowInspectInvocation | WorkflowValidateInvocation | WorkflowRunInvocation
+  | AgentListInvocation | AgentInspectInvocation
+  | AgentValidateInvocation | AgentCreateInvocation | AgentCloneInvocation | AgentEditInvocation
+  | AgentRunInvocation | AgentResumeInvocation | AgentRemoveInvocation
 
 /** Launcher flags shared by the default command and the `web` alias. */
 interface BootOptions {
@@ -68,7 +436,15 @@ Examples:
   dsh --profile tui --patch ./extra.yml      boot a custom profile with one extra overlay
   dsh --profile tui --resume <session>       arguments after the launcher flags reach the app
   dsh --profile web --help                   the web app's own flags and help
-  dsh plugin --profile tui add <package>     install a plugin into the tui profile
+  dsh plugin --profile tui add <package> --yes  install a trusted plugin into the tui profile
+  dsh plugin --profile tui list              inspect declared plugins without booting
+  dsh status --json                           inspect the local runtime without booting a profile
+  dsh version --json                          print the installed CLI version as JSON
+  dsh profile list                            discover local profiles without booting
+  dsh profile inspect web                     diagnose one profile without booting
+  dsh skill list --json                       list local skills without a model request
+  dsh session list --profile web              list durable sessions without a model request
+  dsh agent list --profile web                list the profile's agent presets without a model request
 `
 
 /**
@@ -168,7 +544,7 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
       resolved = resolveBoot(web, 'web', options, args)
     })
 
-  const plugin = program.command('plugin').description('manage a profile\'s plugins by forwarding the remaining arguments to pnpm in the profile directory')
+  const plugin = program.command('plugin').description('inspect declared plugins, or use the legacy profile package-manager forwarder')
   plugin
     .requiredOption('--profile <name>', 'the profile whose plugins to manage (initialized on first use)')
     .allowUnknownOption()
@@ -177,13 +553,506 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
       rejectParentOptions('plugin')
       if (options.profile === '') program.error('error: --profile needs a name')
       if (args.length === 0) program.error('error: plugin needs pnpm arguments to forward (e.g. add <package>)')
-      resolved = { mode: 'plugin', profile: options.profile, args }
+      const operation = args.find(argument => (
+        argument === 'list' || argument === 'inspect' || argument === 'validate'
+        || argument === 'install' || argument === 'enable' || argument === 'disable'
+      ))
+      const operationIndex = operation === undefined ? -1 : args.indexOf(operation)
+      if (operation === undefined || !args.slice(0, operationIndex).every(argument => argument === '--json')) {
+        resolved = { mode: 'plugin', profile: options.profile, args }
+        return
+      }
+      const rest = [...args.slice(0, operationIndex), ...args.slice(operationIndex + 1)]
+      const json = rest.includes('--json')
+      const positional = rest.filter(argument => argument !== '--json')
+      if (operation === 'list') {
+        if (positional.length > 0) program.error('error: plugin list accepts only --json')
+        resolved = { mode: 'plugin-list', profile: options.profile, json }
+      } else if (operation === 'inspect') {
+        if (positional.length !== 1 || positional[0] === undefined || positional[0] === '') {
+          program.error('error: plugin inspect needs exactly one package name and accepts --json')
+        }
+        resolved = { mode: 'plugin-inspect', profile: options.profile, plugin: positional[0], json }
+      } else if (operation === 'validate') {
+        if (positional.length > 1) program.error('error: plugin validate accepts at most one package name and --json')
+        resolved = {
+          mode: 'plugin-validate',
+          profile: options.profile,
+          ...(positional[0] === undefined ? {} : { plugin: positional[0] }),
+          json,
+        }
+      } else {
+        // These lifecycle verbs have no signed/allowlisted service behind
+        // them. Keep their arguments as data for a refusal; never pass them
+        // to pnpm or npm.
+        resolved = { mode: 'plugin-unsupported', profile: options.profile, action: operation, args: positional, json }
+      }
+    })
+
+  const doctor = program.command('doctor').description('inspect the dsh runtime and an optional profile without booting or mutating it')
+  doctor
+    .option('--json', 'print a stable machine-readable report')
+    .option('--strict', 'return nonzero when a diagnostic warning is present')
+    .option('--profile <name>', 'inspect this profile without initializing it')
+    .action((options: { json?: boolean; strict?: boolean; profile?: string }) => {
+      rejectParentOptions('doctor')
+      if (options.profile === '') program.error('error: doctor --profile needs a name')
+      resolved = {
+        mode: 'doctor',
+        json: options.json === true,
+        strict: options.strict === true,
+        ...(options.profile === undefined ? {} : { profile: options.profile }),
+      }
+    })
+
+  for (const operation of ['status', 'health'] as const) {
+    const command = program.command(operation)
+      .description(`report ${operation === 'status' ? 'runtime status' : 'boot-free health'} without starting a profile`)
+    command
+      .option('--json', 'print a stable machine-readable report')
+      .option('--strict', 'return nonzero when a diagnostic warning is present')
+      .option('--profile <name>', 'inspect this profile without initializing it')
+      .action((options: { json?: boolean; strict?: boolean; profile?: string }) => {
+        rejectParentOptions(operation)
+        if (options.profile === '') program.error(`error: ${operation} --profile needs a name`)
+        resolved = {
+          mode: 'status',
+          operation,
+          json: options.json === true,
+          strict: options.strict === true,
+          ...(options.profile === undefined ? {} : { profile: options.profile }),
+        }
+      })
+  }
+
+  program.command('version')
+    .description('print the installed dsh version without loading a profile')
+    .option('--json', 'print a stable machine-readable report')
+    .action((options: { json?: boolean }) => {
+      rejectParentOptions('version')
+      resolved = { mode: 'version', json: options.json === true }
+    })
+
+  const skillCommand = program.command('skill').description('inspect local skills or create a local scaffold without remote installation')
+  skillCommand
+    .command('list')
+    .option('--cwd <path>', 'workspace whose project skill roots are included (defaults to the invoking directory)')
+    .option('--json', 'print a stable machine-readable report')
+    .action((options: { cwd?: string; json?: boolean }) => {
+      rejectParentOptions('skill list')
+      resolved = { mode: 'skill-list', cwd: resolve(options.cwd ?? process.cwd()), json: options.json === true }
+    })
+  skillCommand
+    .command('inspect <name>')
+    .option('--cwd <path>', 'workspace whose project skill roots are included (defaults to the invoking directory)')
+    .option('--json', 'print a stable machine-readable report')
+    .action((name: string, options: { cwd?: string; json?: boolean }) => {
+      rejectParentOptions('skill inspect')
+      if (name === '') program.error('error: skill inspect needs a name')
+      resolved = {
+        mode: 'skill-inspect',
+        name,
+        cwd: resolve(options.cwd ?? process.cwd()),
+        json: options.json === true,
+      }
+    })
+  skillCommand
+    .command('validate [name]')
+    .option('--cwd <path>', 'workspace whose project skill roots are included (defaults to the invoking directory)')
+    .option('--json', 'print a stable machine-readable report')
+    .action((name: string | undefined, options: { cwd?: string; json?: boolean }) => {
+      rejectParentOptions('skill validate')
+      if (name === '') program.error('error: skill validate needs a non-empty name')
+      resolved = {
+        mode: 'skill-validate',
+        ...(name === undefined ? {} : { name }),
+        cwd: resolve(options.cwd ?? process.cwd()),
+        json: options.json === true,
+      }
+    })
+  skillCommand
+    .command('create <name>')
+    .option('--description <text>', 'short routing description for the generated skill')
+    .option('--yes', 'confirm creation of the local scaffold')
+    .option('--dry-run', 'validate and print the planned scaffold without writing')
+    .option('--no-input', 'refuse to prompt; --yes is still required for a write')
+    .option('--json', 'print a stable machine-readable report')
+    .action((name: string, options: { description?: string; yes?: boolean; dryRun?: boolean; input?: boolean; json?: boolean }) => {
+      rejectParentOptions('skill create')
+      if (name === '') program.error('error: skill create needs a name')
+      if (options.yes === true && options.dryRun === true) program.error('error: skill create cannot combine --yes and --dry-run')
+      resolved = {
+        mode: 'skill-create',
+        name,
+        ...(options.description === undefined ? {} : { description: options.description }),
+        dryRun: options.dryRun === true,
+        yes: options.yes === true,
+        noInput: options.input === false,
+        json: options.json === true,
+      }
+    })
+  for (const action of ['install', 'enable', 'disable', 'remove'] as const) {
+    skillCommand
+      .command(`${action} [name]`)
+      .option('--json', 'print a stable machine-readable refusal')
+      .action((name: string | undefined, options: { json?: boolean }) => {
+        rejectParentOptions(`skill ${action}`)
+        if (name === '') program.error(`error: skill ${action} needs a non-empty name when supplied`)
+        resolved = {
+          mode: 'skill-unsupported',
+          action,
+          ...(name === undefined ? {} : { target: name }),
+          json: options.json === true,
+        }
+      })
+  }
+
+  const profileCommand = program.command('profile').description('discover and diagnose profiles without initializing or booting them')
+  profileCommand
+    .command('list')
+    .option('--json', 'print a stable machine-readable report')
+    .action((options: { json?: boolean }) => {
+      rejectParentOptions('profile list')
+      resolved = { mode: 'profile-list', json: options.json === true }
+    })
+  for (const operation of ['inspect', 'validate'] as const) {
+    profileCommand
+      .command(`${operation} <name>`)
+      .option('--json', 'print a stable machine-readable report')
+      .action((name: string, options: { json?: boolean }) => {
+        rejectParentOptions(`profile ${operation}`)
+        if (name === '') program.error(`error: profile ${operation} needs a name`)
+        resolved = { mode: 'profile-inspect', profile: name, operation, json: options.json === true }
+      })
+  }
+
+  const sessionCommand = program.command('session').description('read durable session metadata through a selected profile without starting a model')
+  sessionCommand
+    .command('list')
+    .requiredOption('--profile <name>', 'the existing profile whose persistence service owns the sessions')
+    .option('--json', 'print a stable machine-readable report')
+    .action((options: { profile: string; json?: boolean }) => {
+      rejectParentOptions('session list')
+      if (options.profile === '') program.error('error: session list --profile needs a name')
+      resolved = { mode: 'session-list', profile: options.profile, json: options.json === true }
+    })
+  sessionCommand
+    .command('inspect <id>')
+    .requiredOption('--profile <name>', 'the existing profile whose persistence service owns the session')
+    .option('--json', 'print a stable machine-readable report')
+    .action((id: string, options: { profile: string; json?: boolean }) => {
+      rejectParentOptions('session inspect')
+      if (id === '') program.error('error: session inspect needs an id')
+      if (options.profile === '') program.error('error: session inspect --profile needs a name')
+      resolved = { mode: 'session-inspect', profile: options.profile, session: id, json: options.json === true }
+    })
+  sessionCommand
+    .command('delete <id>')
+    .requiredOption('--profile <name>', 'the existing profile whose persistence service owns the session')
+    .option('--yes', 'confirm deletion of this durable session')
+    .option('--dry-run', 'validate the session and report what would be deleted without writing')
+    .option('--no-input', 'refuse to prompt; --yes is still required for a write')
+    .option('--json', 'print a stable machine-readable report')
+    .action((id: string, options: { profile: string; yes?: boolean; dryRun?: boolean; input?: boolean; json?: boolean }) => {
+      rejectParentOptions('session delete')
+      if (id === '') program.error('error: session delete needs an id')
+      if (options.profile === '') program.error('error: session delete --profile needs a name')
+      if (options.yes === true && options.dryRun === true) program.error('error: session delete cannot combine --yes and --dry-run')
+      resolved = {
+        mode: 'session-delete',
+        profile: options.profile,
+        session: id,
+        yes: options.yes === true,
+        dryRun: options.dryRun === true,
+        noInput: options.input === false,
+        json: options.json === true,
+      }
+    })
+  sessionCommand
+    .command('export <id>')
+    .requiredOption('--profile <name>', 'the existing profile whose persistence service owns the session')
+    .option('--format <format>', 'safe (default), diagnostic, or raw')
+    .option('--raw', 'shortcut for --format raw; requires --ack-raw')
+    .option('--diagnostic', 'shortcut for --format diagnostic')
+    .option('--ack-raw', 'acknowledge that raw mode emits the complete sensitive transcript')
+    .option('--json', 'print a stable machine-readable report')
+    .action((id: string, options: {
+      profile: string
+      format?: string
+      raw?: boolean
+      diagnostic?: boolean
+      ackRaw?: boolean
+      json?: boolean
+    }) => {
+      rejectParentOptions('session export')
+      if (id === '') program.error('error: session export needs an id')
+      if (options.profile === '') program.error('error: session export --profile needs a name')
+      if (options.raw === true && options.diagnostic === true) program.error('error: session export cannot combine --raw and --diagnostic')
+      if (options.raw === true && options.format !== undefined) program.error('error: session export cannot combine --raw and --format')
+      if (options.diagnostic === true && options.format !== undefined) program.error('error: session export cannot combine --diagnostic and --format')
+      const format = options.raw === true ? 'raw' : options.diagnostic === true ? 'diagnostic' : options.format ?? 'safe'
+      if (format !== 'safe' && format !== 'diagnostic' && format !== 'raw') {
+        program.error('error: session export --format must be safe, diagnostic, or raw')
+      }
+      if (format === 'raw' && options.ackRaw !== true) program.error('error: raw session export requires --ack-raw')
+      if (format !== 'raw' && options.ackRaw === true) program.error('error: --ack-raw is valid only with raw session export')
+      resolved = {
+        mode: 'session-export',
+        profile: options.profile,
+        session: id,
+        exportFormat: format,
+        acknowledgeRaw: options.ackRaw === true,
+        json: options.json === true,
+      }
+    })
+  for (const operation of ['verify', 'timeline'] as const) {
+    sessionCommand
+      .command(`${operation} <id>`)
+      .requiredOption('--profile <name>', 'the existing profile whose persistence service owns the session')
+      .option('--json', 'print a stable machine-readable report')
+      .action((id: string, options: { profile: string; json?: boolean }) => {
+        rejectParentOptions(`session ${operation}`)
+        if (id === '') program.error(`error: session ${operation} needs an id`)
+        if (options.profile === '') program.error(`error: session ${operation} --profile needs a name`)
+        resolved = {
+          mode: `session-${operation}`,
+          profile: options.profile,
+          session: id,
+          json: options.json === true,
+        }
+      })
+  }
+  for (const operation of ['fork', 'resume'] as const) {
+    sessionCommand
+      .command(`${operation} <id>`)
+      .requiredOption('--profile <name>', 'the existing profile that would own the lifecycle operation')
+      .option('--json', 'print a stable machine-readable refusal')
+      .action((id: string, options: { profile: string; json?: boolean }) => {
+        rejectParentOptions(`session ${operation}`)
+        if (id === '') program.error(`error: session ${operation} needs an id`)
+        if (options.profile === '') program.error(`error: session ${operation} --profile needs a name`)
+        resolved = {
+          mode: `session-${operation}`,
+          profile: options.profile,
+          session: id,
+          json: options.json === true,
+        }
+      })
+  }
+
+  const agentCommand = program.command('agent').description('inspect agent presets or use an existing profile agent driver')
+  agentCommand
+    .command('list')
+    .requiredOption('--profile <name>', 'the existing profile whose agent-presets service owns the roster')
+    .option('--json', 'print a stable machine-readable report')
+    .action((options: { profile: string; json?: boolean }) => {
+      rejectParentOptions('agent list')
+      if (options.profile === '') program.error('error: agent list --profile needs a name')
+      resolved = { mode: 'agent-list', profile: options.profile, json: options.json === true }
+    })
+  for (const operation of ['inspect', 'validate'] as const) {
+    agentCommand
+      .command(`${operation} <name>`)
+      .requiredOption('--profile <name>', 'the existing profile whose agent-presets service owns the roster')
+      .option('--json', 'print a stable machine-readable report')
+      .action((name: string, options: { profile: string; json?: boolean }) => {
+        rejectParentOptions(`agent ${operation}`)
+        if (name === '') program.error(`error: agent ${operation} needs a name`)
+        if (options.profile === '') program.error(`error: agent ${operation} --profile needs a name`)
+        resolved = {
+          mode: operation === 'inspect' ? 'agent-inspect' : 'agent-validate',
+          profile: options.profile,
+          preset: name,
+          json: options.json === true,
+        }
+      })
+  }
+  agentCommand
+    .command('create <name>')
+    .requiredOption('--profile <name>', 'the existing profile whose agent-presets service owns the roster')
+    .option('--from <preset>', 'source preset to copy; defaults to the roster default')
+    .option('--name <displayName>', 'display name written to the copied preset metadata')
+    .option('--yes', 'confirm creation of the copied preset')
+    .option('--dry-run', 'validate and print the planned copy without writing')
+    .option('--no-input', 'refuse to prompt; --yes is still required for a write')
+    .option('--json', 'print a stable machine-readable report')
+    .action((
+      name: string,
+      options: { profile: string; from?: string; name?: string; yes?: boolean; dryRun?: boolean; input?: boolean; json?: boolean },
+    ) => {
+      rejectParentOptions('agent create')
+      if (name === '') program.error('error: agent create needs a name')
+      if (options.profile === '') program.error('error: agent create --profile needs a name')
+      if (options.yes === true && options.dryRun === true) program.error('error: agent create cannot combine --yes and --dry-run')
+      resolved = {
+        mode: 'agent-create',
+        profile: options.profile,
+        preset: name,
+        ...(options.from === undefined ? {} : { source: options.from }),
+        ...(options.name === undefined ? {} : { name: options.name }),
+        dryRun: options.dryRun === true,
+        yes: options.yes === true,
+        noInput: options.input === false,
+        json: options.json === true,
+      }
+    })
+  agentCommand
+    .command('clone <source> <name>')
+    .requiredOption('--profile <name>', 'the existing profile whose agent-presets service owns the roster')
+    .option('--name <displayName>', 'display name written to the copied preset metadata')
+    .option('--yes', 'confirm creation of the copied preset')
+    .option('--dry-run', 'validate and print the planned copy without writing')
+    .option('--no-input', 'refuse to prompt; --yes is still required for a write')
+    .option('--json', 'print a stable machine-readable report')
+    .action((
+      source: string,
+      name: string,
+      options: { profile: string; name?: string; yes?: boolean; dryRun?: boolean; input?: boolean; json?: boolean },
+    ) => {
+      rejectParentOptions('agent clone')
+      if (source === '' || name === '') program.error('error: agent clone needs source and name')
+      if (options.profile === '') program.error('error: agent clone --profile needs a name')
+      if (options.yes === true && options.dryRun === true) program.error('error: agent clone cannot combine --yes and --dry-run')
+      resolved = {
+        mode: 'agent-clone',
+        profile: options.profile,
+        source,
+        preset: name,
+        ...(options.name === undefined ? {} : { name: options.name }),
+        dryRun: options.dryRun === true,
+        yes: options.yes === true,
+        noInput: options.input === false,
+        json: options.json === true,
+      }
+    })
+  agentCommand
+    .command('edit <name>')
+    .requiredOption('--profile <name>', 'the existing profile whose agent-presets service owns the roster')
+    .option('--yes', 'reserved for a future edit service; never enables an unsafe write')
+    .option('--dry-run', 'report the unsupported edit without writing')
+    .option('--no-input', 'refuse to prompt')
+    .option('--json', 'print a stable machine-readable refusal')
+    .action((name: string, options: { profile: string; yes?: boolean; dryRun?: boolean; input?: boolean; json?: boolean }) => {
+      rejectParentOptions('agent edit')
+      if (name === '') program.error('error: agent edit needs a name')
+      if (options.profile === '') program.error('error: agent edit --profile needs a name')
+      if (options.yes === true && options.dryRun === true) program.error('error: agent edit cannot combine --yes and --dry-run')
+      resolved = {
+        mode: 'agent-edit',
+        profile: options.profile,
+        preset: name,
+        dryRun: options.dryRun === true,
+        yes: options.yes === true,
+        noInput: options.input === false,
+        json: options.json === true,
+      }
+    })
+  agentCommand
+    .command('run')
+    .requiredOption('--profile <name>', 'the existing profile containing the supported agent driver')
+    .option('--json', 'print a stable machine-readable refusal when no driver is present')
+    .allowUnknownOption()
+    .passThroughOptions()
+    .enablePositionalOptions()
+    .argument('[args...]', 'arguments for the existing profile agent driver')
+    .action((args: string[], options: { profile: string; json?: boolean }) => {
+      rejectParentOptions('agent run')
+      if (options.profile === '') program.error('error: agent run --profile needs a name')
+      if (args.length === 0) program.error('error: agent run needs a task or profile argument')
+      resolved = { mode: 'agent-run', profile: options.profile, args, json: options.json === true }
+    })
+  agentCommand
+    .command('resume <id>')
+    .requiredOption('--profile <name>', 'the existing profile that would own the resume operation')
+    .option('--json', 'print a stable machine-readable unsupported-operation report')
+    .action((id: string, options: { profile: string; json?: boolean }) => {
+      rejectParentOptions('agent resume')
+      if (id === '') program.error('error: agent resume needs an id')
+      if (options.profile === '') program.error('error: agent resume --profile needs a name')
+      resolved = { mode: 'agent-resume', profile: options.profile, session: id, json: options.json === true }
+    })
+  agentCommand
+    .command('remove <name>')
+    .requiredOption('--profile <name>', 'the existing profile whose agent-presets service owns the roster')
+    .option('--yes', 'confirm deletion of this locally authored preset')
+    .option('--dry-run', 'validate the target without deleting it')
+    .option('--no-input', 'refuse to prompt; --yes is still required for a write')
+    .option('--json', 'print a stable machine-readable report')
+    .action((name: string, options: { profile: string; yes?: boolean; dryRun?: boolean; input?: boolean; json?: boolean }) => {
+      rejectParentOptions('agent remove')
+      if (name === '') program.error('error: agent remove needs a name')
+      if (options.profile === '') program.error('error: agent remove --profile needs a name')
+      if (options.yes === true && options.dryRun === true) program.error('error: agent remove cannot combine --yes and --dry-run')
+      resolved = {
+        mode: 'agent-remove',
+        profile: options.profile,
+        preset: name,
+        yes: options.yes === true,
+        dryRun: options.dryRun === true,
+        noInput: options.input === false,
+        json: options.json === true,
+      }
+    })
+
+  const workflowCommand = program.command('workflow').description('inspect durable workflow records or report whether a live workflow driver is available')
+  workflowCommand
+    .command('list')
+    .requiredOption('--profile <name>', 'the existing profile whose session persistence service owns workflow records')
+    .option('--json', 'print a stable machine-readable report')
+    .action((options: { profile: string; json?: boolean }) => {
+      rejectParentOptions('workflow list')
+      if (options.profile === '') program.error('error: workflow list --profile needs a name')
+      resolved = { mode: 'workflow-list', profile: options.profile, json: options.json === true }
+    })
+  for (const operation of ['inspect', 'validate'] as const) {
+    workflowCommand
+      .command(`${operation} <runId>`)
+      .requiredOption('--profile <name>', 'the existing profile whose session persistence service owns workflow records')
+      .option('--session <id>', 'inspect only this durable session')
+      .option('--json', 'print a stable machine-readable report')
+      .action((runId: string, options: { profile: string; session?: string; json?: boolean }) => {
+        rejectParentOptions(`workflow ${operation}`)
+        if (runId === '') program.error(`error: workflow ${operation} needs a run id`)
+        if (options.profile === '') program.error(`error: workflow ${operation} --profile needs a name`)
+        if (options.session === '') program.error(`error: workflow ${operation} --session needs an id`)
+        resolved = {
+          mode: `workflow-${operation}`,
+          profile: options.profile,
+          run: runId,
+          ...(options.session === undefined ? {} : { session: options.session }),
+          json: options.json === true,
+        }
+      })
+  }
+  workflowCommand
+    .command('run')
+    .requiredOption('--profile <name>', 'the profile that would provide a live workflow driver')
+    .option('--session <id>', 'the parent session, when a future live driver supports it')
+    .option('--json', 'print a stable machine-readable refusal')
+    .allowUnknownOption()
+    .passThroughOptions()
+    .enablePositionalOptions()
+    .argument('[args...]', 'workflow script or driver arguments')
+    .action((args: string[], options: { profile: string; session?: string; json?: boolean }) => {
+      rejectParentOptions('workflow run')
+      if (options.profile === '') program.error('error: workflow run --profile needs a name')
+      if (options.session === '') program.error('error: workflow run --session needs an id')
+      resolved = {
+        mode: 'workflow-run',
+        profile: options.profile,
+        ...(options.session === undefined ? {} : { session: options.session }),
+        args,
+        json: options.json === true,
+      }
     })
 
   try {
     program.parse(argv, { from: 'user' })
   } catch (error) {
-    return process.exit(error instanceof CommanderError ? error.exitCode : 1)
+    if (error instanceof CommanderError) {
+      return process.exit(error.exitCode === CLI_EXIT_CODES.success ? CLI_EXIT_CODES.success : CLI_EXIT_CODES.usage)
+    }
+    return process.exit(CLI_EXIT_CODES.runtime)
   }
   /* v8 ignore next -- an action resolves or Commander throws */
   if (resolved === undefined) throw new Error('dsh: no invocation resolved')

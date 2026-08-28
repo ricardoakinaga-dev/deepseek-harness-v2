@@ -40,7 +40,8 @@ import type {
   ApiProxy, ConfigurableProviderView, CredentialView, GoalRef, HistoryEntry, HostFrame,
   ModelCatalogFailure, ModelProviderGroup,
   ModelReasoning, MuxFrame, PromptContentPart, QuestionResponsePayload, SessionListMetadata, SessionProjectionsBlock, SessionSearchItem,
-  QueuedInboxItem, SessionSummary, SettingsNamespaceView, SubagentAddress, JobView, ToolEventView,
+  QueuedInboxItem, SessionLogExportCaller, SessionLogRequest, SessionSummary,
+  SettingsNamespaceView, SubagentAddress, JobView, ToolEventView,
   WorkspaceId, WorkspaceView,
 } from './api/index.ts'
 import {
@@ -1210,6 +1211,24 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     setup: async ({ meta, events }) =>
       (await composeAgent(resolveSessionPreset({ header: meta, events }))).setup,
   })
+
+  /** Authorize one HTTP export against the exact Agent/Session identity it names. */
+  async function authorizeSessionLogExport(
+    request: SessionLogRequest,
+    caller: SessionLogExportCaller,
+  ): Promise<boolean> {
+    const transport: string = caller.transport
+    if (transport !== 'http' || caller.host === '' || caller.agentId !== request.sessionId) return false
+    let found: Awaited<ReturnType<typeof agentFor>>
+    try {
+      found = await agentFor(caller.agentId)
+    } catch {
+      // Agent resolution failures are an authorization failure at this boundary.
+      return false
+    }
+    if ('error' in found) return false
+    return found.agent.id === caller.agentId && found.agent.session.id === request.sessionId
+  }
 
   /** Send one transient frame to every connected mux consumer. */
   function broadcast(payload: MuxFrame): void {
@@ -3535,7 +3554,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     },
 
     downloads: {
-      async sessionLog(request, signal) {
+      async sessionLog(request, signal, caller) {
+        if (caller !== undefined && !(await authorizeSessionLogExport(request, caller))) {
+          return new Response('forbidden', { status: 403 })
+        }
         // Clean error path first: missing services answer 500 and a missing
         // root artifact 404 before any zip byte is produced. The root content
         // read here is reused as the first zip entry, so nothing is read twice.

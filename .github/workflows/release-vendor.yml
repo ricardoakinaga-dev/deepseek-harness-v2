@@ -77,9 +77,33 @@ jobs:
       - name: Verify packed install
         run: pnpm run release:verify-packed-install --family vendor --from dist/npm-vendor
 
+      - name: Generate release evidence manifest
+        run: >-
+          pnpm run release:evidence -- write --family vendor --root dist/npm-vendor
+          --check "release-version=pnpm run release:verify --family vendor"
+          --check "build=pnpm run build:lib:host"
+          --check "release-pack=pnpm run release:pack --family vendor --out dist/npm-vendor"
+          --check "packed-install=pnpm run release:verify-packed-install --family vendor --from dist/npm-vendor"
+
+      - name: Verify release evidence manifest
+        run: pnpm run release:evidence -- verify --family vendor --root dist/npm-vendor
+
+      - name: Generate SBOM and release provenance
+        run: pnpm run release:supply-chain -- write --family vendor --root dist/npm-vendor --out dist/release-evidence
+
+      - name: Verify SBOM and release provenance
+        run: pnpm run release:supply-chain -- verify --family vendor --root dist/npm-vendor --out dist/release-evidence
+
       - uses: actions/upload-artifact@v4
         with:
           name: vendor-npm-tarballs
           path: dist/npm-vendor/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vendor-release-evidence
+          path: dist/release-evidence/*
           if-no-files-found: error
           retention-days: 7

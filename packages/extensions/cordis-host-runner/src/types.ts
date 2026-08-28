@@ -191,6 +191,8 @@ export interface DynamicCordisRunRequest {
   purpose: string
   /** Whether a page must wait for an explicit user decision before activation. */
   requiresApproval: boolean
+  /** Whether the approved activation also loads a Client half on the page. */
+  hasClientHalf: boolean
 }
 
 /** One settled model-driven Client activation request broadcast to all pages. */
@@ -355,7 +357,7 @@ export interface DynamicCordisResolveAck {
 /** Result of routing one Client call to the active Host half. */
 export type DynamicCordisInvokeResult =
   | { ok: true; value: JsonValue }
-  | ({ ok: false; code: 'plugin-not-running' | 'stale-run' | 'method-not-found' | 'handler-error' } & CordisErrorDetails)
+  | ({ ok: false; code: 'not-owned' | 'plugin-not-running' | 'stale-run' | 'method-not-found' | 'handler-error' } & CordisErrorDetails)
 
 declare module '@deepseek-ai/cordis' {
   interface Events {

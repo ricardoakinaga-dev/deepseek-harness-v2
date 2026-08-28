@@ -53,7 +53,7 @@ interface Bench {
   /** Resolutions the host received. */
   resolved: { requestId: string; resolution: unknown }[]
   /** What the namespace received. */
-  invoked: { pluginId: CordisDynamicPluginId; pluginRunId: CordisDynamicPluginRunId; method: string; args: unknown }[]
+  invoked: { agentId: string; pluginId: CordisDynamicPluginId; pluginRunId: CordisDynamicPluginRunId; method: string; args: unknown }[]
   /** Answer of the next invoke call. */
   invokeResult: { current: DynamicCordisInvokeResult }
   /** Rejection the namespace throws instead of answering (the codec refusing a payload). */
@@ -145,12 +145,13 @@ async function boot(): Promise<Bench> {
       return answered({ accepted: true })
     },
     invoke: (
+      agentId: string,
       pluginId: CordisDynamicPluginId,
       pluginRunId: CordisDynamicPluginRunId,
       method: string,
       args: unknown,
     ) => {
-      invoked.push({ pluginId, pluginRunId, method, args })
+      invoked.push({ agentId, pluginId, pluginRunId, method, args })
       const refusal = invokeThrow.current
       // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the non-Error rejection is a case under test
       if (refusal !== undefined) return Promise.reject(refusal)
@@ -240,6 +241,7 @@ describe('browser half', () => {
     delete (globalThis as { __dynCall?: Promise<unknown> }).__dynCall
     await expect(call).resolves.toBe('pong')
     expect(bench.invoked).toEqual([{
+      agentId: AGENT,
       pluginId: PLUGIN, pluginRunId: RUN, method: 'ping', args: { a: 1 },
     }])
   })
@@ -256,6 +258,7 @@ describe('browser half', () => {
     // `undefined` is not JSON, so the wire would refuse the call the model wrote
     // most naturally; the omission travels as null instead.
     expect(bench.invoked).toEqual([{
+      agentId: AGENT,
       pluginId: PLUGIN, pluginRunId: RUN, method: 'listServices', args: null,
     }])
   })
@@ -359,6 +362,7 @@ describe('browser half', () => {
       name: 'demo',
       purpose: 'show a clock',
       requiresApproval: true,
+      hasClientHalf: true,
     })
     await bench.settle()
     // The event's own fields reach the activity: a surface groups the row by
@@ -392,6 +396,7 @@ describe('browser half', () => {
       name: 'demo',
       purpose: 'p',
       requiresApproval: true,
+      hasClientHalf: true,
     })
     await bench.settle()
     forward(bench.ctx, 'cordis/request-run-resolved', {
@@ -416,6 +421,7 @@ describe('browser half', () => {
       name: 'demo',
       purpose: 'p',
       requiresApproval: true,
+      hasClientHalf: true,
     })
     await bench.settle()
     let loads = 0

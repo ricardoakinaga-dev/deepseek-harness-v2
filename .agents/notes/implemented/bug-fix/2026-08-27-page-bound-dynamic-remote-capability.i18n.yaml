@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-08-27-page-bound-dynamic-remote-capability.md
+2026-08-27-page-bound-dynamic-remote-capability.md: 9927b14c5c81d0917c904d4d1b32e497d06bec8a
+2026-08-27-page-bound-dynamic-remote-capability.zh.md: a5db8e06bd1b75e517aee6762baf8d01b0d6467e

@@ -953,6 +953,53 @@ describe('runScenario', () => {
     )).rejects.toThrow(/did not persist session\/title after turn\/end within 20ms/)
   })
 
+  it('rethrows a non-timeout error from waitForTitleAfterTurnEnd', { timeout: 20_000 }, async () => {
+    const { fixtureFile } = await scenario({})
+    const unexpected = new Error('persisted-log read failed')
+    const waitFor = vi.spyOn(vi, 'waitFor').mockImplementationOnce(async () => {
+      throw unexpected
+    })
+    try {
+      await expect(runScenario(
+        { steps: [...boot, { op: 'waitForTitleAfterTurnEnd' }] },
+        { agent: AGENT, mode: 'replay', fixtureFile },
+      )).rejects.toBe(unexpected)
+    } finally {
+      waitFor.mockRestore()
+    }
+  })
+
+  it('rethrows a non-Error from waitForTitleAfterTurnEnd', { timeout: 20_000 }, async () => {
+    const { fixtureFile } = await scenario({})
+    const unexpected = 'persisted-log read failed'
+    const waitFor = vi.spyOn(vi, 'waitFor').mockImplementationOnce(async () => {
+      throw unexpected
+    })
+    try {
+      await expect(runScenario(
+        { steps: [...boot, { op: 'waitForTitleAfterTurnEnd' }] },
+        { agent: AGENT, mode: 'replay', fixtureFile },
+      )).rejects.toBe(unexpected)
+    } finally {
+      waitFor.mockRestore()
+    }
+  })
+
+  it('normalizes a direct waitFor timeout for waitForTitleAfterTurnEnd', { timeout: 20_000 }, async () => {
+    const { fixtureFile } = await scenario({})
+    const waitFor = vi.spyOn(vi, 'waitFor').mockImplementationOnce(async () => {
+      throw new Error('Timed out in waitFor!')
+    })
+    try {
+      await expect(runScenario(
+        { steps: [...boot, { op: 'waitForTitleAfterTurnEnd' }] },
+        { agent: AGENT, mode: 'replay', fixtureFile },
+      )).rejects.toThrow(/did not persist session\/title after turn\/end within 10000ms/)
+    } finally {
+      waitFor.mockRestore()
+    }
+  })
+
   it('waitForEventAfterTurnEnd holds the app for a typed post-boundary record and times out otherwise', { timeout: 20_000 }, async () => {
     const late = await scenario({
       prompt: 'hang-until-cancel',

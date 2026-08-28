@@ -87,6 +87,9 @@ const PRODUCT_SUBAGENT_RESULT_DIAGNOSTIC_CONFIG = fileURLToPath(
 const FS_DIFF_BOUND_CONFIG = fileURLToPath(new URL('./fs-diff-bound.cordis.yml', import.meta.url))
 const SNAPSHOTS_DIR = join(dirname(fileURLToPath(import.meta.url)), 'snapshots')
 const PACKED_CHUNKS_SOURCE = 'hook-cc-pretool-deny'
+const snapshotNodeOptions = [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning']
+  .filter(Boolean)
+  .join(' ')
 
 async function prepareEditingCordisSkillWorkspace(cwd: string): Promise<void> {
   const target = join(cwd, '.dsh', 'skills', 'editing-cordis-compositions', 'SKILL.md')
@@ -800,6 +803,7 @@ it('pins native DeepSeek Files offload and inline fallback in assembled requests
       env: {
         DSH_SNAPSHOT_API_KEY: 'snapshot-key',
         DSH_SNAPSHOT_BASE_URL: `http://127.0.0.1:${address.port}`,
+        NODE_OPTIONS: snapshotNodeOptions,
       },
     })
     expect(result.stderr).toBe('')
@@ -879,6 +883,7 @@ it('pins native DeepSeek Files offload and inline fallback in assembled requests
       env: {
         DSH_SNAPSHOT_API_KEY: 'snapshot-fallback-key',
         DSH_SNAPSHOT_BASE_URL: `http://127.0.0.1:${address.port}`,
+        NODE_OPTIONS: snapshotNodeOptions,
       },
     })
     expect(fallback.stderr).toBe('')

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
-import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import JsonlSessionPersistence, { JsonlSessionPersistence as JsonlSessionPersistenceSource } from '@deepseek-ai/dsh-session-persistence-jsonl'
 import {
   encodeSegment, eventLines, logPath, projectDir, projectKey, scanLog, sessionDir, SessionLogScanner, toHeaderLine,
 } from '../src/format.ts'
@@ -16,6 +16,11 @@ import { runCoordinatorContract, type CoordinatorFixture } from '../../session-p
 const statRace = vi.hoisted(() => ({
   path: undefined as string | undefined,
   reads: 0,
+}))
+
+const unlinkRace = vi.hoisted(() => ({
+  error: undefined as NodeJS.ErrnoException | undefined,
+  removeBeforeThrow: false,
 }))
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -29,6 +34,18 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       if (statRace.reads !== 2) return identity
       return { ...identity, mtimeNs: identity.mtimeNs + 1n }
     }) as typeof actual.stat,
+    unlink: (async (...args: Parameters<typeof actual.unlink>) => {
+      const error = unlinkRace.error
+      if (error !== undefined) {
+        unlinkRace.error = undefined
+        if (unlinkRace.removeBeforeThrow) {
+          await actual.unlink(...args)
+          unlinkRace.removeBeforeThrow = false
+        }
+        throw error
+      }
+      return actual.unlink(...args)
+    }),
   }
 })
 
@@ -86,6 +103,8 @@ function rawLogPath(root: string, cwd: string | undefined, id: SessionId): strin
 afterEach(async () => {
   statRace.path = undefined
   statRace.reads = 0
+  unlinkRace.error = undefined
+  unlinkRace.removeBeforeThrow = false
   vi.restoreAllMocks()
   for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true })
 })
@@ -258,6 +277,17 @@ describe('JsonlSessionPersistence: format helpers', () => {
   })
 })
 
+describe('JsonlSessionPersistence: programmatic configuration guards', () => {
+  it.each([0, 1.5, 2_147_483_648])('rejects an invalid mutation lock wait of %s', async (mutationLockWaitMs) => {
+    const root = await freshRoot()
+    expect(() => new JsonlSessionPersistenceSource(new Context(), {
+      root,
+      compression: 'none',
+      mutationLockWaitMs,
+    })).toThrow(/mutationLockWaitMs must be an integer/)
+  })
+})
+
 describe('JsonlSessionPersistence: durability and crash semantics', () => {
   let ctx: Context
   beforeEach(async () => {
@@ -285,6 +315,311 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     expect((await stat(dir)).isDirectory()).toBe(true)
     expect((await stat(rawLogPath(root, '/work', m.id))).isFile()).toBe(true)
     expect((await ctx.sessionPersistence.list()).map(h => h.id)).toContain(m.id)
+  })
+
+  it('scans an empty project directory without treating it as a session', async () => {
+    await mkdir(projectDir(root, '/empty-project'), { recursive: true })
+    await expect(ctx.sessionPersistence.list()).resolves.toEqual([])
+  })
+
+  it('refuses a materialized append when its log disappeared before the lock check', async () => {
+    const m = meta('append-missing-direct', '/work')
+    const backend = ctx.sessionPersistence as JsonlSessionPersistence
+
+    await expect(backend.appendBatch(m, oneTurnLog(), true))
+      .rejects.toThrow(/materialized log disappeared while this backend was open/)
+  })
+
+  it('refuses a direct append when the stored log has a torn tail', async () => {
+    const m = meta('append-torn-direct', '/work')
+    const backend = ctx.sessionPersistence as JsonlSessionPersistence
+    const path = rawLogPath(root, m.cwd, m.id)
+    await backend.create(m)
+    await backend.append(m.id, oneTurnLog())
+    await appendFile(path, '{"type":"assistant/chunk","seq":6,"ti')
+
+    await expect(backend.appendBatch(m, [
+      { type: 'turn/start', seq: 6, time: 7, data: { turn: 2 } },
+    ], true)).rejects.toThrow(/requires crash repair/)
+  })
+
+  it('rejects a repair without an inspected source revision', async () => {
+    const backend = ctx.sessionPersistence as JsonlSessionPersistence
+    await expect(backend.commitRepair(meta('repair-no-source'), undefined, []))
+      .rejects.toThrow(/no inspected source revision is available/)
+  })
+
+  it('rejects a repair after its inspected log disappears', async () => {
+    const m = meta('repair-missing-log', '/work')
+    const backend = ctx.sessionPersistence as JsonlSessionPersistence
+    const path = rawLogPath(root, m.cwd, m.id)
+    await backend.create(m)
+    await backend.append(m.id, oneTurnLog())
+    await backend.loadStored(m.id)
+    await rm(path)
+
+    await expect(backend.commitRepair(m, undefined, []))
+      .rejects.toThrow(/its inspected log no longer exists/)
+  })
+
+  it('rejects a repair when torn-tail state changes after inspection', async () => {
+    const m = meta('repair-state-change', '/work')
+    const backend = ctx.sessionPersistence as JsonlSessionPersistence
+    const path = rawLogPath(root, m.cwd, m.id)
+    await backend.create(m)
+    await backend.append(m.id, oneTurnLog())
+    await backend.loadStored(m.id)
+    await appendFile(path, '{"type":"assistant/chunk","seq":6,"ti')
+    await backend.loadStored(m.id)
+
+    await expect(backend.commitRepair(m, undefined, []))
+      .rejects.toThrow(/torn-tail state changed after inspection/)
+  })
+
+  it('rejects a direct append when the stored header changes', async () => {
+    const m = meta('append-header-change', '/work')
+    const backend = ctx.sessionPersistence as JsonlSessionPersistence
+    const path = rawLogPath(root, m.cwd, m.id)
+    await backend.create(m)
+    await backend.append(m.id, oneTurnLog())
+    await rewriteHeader(path, (header) => { header.createdAt = 2_000 })
+
+    await expect(backend.appendBatch(m, [
+      { type: 'turn/start', seq: 6, time: 7, data: { turn: 2 } },
+    ], true)).rejects.toThrow(/header changed/)
+  })
+
+  it('propagates cancellation while a direct deletion waits for the writer lock', async () => {
+    const m = meta('delete-lock-cancel', '/work')
+    const backend = ctx.sessionPersistence as JsonlSessionPersistence
+    const path = rawLogPath(root, m.cwd, m.id)
+    await backend.create(m)
+    await backend.append(m.id, oneTurnLog())
+    const lockDirectory = join(root, '.session-mutation-locks')
+    const lockPath = join(lockDirectory, `${encodeSegment(m.id)}.lock`)
+    await mkdir(lockDirectory, { recursive: true })
+    await writeFile(lockPath, 'holder\n')
+    const reason = new Error('delete cancelled')
+    const controller = new AbortController()
+    const pending = backend.deleteStored(m.id, controller.signal)
+    try {
+      await new Promise<void>(resolve => setTimeout(resolve, 5))
+      controller.abort(reason)
+      await expect(pending).rejects.toBe(reason)
+      expect(await stat(path)).toBeDefined()
+    } finally {
+      await rm(lockPath, { force: true })
+    }
+  })
+
+  it('rejects a direct materialization when its opposite artifact appears', async () => {
+    const m = meta('materialize-opposite-direct', '/work')
+    const backend = ctx.sessionPersistence as JsonlSessionPersistence
+    const opposite = logPath(root, m.cwd, m.id, 'zstd')
+    await mkdir(dirname(opposite), { recursive: true })
+    await writeFile(opposite, 'foreign encoding')
+    const internals = backend as unknown as {
+      materialize(meta: SessionHeader, events: readonly SessionEvent[]): Promise<void>
+    }
+
+    await expect(internals.materialize(m, oneTurnLog())).rejects.toThrow(/configured for compression "none"/)
+  })
+
+  it('deletes the transcript durably and stays absent after reopen', async () => {
+    const m = meta('delete-reopen', '/work')
+    const path = rawLogPath(root, '/work', m.id)
+    await ctx.sessionPersistence.create(m)
+    await ctx.sessionPersistence.append(m.id, oneTurnLog())
+
+    await expect(ctx.sessionPersistence.delete(m.id)).resolves.toBe(true)
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect((await ctx.sessionPersistence.list()).map(header => header.id)).not.toContain(m.id)
+
+    await ctx.fiber.dispose()
+    const reopenedCtx = new Context()
+    await reopenedCtx.plugin(SessionStore)
+    const reopenedFiber = await reopenedCtx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    try {
+      expect((await reopenedCtx.sessionPersistence.list()).map(header => header.id)).not.toContain(m.id)
+      await expect(reopenedCtx.sessionPersistence.delete(m.id)).resolves.toBe(false)
+    } finally {
+      await reopenedFiber.dispose()
+    }
+  })
+
+  it('treats an unlink ENOENT race as an already-absent transcript', async () => {
+    const m = meta('delete-race', '/work')
+    const path = rawLogPath(root, '/work', m.id)
+    await ctx.sessionPersistence.create(m)
+    await ctx.sessionPersistence.append(m.id, oneTurnLog())
+
+    unlinkRace.error = Object.assign(new Error('transcript vanished'), { code: 'ENOENT' })
+    unlinkRace.removeBeforeThrow = true
+    const backend = ctx.sessionPersistence as unknown as {
+      deleteStored(id: SessionId): Promise<boolean>
+    }
+    await expect(backend.deleteStored(m.id)).resolves.toBe(false)
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('surfaces a non-ENOENT unlink failure', async () => {
+    const m = meta('delete-failure', '/work')
+    await ctx.sessionPersistence.create(m)
+    await ctx.sessionPersistence.append(m.id, oneTurnLog())
+
+    unlinkRace.error = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+    const backend = ctx.sessionPersistence as unknown as {
+      deleteStored(id: SessionId): Promise<boolean>
+    }
+    await expect(backend.deleteStored(m.id)).rejects.toMatchObject({ code: 'EACCES' })
+  })
+
+  it('serializes competing first appends and materializes only one same-id log', async () => {
+    const m = meta('materialize-contender', '/work')
+    const contender = new Context()
+    await contender.plugin(SessionStore)
+    await contender.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    try {
+      await Promise.all([
+        ctx.sessionPersistence.create(m),
+        contender.sessionPersistence.create(m),
+      ])
+      const results = await Promise.allSettled([
+        ctx.sessionPersistence.append(m.id, oneTurnLog()),
+        contender.sessionPersistence.append(m.id, oneTurnLog()),
+      ])
+
+      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+      const rejected = results.find(result => result.status === 'rejected')
+      expect(rejected).toMatchObject({ status: 'rejected' })
+      expect(String((rejected as PromiseRejectedResult).reason)).toMatch(/refusing to materialize/)
+      expect(scanLog(await readFile(rawLogPath(root, m.cwd, m.id))).events.map(event => event.seq))
+        .toEqual([0, 1, 2, 3, 4, 5])
+    } finally {
+      await contender.fiber.dispose()
+    }
+  })
+
+  it('rechecks sequence under the lock when reopened backends race appends', async () => {
+    const m = meta('reopen-append-race', '/work')
+    await ctx.sessionPersistence.create(m)
+    await ctx.sessionPersistence.append(m.id, oneTurnLog())
+    const contenders = await Promise.all([0, 1].map(async () => {
+      const contender = new Context()
+      await contender.plugin(SessionStore)
+      await contender.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+      await contender.sessionPersistence.load(m.id)
+      return contender
+    }))
+    try {
+      const batches = [20, 30].map(time => [
+        { type: 'turn/start', seq: 6, time, data: { turn: 2 } },
+        { type: 'turn/end', seq: 7, time: time + 1, data: { turn: 2, reason: { kind: 'completed' } } },
+      ] as SessionEvent[])
+      const results = await Promise.allSettled(contenders.map((contender, index) =>
+        contender.sessionPersistence.append(m.id, batches[index]!)))
+
+      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+      const rejected = results.find(result => result.status === 'rejected')
+      expect(String((rejected as PromiseRejectedResult).reason)).toMatch(/cross-process recheck/)
+      const events = scanLog(await readFile(rawLogPath(root, m.cwd, m.id))).events
+      expect(events.map(event => event.seq)).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+      expect([20, 30]).toContain(events[6]!.time)
+    } finally {
+      await Promise.all(contenders.map(contender => contender.fiber.dispose()))
+    }
+  })
+
+  it('does not recreate a log when a reopened append races deletion', async () => {
+    const m = meta('append-delete-race', '/work')
+    const path = rawLogPath(root, m.cwd, m.id)
+    await ctx.sessionPersistence.create(m)
+    await ctx.sessionPersistence.append(m.id, oneTurnLog())
+    const deleter = new Context()
+    const writer = new Context()
+    for (const contender of [deleter, writer]) {
+      await contender.plugin(SessionStore)
+      await contender.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+      await contender.sessionPersistence.load(m.id)
+    }
+    try {
+      const batch = [
+        { type: 'turn/start', seq: 6, time: 20, data: { turn: 2 } },
+        { type: 'turn/end', seq: 7, time: 21, data: { turn: 2, reason: { kind: 'completed' } } },
+      ] as SessionEvent[]
+      const [appendResult, deleteResult] = await Promise.allSettled([
+        writer.sessionPersistence.append(m.id, batch),
+        deleter.sessionPersistence.delete(m.id),
+      ])
+
+      expect(deleteResult).toMatchObject({ status: 'fulfilled', value: true })
+      expect(['fulfilled', 'rejected']).toContain(appendResult.status)
+      await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      await Promise.all([deleter.fiber.dispose(), writer.fiber.dispose()])
+    }
+  })
+
+  it('rejects a stale repair after another backend changes the inspected bytes', async () => {
+    const m = meta('repair-contender', '/work')
+    await ctx.sessionPersistence.create(m)
+    await ctx.sessionPersistence.append(m.id, [
+      { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+    ] as SessionEvent[])
+    const winner = new Context()
+    await winner.plugin(SessionStore)
+    await winner.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    const stale = ctx.sessionPersistence as unknown as {
+      loadStored(id: SessionId): Promise<{ meta: SessionHeader } | undefined>
+      commitRepair(meta: SessionHeader, marker: unknown, closers: readonly SessionEvent[]): Promise<void>
+    }
+    const current = winner.sessionPersistence as unknown as typeof stale
+    try {
+      const staleSource = await stale.loadStored(m.id)
+      const winnerSource = await current.loadStored(m.id)
+      expect(staleSource).toBeDefined()
+      expect(winnerSource).toBeDefined()
+      const closer = [{
+        type: 'turn/end', seq: 1, time: 2,
+        data: { turn: 1, reason: { kind: 'interrupted' } },
+      }] as SessionEvent[]
+      await current.commitRepair(winnerSource!.meta, undefined, closer)
+
+      await expect(stale.commitRepair(staleSource!.meta, undefined, closer))
+        .rejects.toThrow(/changed after inspection/)
+      expect(scanLog(await readFile(rawLogPath(root, m.cwd, m.id))).events.map(event => event.seq))
+        .toEqual([0, 1])
+    } finally {
+      await winner.fiber.dispose()
+    }
+  })
+
+  it('times out lock contention without changing the stored log', async () => {
+    const m = meta('lock-timeout', '/work')
+    await ctx.sessionPersistence.create(m)
+    await ctx.sessionPersistence.append(m.id, oneTurnLog())
+    const before = await readFile(rawLogPath(root, m.cwd, m.id))
+    const contender = new Context()
+    await contender.plugin(SessionStore)
+    await contender.plugin(JsonlSessionPersistence, {
+      root,
+      compression: 'none',
+      mutationLockWaitMs: 1,
+    })
+    await contender.sessionPersistence.load(m.id)
+    const lockDirectory = join(root, '.session-mutation-locks')
+    const lockPath = join(lockDirectory, `${encodeSegment(m.id)}.lock`)
+    await mkdir(lockDirectory, { recursive: true })
+    await writeFile(lockPath, 'holder\n')
+    try {
+      await expect(contender.sessionPersistence.append(m.id, [
+        { type: 'turn/start', seq: 6, time: 20, data: { turn: 2 } },
+      ] as SessionEvent[])).rejects.toThrow(/timed out waiting for the writer lock/)
+      expect(await readFile(rawLogPath(root, m.cwd, m.id))).toEqual(before)
+    } finally {
+      await rm(lockPath, { force: true })
+      await contender.fiber.dispose()
+    }
   })
 
   it('readRaw returns the stored artifact text verbatim with its original filename', async () => {

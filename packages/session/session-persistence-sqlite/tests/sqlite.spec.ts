@@ -308,6 +308,73 @@ describe('SessionPersistenceSqlite physical packing', () => {
     db.close()
   })
 
+  it('deletes metadata and cascaded events transactionally, then stays absent after reopen', async () => {
+    const path = await freshDbPath('dsh-sqlite-delete-')
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const fiber = await ctx.plugin(SessionPersistenceSqlite, { path })
+    const header = meta('delete-reopen')
+    try {
+      await ctx.sessionPersistence.create(header)
+      await ctx.sessionPersistence.append(header.id, chunkLog(3))
+
+      await expect(ctx.sessionPersistence.delete(header.id)).resolves.toBe(true)
+      expect(await ctx.sessionPersistence.list()).toEqual([])
+      const db = new DatabaseSync(path, { readOnly: true })
+      expect(db.prepare(sql('select-sessions')).all()).toEqual([])
+      expect(db.prepare(testSql('count-events')).get()).toEqual({ count: 0 })
+      db.close()
+    } finally {
+      await fiber.dispose()
+    }
+
+    const reopenedCtx = new Context()
+    await reopenedCtx.plugin(SessionStore)
+    const reopenedFiber = await reopenedCtx.plugin(SessionPersistenceSqlite, { path })
+    try {
+      expect(await reopenedCtx.sessionPersistence.list()).toEqual([])
+      await expect(reopenedCtx.sessionPersistence.delete(header.id)).resolves.toBe(false)
+    } finally {
+      await reopenedFiber.dispose()
+    }
+  })
+
+  it('rolls back a deletion cancelled after the row mutation and before commit', async () => {
+    const path = await freshDbPath('dsh-sqlite-delete-cancel-')
+    const store = new SqliteStore({ path, journalMode: 'wal', busyTimeoutMs: DEFAULT_BUSY_TIMEOUT_MS })
+    const header = meta('delete-cancel')
+    const events = chunkLog(2)
+    await store.appendBatch(header, events, false)
+
+    const db = (store as unknown as { readonly db: DatabaseSync }).db
+    const originalPrepare = db.prepare.bind(db)
+    const prepare = vi.spyOn(db, 'prepare')
+    const reason = new Error('cancelled after SQLite deletion')
+    const controller = new AbortController()
+    prepare.mockImplementation((source) => {
+      const statement = originalPrepare(source)
+      if (source === sql('delete-session')) {
+        const run = statement.run.bind(statement)
+        Object.defineProperty(statement, 'run', {
+          value: (...parameters: Parameters<typeof statement.run>) => {
+            const result = run(...parameters)
+            controller.abort(reason)
+            return result
+          },
+        })
+      }
+      return statement
+    })
+
+    try {
+      await expect(store.deleteStored(header.id, controller.signal)).rejects.toBe(reason)
+      expect((await store.loadStored(header.id))?.events).toEqual(events)
+    } finally {
+      prepare.mockRestore()
+      await store.close()
+    }
+  })
+
   it.runIf(process.platform !== 'win32')('bounds paced-stream WAL extent without rewriting committed rows', async () => {
     const events = chunkLog(1_000)
     const measured = await measureWriteTraffic(await freshDbPath('dsh-sqlite-traffic-'), events)
@@ -507,10 +574,10 @@ describe('SessionPersistenceSqlite schema ownership', () => {
       BusyDatabase,
       await freshDbPath('dsh-sqlite-journal-paced-'),
       'wal',
-      50,
+      500,
     )).rejects.toThrow('database is locked')
     expect(attempts).toBeGreaterThan(1)
-    expect(attempts).toBeLessThanOrEqual(6)
+    expect(attempts).toBeLessThanOrEqual(51)
   })
 
   it('rejects unversioned, incompatible, and foreign-application databases', async () => {

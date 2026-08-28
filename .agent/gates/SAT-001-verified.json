@@ -1,0 +1,92 @@
+{
+  "record_id": "SAT-001-VERIFIED",
+  "timestamp": "2026-08-28T05:30:31-03:00",
+  "gate_id": "VERIFIED",
+  "scope": "State-of-the-Art evidence integrity and real AgentLoop lifecycle follow-up",
+  "scope_ref": "SAT-001",
+  "version": 1,
+  "criteria": [
+    {
+      "id": "V-001-READINESS-CEILING",
+      "description": "The readiness checker rejects a higher classification when any scorecard category is failed, unavailable, or not run.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": [".agent/verification.jsonl#VER-SAT-001-FINAL", "artifacts/engineering/readiness.json"],
+      "confidence": "HIGH",
+      "limitations": "The checker validates supplied records and hashes; it does not execute commands or independently attest free-form prose."
+    },
+    {
+      "id": "V-002-HOST-BINDING",
+      "description": "The evidence and readiness records are bound to the current checkout fingerprint and Linux x64 Node 22.19.0 host identity.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": [".agent/verification.jsonl#VER-SAT-001-FINAL", "artifacts/engineering/evidence.json", "artifacts/engineering/readiness.json"],
+      "confidence": "HIGH",
+      "limitations": "The recorded host is Linux x64; this does not provide Windows or macOS evidence."
+    },
+    {
+      "id": "V-003-AGENTLOOP-SOAK",
+      "description": "The keyless AgentLoop workload measures real create/resume lifecycle behavior separately from synthetic persistence cardinality and leaves no retained sessions.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": [".agent/verification.jsonl#VER-SAT-001-FINAL", "artifacts/engineering/agent-loop-soak.json", "artifacts/engineering/agent-soak.json"],
+      "confidence": "HIGH",
+      "limitations": "The deterministic adapter does not prove live provider behavior, subagent scheduling, workflow execution, or multi-hour resource slopes."
+    },
+    {
+      "id": "V-004-REGRESSION-DOCS-RELEASE",
+      "description": "Authorized source, artifact, runtime, documentation, coverage, release, and hygiene verification passes on the available toolchain.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": [".agent/verification.jsonl#VER-SAT-001-FINAL", "artifacts/engineering/evidence.json"],
+      "confidence": "HIGH",
+      "limitations": "Skipped provider/platform lanes and unsigned publication remain outside this gate."
+    },
+    {
+      "id": "V-005-AUTHORITY-LIMITS",
+      "description": "The final audit and authority record distinguish completed local work from unavailable or unauthorized external work.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": [".agent/authority.jsonl#AUTH-SAT-001-LOCAL", ".agent/verification.jsonl#VER-SAT-001-FINAL", "docs/engineering/state-of-the-art-final-audit.md"],
+      "confidence": "HIGH",
+      "limitations": "A new authority scope is required before credentialed provider traffic, native non-Linux execution, signing, publication, retention policy, or generic live-control work."
+    }
+  ],
+  "evidence": [
+    ".agent/verification.jsonl#VER-SAT-001-FINAL",
+    ".agent/authority.jsonl#AUTH-SAT-001-LOCAL",
+    "artifacts/engineering/evidence.json",
+    "artifacts/engineering/readiness.json"
+  ],
+  "confidence": "HIGH",
+  "gaps": [
+    "Live DeepSeek provider behavior",
+    "Windows and macOS execution",
+    "Operating-system hostile-code isolation",
+    "Separate operating-system process race evidence",
+    "Retention policy and generic live resume/fork/workflow control",
+    "Release signing and independent semantic attestation"
+  ],
+  "conditions": [
+    "Keep the readiness classification at MVP until every unavailable category has fresh evidence.",
+    "Regenerate the evidence pair after any non-ignored worktree change.",
+    "Open a new authorized task for provider, platform, signing, publication, retention, or generic live-control work."
+  ],
+  "authority": {
+    "required": true,
+    "state": "CONFIRMED",
+    "actor": "requesting user",
+    "scope": "Local pre-release implementation and verification for the State-of-the-Art follow-up",
+    "decision": "Authorize repository-local code, tests, documentation, agent notes, and evidence recording only",
+    "evidence_ref": ".agent/authority.jsonl#AUTH-SAT-001-LOCAL",
+    "expires_or_revalidates": "2026-09-27T17:56:00-03:00 or before any external or production action"
+  },
+  "residual_risk": "HIGH",
+  "decision": "PASS",
+  "next_action": "Revalidate the evidence pair after any non-ignored change; open a new authorized task for unavailable provider, platform, signing, publication, retention, or generic live-control lanes.",
+  "revalidation_triggers": [
+    "Any non-ignored source, documentation, control-plane, or artifact change",
+    "Any request for provider traffic, native platform execution, external publication, signing, retention policy, or production release"
+  ],
+  "supersedes": "SAT-000-VERIFIED"
+}

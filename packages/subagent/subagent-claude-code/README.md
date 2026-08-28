@@ -44,8 +44,8 @@ Production omits `pathToClaudeCodeExecutable`, so Agent SDK 0.3.220 selects the 
 This package is an optional Profile Bundle. Install it into the target Profile, then restart that Profile; installation brings the pinned Agent SDK and one compatible platform CLI payload into that Profile, while the declared `cordis.patch.yml` layer registers only the dormant `claude-code` Host provider and starts no Claude process. Removing the package withdraws that provider and its private runtime closure on the next Profile start.
 
 ```sh
-dsh plugin --profile <name> add @deepseek-ai/dsh-subagent-claude-code
-dsh plugin --profile <name> remove @deepseek-ai/dsh-subagent-claude-code
+dsh plugin --profile <name> add @deepseek-ai/dsh-subagent-claude-code --yes
+dsh plugin --profile <name> remove @deepseek-ai/dsh-subagent-claude-code --yes
 dsh --profile <name>
 ```
 

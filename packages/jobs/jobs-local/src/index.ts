@@ -4,8 +4,9 @@
  * snapshots, never live state.
  *
  * Registrations outlive producer and controller fibers. Agent or service
- * disposal cancels live work and awaits compliant producers; a throwing
- * teardown cancel force-fails only the record and reports a possible orphan.
+ * disposal cancels live work and awaits compliant producers; a throwing or
+ * non-settling teardown is force-failed after the configured bound and reports
+ * a possible orphan.
  * @module @deepseek-ai/dsh-jobs-local
  */
 
@@ -14,7 +15,7 @@ import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { AnonymousEntries, ScopedLayers, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { ScopeLayer } from '@deepseek-ai/dsh-scope'
-import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
+import { deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { JobRegistry, JobId } from '@deepseek-ai/dsh-jobs'
 import type {
   JobDoneListener, JobKind, JobOutcome, JobRead, JobSnapshot, JobStart, JobStatus,
@@ -27,6 +28,9 @@ export const TASK_WAIT_TIMEOUT = 'TASK_WAIT_TIMEOUT'
 /** Default maximum number of active jobs in one exact-owner bucket. */
 const DEFAULT_MAX_CONCURRENT_TASKS_PER_OWNER = 10
 
+/** Default bound for provider teardown that does not settle its completion promise. */
+const DEFAULT_TEARDOWN_TIMEOUT_MS = 5_000
+
 /** Configuration for the process-local job registry. */
 export interface Config {
   /**
@@ -34,6 +38,11 @@ export interface Config {
    * omission defaults to 10.
    */
   maxConcurrentJobsPerOwner?: number
+  /**
+   * Maximum time owner or service teardown waits after cancellation for
+   * producer `done` promises; omission defaults to 5 seconds.
+   */
+  teardownTimeoutMs?: number
 }
 
 /** The registry's mutable per-job record (never handed out — see {@link LocalJobRegistry.snapshot}). */
@@ -95,10 +104,17 @@ export class LocalJobRegistry extends JobRegistry {
       .min(1)
       .max(Number.MAX_SAFE_INTEGER)
       .default(DEFAULT_MAX_CONCURRENT_TASKS_PER_OWNER),
+    teardownTimeoutMs: z.number()
+      .step(1)
+      .min(1)
+      .max(MAX_TIMER_DELAY_MS)
+      .default(DEFAULT_TEARDOWN_TIMEOUT_MS),
   })
 
   /** Schemastery-defaulted active-job limit. */
   private readonly maxConcurrentJobsPerOwner: number
+  /** Schemastery-defaulted bound for non-settling producer teardown. */
+  private readonly teardownTimeoutMs: number
   private store = new Map<JobId, TrackedTask>()
   private counters = new Map<string, number>()
   /**
@@ -124,6 +140,7 @@ export class LocalJobRegistry extends JobRegistry {
     super(ctx)
     // Schemastery validates and fills the default before constructing the service.
     this.maxConcurrentJobsPerOwner = (config as Required<Config>).maxConcurrentJobsPerOwner
+    this.teardownTimeoutMs = (config as Required<Config>).teardownTimeoutMs
     this.selfCtx = ctx
     ctx.effect(() => () => this.disposeAll(), 'jobs teardown')
   }
@@ -175,12 +192,27 @@ export class LocalJobRegistry extends JobRegistry {
     }
     this.store.set(id, job)
 
+    // A producer that never settles `done` must not keep this registry or the
+    // task record alive after bounded teardown has removed them. Both weak
+    // references are necessary: the callback is owned by the producer's
+    // promise, while the registry owns the settlement method.
+    const registryRef = new WeakRef(this)
+    const jobRef = new WeakRef(job)
     void hooks.done.then(
-      (outcome) => { this.settle(job, outcome) },
+      (outcome) => {
+        const registry = registryRef.deref()
+        const currentJob = jobRef.deref()
+        if (registry === undefined || currentJob === undefined) return
+        registry.settle(currentJob, outcome)
+      },
       (error: unknown) => {
+        const registry = registryRef.deref()
+        const currentJob = jobRef.deref()
+        if (registry === undefined || currentJob === undefined) return
+        if (isTerminal(currentJob.status)) return
         // Contain a producer contract violation (`done` rejected) so cleanup and waiters cannot hang.
-        this.selfCtx.logger.warn(`jobs: job ${job.id} producer done promise rejected (producer contract violation): ${String(error)}`)
-        this.settle(job, { status: 'failed', detail: String(error) })
+        registry.selfCtx.logger.warn(`jobs: job ${currentJob.id} producer done promise rejected (producer contract violation): ${String(error)}`)
+        registry.settle(currentJob, { status: 'failed', detail: String(error) })
       },
     )
     // Registration is complete and cannot fail from here, so the visible set
@@ -463,11 +495,11 @@ export class LocalJobRegistry extends JobRegistry {
     this.ownerCleanups.set(owner, detach)
   }
 
-  /** Cancel, await terminal records, and drop every job owned by one exact agent lifecycle. */
+  /** Cancel, boundedly await terminal records, and drop one exact owner's jobs. */
   private async disposeOwned(owner: Agent): Promise<void> {
     const owned = [...this.store.values()].filter(job => job.owner === owner)
     this.cancelForTeardown(owned, 'owner disposed')
-    await Promise.all(owned.map(job => job.settled))
+    await this.awaitTeardown(owned, 'owner')
     for (const job of owned) this.store.delete(job.id)
     // Removal is the one visible-set change no per-job record carries, so it
     // must be announced here or an observer keeps the dropped rows forever.
@@ -475,8 +507,9 @@ export class LocalJobRegistry extends JobRegistry {
   }
 
   /**
-   * Close listeners, cancel live jobs, await settlement, and detach owner
-   * effects. Throwing cancels are force-failed to avoid teardown deadlock.
+   * Close listeners, cancel live jobs, boundedly await settlement, and detach
+   * owner effects. Throwing or non-settling cancels are force-failed to avoid
+   * teardown deadlock.
    */
   private async disposeAll(): Promise<void> {
     // The flag is the whole guard: each layer entry's undo belongs to the fiber
@@ -484,7 +517,7 @@ export class LocalJobRegistry extends JobRegistry {
     this.listenersClosed = true
     const all = [...this.store.values()]
     this.cancelForTeardown(all, 'jobs service disposed')
-    await Promise.all(all.map(job => job.settled))
+    await this.awaitTeardown(all, 'service')
     // Distinct owners whose records just disappeared. A change observer files
     // into the layer of the context that registered it, so a consumer mounted
     // outside this service — the api-proxy carrier registers from the mux
@@ -500,9 +533,44 @@ export class LocalJobRegistry extends JobRegistry {
   }
 
   /**
+   * Wait for every teardown record, then force-fail live records at the
+   * configured bound. Force-settlement commits the record before callers drop
+   * it, so waiters and visible-set observers cannot retain a live job after
+   * disposal returns. The producer may still own an orphaned resource when its
+   * `done` promise violates the hook contract.
+   * @param jobs - records whose cancellation has already been requested.
+   * @param scope - teardown owner used in the diagnostic message.
+   * @returns resolves after all records are terminal, including forced ones.
+   */
+  private async awaitTeardown(jobs: TrackedTask[], scope: 'owner' | 'service'): Promise<void> {
+    if (jobs.length === 0) return
+    let timer!: NodeJS.Timeout
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        for (const job of jobs) {
+          if (isTerminal(job.status)) continue
+          const detail = `teardown timed out after ${this.teardownTimeoutMs}ms waiting for producer done; work may be orphaned`
+          this.selfCtx.logger.warn(`jobs: ${scope} teardown timed out for ${job.id}; record forced failed and work may be orphaned`)
+          this.settle(job, { status: 'failed', detail })
+        }
+        resolve()
+      }, this.teardownTimeoutMs)
+    })
+    try {
+      await Promise.race([
+        Promise.all(jobs.map(job => job.settled)).then(() => undefined),
+        timeout,
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /**
    * Cancel jobs during teardown with per-job containment. A throwing cancel
    * force-fails the record and reports a possible orphan; a cancel that returns
-   * without settling remains indistinguishable from a slow stop and may stall.
+   * without settling is force-failed by {@link awaitTeardown} at the configured
+   * bound.
    */
   private cancelForTeardown(jobs: TrackedTask[], reason: string): void {
     for (const job of jobs) {

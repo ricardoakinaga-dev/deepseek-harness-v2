@@ -1,12 +1,10 @@
 /**
- * `dsh plugin --profile <name> <args...>` — profile plugin management as a
- * thin pnpm forwarder: initialize the profile on first use, run
- * `pnpm <args...>` in the profile directory, then reconcile the
- * `dsh.profile.bundles` layer list against the installed state (a dependency
- * resolving to a package that declares `dsh.bundle` joins the layer stack; a
- * removed or bundle-less dependency leaves it). Reconciling by installed
- * state, not by dependency diff, means `update` activates a package that
- * gained its `dsh.bundle` declaration in a newer version.
+ * `dsh plugin --profile <name> <args...>` — a guarded package-manager escape
+ * hatch. Read-only inspection verbs are allowlisted; profile mutations require
+ * `--yes`; global/root overrides and arbitrary execution verbs are refused
+ * before profile initialization. Successful package-manager operations are
+ * reconciled against the installed state so a dependency whose manifest
+ * declares `dsh.bundle` joins the layer stack.
  * @module @deepseek-ai/dsh/plugin
  */
 
@@ -24,8 +22,42 @@ import {
   type ProfileManifest,
 } from '@deepseek-ai/dsh-app-boot'
 import { INSTALL_ANCHOR } from './profile-boot.ts'
+import { CLI_EXIT_CODES } from './exit-codes.ts'
 
 const NAME = 'dsh'
+const READ_ONLY_PNPM_COMMANDS = new Set(['why', 'list', 'outdated', 'view', 'info', 'which', 'licenses', 'root'])
+const MUTATING_PNPM_COMMANDS = new Set(['add', 'remove', 'uninstall', 'update', 'install'])
+const FORBIDDEN_PNPM_ARGUMENTS = new Set(['--dir', '-C', '--workspace-root', '--global', '-g'])
+
+function isForbiddenPnpmArgument(argument: string): boolean {
+  return FORBIDDEN_PNPM_ARGUMENTS.has(argument)
+    || argument.startsWith('--dir=')
+    || argument.startsWith('--workspace-root=')
+    || argument.startsWith('--global=')
+    || argument.startsWith('-C') && argument.length > 2
+}
+
+function refuseForwardedCommand(reason: string): number {
+  process.stderr.write(`${NAME} plugin: refused — ${reason}\n`)
+  process.stderr.write('next: use plugin list, inspect, or validate for read-only diagnostics; install or edit trusted profile files through an approved release workflow\n')
+  return CLI_EXIT_CODES.security
+}
+
+/** Check the legacy forwarder before it initializes a profile or starts pnpm. */
+function authorizeForwardedCommand(args: readonly string[]): { forwarded: string[] } | { refused: number } {
+  if (args.some(isForbiddenPnpmArgument)) {
+    return { refused: refuseForwardedCommand('profile-root and global package-manager overrides are not allowed') }
+  }
+  const command = args.find(argument => !argument.startsWith('-'))
+  if (command === undefined) return { refused: refuseForwardedCommand('a package-manager verb is required') }
+  if (!READ_ONLY_PNPM_COMMANDS.has(command) && !MUTATING_PNPM_COMMANDS.has(command)) {
+    return { refused: refuseForwardedCommand(`package-manager verb ${JSON.stringify(command)} is not allowlisted; arbitrary exec/run/dlx commands are disabled`) }
+  }
+  if (MUTATING_PNPM_COMMANDS.has(command) && !args.includes('--yes')) {
+    return { refused: refuseForwardedCommand(`${command} changes the profile and requires explicit --yes`) }
+  }
+  return { forwarded: args.filter(argument => argument !== '--yes') }
+}
 
 /**
  * Whether a resolved dependency exports a profile patch, i.e. is a bundle.
@@ -118,6 +150,9 @@ function anchorPathSpec(argument: string, cwd: string): string {
  * @returns the pnpm exit code.
  */
 export function runPlugin(profile: string, args: readonly string[]): number {
+  const authorization = authorizeForwardedCommand(args)
+  if ('refused' in authorization) return authorization.refused
+  const forwarded = authorization.forwarded
   const dir = resolveProfileDir(profile)
   if (!existsSync(join(dir, 'package.json'))) {
     initProfile(dir, PROFILE_TEMPLATES[profile] ?? DEFAULT_PROFILE_BUNDLES)
@@ -126,10 +161,9 @@ export function runPlugin(profile: string, args: readonly string[]): number {
   const before = readProfileManifest(NAME, dir)
   // Windows resolves pnpm through its .cmd shim, which spawn() refuses
   // without a shell since the CVE-2024-27980 hardening.
-  const result = spawnSync('pnpm', args.map(argument => anchorPathSpec(argument, process.cwd())), {
+  const result = spawnSync(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', forwarded.map(argument => anchorPathSpec(argument, process.cwd())), {
     cwd: dir,
     stdio: 'inherit',
-    shell: process.platform === 'win32',
   })
   if (result.error !== undefined) {
     const code = (result.error as NodeJS.ErrnoException).code
@@ -147,7 +181,7 @@ export function runPlugin(profile: string, args: readonly string[]): number {
     // one; the profile owns it, and the commonest failure here is pnpm ≥10
     // blocking a git dependency's prepare (build) script until allowlisted.
     process.stderr.write(`${NAME}: pnpm failed in profile directory ${dir}\n`)
-    if (args.some(argument => /^git\+|^github:|\.git(?:#|$)/.test(argument))) {
+    if (forwarded.some(argument => /^git\+|^github:|\.git(?:#|$)/.test(argument))) {
       process.stderr.write(
         `${NAME}: git-hosted plugins build on install via their prepare script, which pnpm blocks until allowed — `
         + `add the exact key pnpm printed above under allowBuilds in ${join(dir, 'pnpm-workspace.yaml')}, then re-run\n`,

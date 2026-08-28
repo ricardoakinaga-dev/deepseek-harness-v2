@@ -61,6 +61,10 @@ const windowsOnlyCoverageExclusions = process.platform !== 'win32'
       // executes only on win32; its decision logic is unit-pinned on every
       // host through the injected-internals suites.
       'packages/subprocess/subprocess-local/src/windows-inspector.ts',
+      // The JSONL delete helper uses Windows write-through handles and is
+      // loaded only by the native Win32 durability lane. Linux exercises the
+      // POSIX delete path; the Win32 lane owns this implementation's 100% bar.
+      'packages/session/session-persistence-jsonl/src/win32.ts',
     ]
   : []
 

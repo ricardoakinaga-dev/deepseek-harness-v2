@@ -2,7 +2,67 @@
 
 [English](README.md) | 中文
 
-本参考定义 profile 启动、web 别名、插件管理和配置 dump 等命令模式。argv 由 [`src/args.ts`](../src/args.ts) 统一解析一次，[`src/bin.ts`](../src/bin.ts) 只会动态导入选中的运行器。
+本参考定义 profile、session、status、version、agent、skill、workflow、doctor、web 别名、插件管理和配置 dump 等命令模式。argv 由 [`src/args.ts`](../src/args.ts) 统一解析一次，[`src/bin.ts`](../src/bin.ts) 只会动态导入选中的运行器。
+
+## 操作发现
+
+操作命令保持窄范围：发现和验证是只读的，删除委托给已有服务，无法安全组合的生命周期操作会明确拒绝：
+
+```sh
+dsh profile list
+dsh profile inspect web
+dsh profile validate web --json
+dsh status --profile web --json
+dsh session list --profile web
+dsh session inspect <session-id> --profile web --json
+dsh plugin list --profile web --json
+dsh plugin validate --profile web --json
+dsh skill list --json
+dsh skill validate --json
+dsh agent list --profile web --json
+dsh agent create coding --profile web --from standard --dry-run --json
+dsh workflow list --profile web --json
+```
+
+`dsh profile list` 只发现 `$DSH_HOME/profiles` 下已经存在的目录；不会创建 home、初始化随附模板、修复模块链接或解析 patch 文件。`dsh profile inspect` 和 `dsh profile validate` 通过与 `dsh doctor --profile <name>` 相同的检查来读取所选 profile 已有的 manifest 和文件状态。检查缺失 profile 仍然是错误；本组命令不会静默初始化它。`validate` 在 profile 检查出现错误时返回非零状态，warning 仍会保留在报告中。
+
+`dsh status` 和 `dsh health` 是 doctor 检查的无启动别名；`--strict` 会让有意不执行的 provider probe warning 导致失败。`dsh version --json` 只读取 CLI package manifest 并返回带版本的对象，因此这些命令都不会读取 API key 或启动模型。
+
+只读报告和可拒绝的操作接受 `--json`。其 JSON stdout 只有一个带版本的报告，不包含人类说明；失败和其他诊断信息写入 stderr。支持的 `agent run` 会把输出直接交给所选驱动。报告只包含元数据：profile 列表不会计算 `!!js`，profile 检查不会启动插件代码。
+
+`dsh session list --profile <name>` 和 `dsh session inspect <id> --profile <name>` 使用已有的 `ctx.sessionPersistence` 服务，而不是另建文件扫描器。由于持久化服务由 profile 组合选择，profile 必须已经存在，命令也必须明确指定其所有者。CLI 会创建一个临时根，并且只启动组合出的 Typert 注册表、SessionStore 和受支持的 JSONL 持久化提供方；agent、LLM、Web 服务器和其他 profile 行都不会启动，因此不需要 API key，也不会发起模型请求。命令结束后会删除临时根。
+
+其余 session 操作也使用同一服务：`session delete <id> --profile <name> --dry-run` 只检查存在性而不改变存储；实际 JSONL 删除会被拒绝，因为隔离的 CLI 上下文无法阻止另一个进程继续写入。`session verify` 和 `session timeline` 调用非修改 `inspect()`，不提交恢复。`session export <id> --profile <name>` 默认是安全模式，只报告元数据、事件计数并省略 payload；`--format diagnostic` 增加序号、时间戳和事件类型，但仍不包含 payload；只有 `--format raw --ack-raw` 会读取完整 JSONL artifact，JSON 模式会标明已确认，终端 raw 模式会把 artifact 写入 stdout 并在 stderr 警告。`session fork` 和 `session resume` 返回带版本的 `supported:false` 拒绝，因为 CLI 没有通用 parent-agent 驱动，也不会复制事件文件或启动不完整的 profile。
+
+### 本地 Skill
+
+`dsh skill list [--cwd <path>] [--json]`、`dsh skill inspect <name> [--cwd <path>] [--json]` 和 `dsh skill validate [name] [--cwd <path>] [--json]` 在临时根中使用已有的 `ctx.skills` 注册表和文件系统 provider。它们读取所选项目根、`$DSH_HOME/skills` 和 `$DSH_AGENTS_HOME/skills`，不会加载 profile、求值 agent preset，也不会发起模型请求。Provider discovery 失败会报告 incomplete 并返回 provider 退出码；指定的 skill 缺失会返回 not-found 退出码。
+
+`dsh skill create <name> --yes [--description <text>] [--no-input] [--json]` 只在 `$DSH_HOME/skills` 下写入新的目录，生成 `SKILL.md`、`README.md` 和 `.validation/fixture.yml`；生成的 capability 和 permission metadata 只是说明，不授予运行时访问权。`--dry-run` 会验证名称和目标并打印带版本的计划，但不写入。已占用目标、非法 kebab-case 名称或缺少 `--yes` 都返回非成功结果，写入器不会覆盖已有路径。`skill install`、`enable`、`disable` 和 `remove` 是明确的 security 拒绝：由于不存在签名的生命周期或远程 source service，CLI 不会为这些动词调用 npm、pnpm 或编辑器。
+
+Agent 操作要求 profile 暴露已有的 `ctx.agentPresets` 注册表：`agent list`、`agent inspect <name>` 和 `agent validate <name>` 使用其 discovery/list/resolve/read 方法。`agent create <name> --profile <profile> [--from <source>] [--yes|--dry-run] [--name <display-name>] [--no-input] [--json]` 默认复制 roster default，或通过 `AgentPresets.copy` 复制指定来源；`agent clone <source> <name>` 是显式的 source-first 形式。两者都会在服务操作中再次检查来源、目标占用、可写 root 和确认状态；服务通过自己的 atomic authoring path 执行完整目录复制，不覆盖目标。`agent edit <name>` 因服务没有就地 editor API 而返回 `supported:false`，CLI 不调用任意编辑器，也不接受未经检查的 composition 文本。`agent remove <name> --yes` 使用服务自己的删除并拒绝随附 preset；`--dry-run` 会解析目标并报告 `changed:false`，但不会删除。Validate 是注册表的 discovery health 检查，不会挂载可执行的 preset 行。只有声明随附 `headless-runner` 的 profile 才能组合 `agent run --profile <name> <task>`，该命令执行正常的真实启动并遵循模型及凭据要求。`agent resume` 因没有通用 CLI resume 驱动而返回拒绝。
+
+Workflow discovery 是持久化 session 日志中已有 `tool-workflow/*` 事件的投影：`workflow list` 扫描 session，`workflow inspect <run-id>` 和 `workflow validate <run-id>` 可用 `--session <id>` 缩小范围。它们不执行脚本。`workflow run` 返回 `supported:false`；已有 `ctx.workflowEngine.start()` 要求活动 parent Agent，CLI 不会臆造该 owner 或声称模型免费运行。
+
+会话命令当前只接受 `@deepseek-ai/dsh-session-persistence-jsonl`。缺少提供方、存在多个提供方、使用其他后端、包无法解析或只读存储树启动失败时，命令会明确返回非零错误；CLI 不会把这些情况转换为空会话列表。`list()` 读取轻量级持久化 header；`inspect`、`verify` 和 `timeline` 使用持久化服务的非修改 `inspect()` 方法，报告逻辑状态，不提交崩溃修复、不恢复 Session，也不创建 Agent。机器可读的拒绝和破坏性确认失败会使用非零状态，并包含可执行的 `next` 字段。
+
+### CLI 自有退出码
+
+无启动 operational 命令、plugin inventory、skill 命令和 agent-preset authoring 使用以下稳定映射：
+
+| 代码 | 类别 | 含义 |
+|---:|---|---|
+| `0` | success | 请求或 dry run 成功完成。 |
+| `2` | usage | Commander 拒绝了命令语法或选项组合。 |
+| `3` | configuration | 本地 profile 或配置文档不可用。 |
+| `4` | validation | 输入或发现的数据无效，包括未确认的受支持修改。 |
+| `5` | permission | 当前用户不能执行所请求的文件系统操作。 |
+| `6` | provider | 必需的 provider 无法加载或未完成 discovery。 |
+| `7` | runtime | 发生未预期的操作失败。 |
+| `8` | security | 命令被 capability 或 supply-chain policy 拒绝。 |
+| `9` | not-found | 所选 profile、plugin、skill、preset 或 session 不存在。 |
+
+`--json` 报告保持 `schemaVersion`、operation 和可执行 reason 稳定；不支持的生命周期命令始终返回非零码。旧的 `dsh plugin --profile <name> <pnpm args>` 转发器有意不属于该表，并保留 pnpm 的退出码。Profile 启动和应用专属模型驱动保留其现有的 runtime 退出码。
 
 ## Profile 启动
 
@@ -10,7 +70,7 @@
 
 组合包名称先从 dsh 安装目录解析，再从 profile 目录解析。因此，内置组合包（`@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`、`@deepseek-ai/dsh-headless`）始终来自当前运行的 `dsh` 所属的安装；树外组合包则来自 profile 中由 pnpm 管理的 `node_modules`。patch 行中的裸插件 `name` 会从 profile 目录开始，按照 Node 的模块解析规则逐级向父目录查找，直至由 dsh 维护的安装后备目录 `$DSH_HOME/profiles/node_modules`。该目录为 dsh 安装中的应用和组合包所依赖的每个包各维护一个符号链接，并在每次启动时修复这些链接。
 
-`web` 和 `headless` profile 首次使用时会从随附模板自动初始化（`web`：base + web-app；`headless`：base + headless）。其他缺失的 profile 会显式报错，并提示运行 `dsh plugin --profile <name> add <package>`。
+`web` 和 `headless` profile 首次使用时会从随附模板自动初始化（`web`：base + web-app；`headless`：base + headless）。其他缺失的 profile 会显式报错，并提示先审查 package 后运行 `dsh plugin --profile <name> add <package> --yes`。
 
 ### 应用参数
 
@@ -40,25 +100,31 @@ dsh --profile web --patch ./extra.yml --dump-config
 
 ## 插件管理
 
-`dsh plugin --profile <name> <args...>` 在 profile 缺失时先初始化它（有随附模板的用模板，其他名称只装 `@deepseek-ai/dsh-base`），然后以 profile 目录为工作目录，把 `<args...>` 转发给 `pnpm`：`add`、`remove`、`why`、`update` 及其他所有 pnpm 子命令都照常可用；pnpm 必须在 PATH 上。相对路径 spec（`.`、`../plugin` 及其 `file:`/`link:` 形式）会先锚定到调用目录，因此在插件 checkout 中执行 `add .` 安装的是该 checkout，而不是 profile。每次成功运行后，系统都会根据当前安装状态更新 `dsh.profile.bundles`：如果某项依赖解析到的包在 manifest 中声明了 `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }`，该依赖就会加入配置层栈；如果某项依赖在 `update` 后获得该声明，也会随即激活。没有组合包声明的依赖仍作为普通依赖保留，并显示一次性警告；已移除的依赖则从配置层栈中删除。
+`dsh plugin --profile <name> <args...>` 在 profile 缺失时先初始化它（有随附模板的用模板，其他名称只装 `@deepseek-ai/dsh-base`），然后只以 profile 目录为工作目录运行 allowlist 中的 pnpm 动词：`why`、`list`、`outdated`、`view`、`info`、`which`、`licenses` 和 `root` 是只读操作；`add`、`remove`、`uninstall`、`update` 和 `install` 必须明确带 `--yes`；root/global 覆盖以及任意 `exec`、`run` 或 `dlx` 动词会在初始化前被拒绝。相对路径 spec（`.`、`../plugin` 及其 `file:`/`link:` 形式）会先锚定到调用目录，因此在插件 checkout 中执行 `add . --yes` 安装的是该 checkout，而不是 profile。每次成功运行后，系统都会根据当前安装状态更新 `dsh.profile.bundles`：如果某项依赖解析到的包在 manifest 中声明了 `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }`，该依赖就会加入配置层栈；如果某项依赖在 `update` 后获得该声明，也会随即激活。没有组合包声明的依赖仍作为普通依赖保留，并显示一次性警告；已移除的依赖则从配置层栈中删除。
 
 Codex 与 Claude Code subagent provider 是两个彼此独立的可选 Bundle。可以只添加一个包、在同一命令中添加两个包，或独立移除任一包：
 
 ```sh
-dsh plugin --profile <name> add @deepseek-ai/dsh-subagent-codex
-dsh plugin --profile <name> add @deepseek-ai/dsh-subagent-claude-code
-dsh plugin --profile <name> add @deepseek-ai/dsh-subagent-codex @deepseek-ai/dsh-subagent-claude-code
-dsh plugin --profile <name> remove @deepseek-ai/dsh-subagent-codex
-dsh plugin --profile <name> remove @deepseek-ai/dsh-subagent-claude-code
+dsh plugin --profile <name> add @deepseek-ai/dsh-subagent-codex --yes
+dsh plugin --profile <name> add @deepseek-ai/dsh-subagent-claude-code --yes
+dsh plugin --profile <name> add @deepseek-ai/dsh-subagent-codex @deepseek-ai/dsh-subagent-claude-code --yes
+dsh plugin --profile <name> remove @deepseek-ai/dsh-subagent-codex --yes
+dsh plugin --profile <name> remove @deepseek-ai/dsh-subagent-claude-code --yes
 ```
 
 pnpm 操作成功后只会改变磁盘上的 Profile manifest 与 Bundle 列表；正在运行的 Profile 会保留本次启动时的 Bundle 集合。添加、移除或更新 Bundle 后须重启该 Profile。这个启动边界只适用于 Bundle 成员变化，Profile 或 home 中普通 `cordis.patch.yml` 的编辑通过热重载生效。下一次启动时，每个已安装 Bundle 只注册自己的休眠 Host provider；还须在复制出的 Preset 中单独启用对应工具行，新 Agent 才能看到该工具。[Codex provider README](../../../packages/subagent/subagent-codex/README.zh.md)与 [Claude Code provider README](../../../packages/subagent/subagent-claude-code/README.zh.md)负责可执行文件、身份验证、载荷与失败细节；[base Bundle 参考](../../../packages/bundle/base/README.zh.md)负责默认依赖闭包。
 
 ```sh
-dsh plugin --profile tui add github:deepseek-harness/turtle-ui
-dsh plugin --profile tui remove turtle-ui
+dsh plugin --profile tui add github:deepseek-harness/turtle-ui --yes
+dsh plugin --profile tui remove turtle-ui --yes
 dsh --profile tui
 ```
+
+### 无启动 Plugin inventory
+
+`dsh plugin list --profile <name> [--json]` 读取已有 profile 的 `package.json`、依赖映射和有序的 `dsh.profile.bundles` 列表。`dsh plugin inspect <package> --profile <name> [--json]` 缩小到一个包，`dsh plugin validate [package] --profile <name> [--json]` 检查 package manifest、包路径包含关系和已声明的 bundle patch 文件，不导入 plugin 代码。这些命令不会初始化缺失 profile、运行包管理器或求值应用 composition。`list` 可能显示 `ready`、`plain`、`missing` 或 `invalid`；检查和验证在选中的数据不可用时返回 not-found 或 validation 退出码。
+
+`dsh plugin install|enable|disable --profile <name> [args] [--json]` 有意 fail closed。这些动词没有签名且 allowlisted 的 lifecycle provider，因此 CLI 返回 `supported:false`、security 退出码和可执行的 `next`，不会把请求转发给 npm 或 pnpm。旧包管理器形式也受到保护：修改必须带 `--yes`，任意执行动词会在 profile 初始化前被拒绝。
 
 随源码发布的 Git 托管插件会在安装期间通过 `prepare` 脚本构建，而 pnpm ≥10 默认会阻止该脚本，直到使用方明确允许。首次运行 `add` 会失败，并显示 pnpm 的 `allowBuilds` 提示；dsh 还会提示应修改该 profile 的 `pnpm-workspace.yaml`。将输出的键复制到该文件后，重新运行命令即可。安装已经构建好的 tarball 或本地 checkout 时，无需加入 `allowBuilds`。
 
@@ -88,9 +154,9 @@ dsh web --help
 
 基础组合包挂载原生 DeepSeek 适配器、settings 与凭据提供方、稳定的 `web_search` 和已禁用的会话遥测。提供方凭据依次从继承环境、`$DSH_HOME/.credentials.yaml`、调用目录的 `.env` 和 `$DSH_HOME/.env` 解析；受管文档从不物化进 `process.env`，而两个 `.env` 文件都是普通启动环境层。搜索使用 `DEEPSEEK_API_KEY` 并接受 `DEEPSEEK_SEARCH_BASE_URL`；只有 patch 层插入提供方并启用 `web_fetch` 后，该工具才可用。
 
-会话遥测默认留在本地。`DSH_TELEMETRY_MODE=FULL` 将每条已投影会话事件作为 OTLP/HTTP 日志流式发送，`DSH_TELEMETRY_MODE=FEEDBACK_ONLY` 则仅在记录反馈时上传会话日志后缀。`DSH_TELEMETRY_OTLP_URL` 选择其他 collector。任何非空的 `DSH_TELEMETRY_DISABLED` 都是具有最终效力的遥测强制关闭开关。随附基础配置没有遥测脱敏规则，因此显式启用的导出可能包含消息文本、工具参数和结果，以及 workspace 路径；相关部署决策见[默认关闭 Agent Note](../../../.agents/notes/implemented/feature/2026-08-10-telemetry-default-off.zh.md)。
+会话遥测默认留在本地。`DSH_TELEMETRY_MODE=FULL` 将每条已投影会话事件作为 OTLP/HTTP 日志流式发送，`DSH_TELEMETRY_MODE=FEEDBACK_ONLY` 则仅在记录反馈时上传会话日志后缀。`DSH_TELEMETRY_OTLP_URL` 选择其他 collector。任何非空的 `DSH_TELEMETRY_DISABLED` 都是具有最终效力的遥测强制关闭开关。启用遥测后，系统会在导出前使用内置启发式规则清理常见凭据字段、Bearer 令牌、API key 前缀和私钥区块；它不会删除普通消息文本、工具参数、结果或 workspace 路径。相关部署决策见[默认关闭 Agent Note](../../../.agents/notes/implemented/feature/2026-08-10-telemetry-default-off.zh.md)。
 
-通过 `dsh plugin --profile <name> add <package-or-git-spec>` 安装外部插件组合包。安装的包拥有其依赖，并贡献其声明的 `cordis.patch.yml` 层。CLI 还随附 `@deepseek-ai/dsh-mcp-client` 作为供 patch 层使用的依赖，但默认不启用 MCP 服务器，因为每条服务器命令都是 agent（智能体）沙箱之外的受信任可执行代码。
+通过 `dsh plugin --profile <name> add <package-or-git-spec> --yes` 安装外部插件组合包，但必须先审查 package 及其 install scripts。安装的包拥有其依赖，并贡献其声明的 `cordis.patch.yml` 层。CLI 还随附 `@deepseek-ai/dsh-mcp-client` 作为供 patch 层使用的依赖，但默认不启用 MCP 服务器，因为每条服务器命令都是 agent（智能体）沙箱之外的受信任可执行代码。
 
 <a id="source-execution"></a>
 

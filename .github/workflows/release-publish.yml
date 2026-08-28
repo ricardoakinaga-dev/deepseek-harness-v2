@@ -82,10 +82,34 @@ jobs:
       - name: Verify packed install
         run: pnpm run release:verify-packed-install --family dsh --from dist/npm --from dist/npm-vendor --from dist/npm-landlock
 
+      - name: Generate release evidence manifest
+        run: >-
+          pnpm run release:evidence -- write --family dsh --root dist/npm
+          --check "release-version=pnpm run release:verify --family dsh"
+          --check "build=pnpm run build:official"
+          --check "release-pack=pnpm run release:pack --family dsh --out dist/npm"
+          --check "packed-install=pnpm run release:verify-packed-install --family dsh --from dist/npm --from dist/npm-vendor --from dist/npm-landlock"
+
+      - name: Verify release evidence manifest
+        run: pnpm run release:evidence -- verify --family dsh --root dist/npm
+
+      - name: Generate SBOM and release provenance
+        run: pnpm run release:supply-chain -- write --family dsh --root dist/npm --out dist/release-evidence
+
+      - name: Verify SBOM and release provenance
+        run: pnpm run release:supply-chain -- verify --family dsh --root dist/npm --out dist/release-evidence
+
       - uses: actions/upload-artifact@v4
         with:
           name: dsh-npm-tarballs
           path: dist/npm/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-release-evidence
+          path: dist/release-evidence/*
           if-no-files-found: error
           retention-days: 7
 
@@ -124,6 +148,17 @@ jobs:
         with:
           name: dsh-npm-tarballs
           path: dist/npm
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dsh-release-evidence
+          path: dist/release-evidence
+
+      - name: Verify release evidence manifest
+        run: pnpm run release:evidence -- verify --family dsh --root dist/npm
+
+      - name: Verify SBOM and release provenance
+        run: pnpm run release:supply-chain -- verify --family dsh --root dist/npm --out dist/release-evidence
 
       - name: Publish tarballs
         env:

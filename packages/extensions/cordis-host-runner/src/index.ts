@@ -21,7 +21,7 @@ import type {
   DynamicCordisPluginInspection,
   DynamicCordisReference, DynamicCordisRun,
 } from './registry.ts'
-import { createSandbox, evaluateHostCode, precheckCode } from './sandbox.ts'
+import { createSandbox, evaluateHostCode, precheckCode, sandboxValueProtector } from './sandbox.ts'
 import type {
   ApprovalRequestId, CordisDynamicPackageId, CordisDynamicPluginId, CordisDynamicPluginRunId, CordisErrorDetails,
   CordisDynamicRunMode, CordisInspectProviderManifest, CordisInspectQueryResolution,
@@ -88,6 +88,12 @@ declare module '@deepseek-ai/cordis' {
 export interface Config {
   /** Maximum synchronous VM evaluation time in milliseconds. */
   vmTimeoutMs?: number
+  /**
+   * Permit model-originated activation of Host-only dynamic packages without
+   * a user approval round. Keep disabled for deployments that execute model
+   * generated code in the host process.
+   */
+  allowUnapprovedHostRuns?: boolean
 }
 
 type ResolvedConfig = Required<Config>
@@ -126,6 +132,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
 
   static Config: z<Config> = z.object({
     vmTimeoutMs: z.number().min(1).default(5000),
+    allowUnapprovedHostRuns: z.boolean().default(false),
   })
 
   private readonly rootCtx: Context
@@ -267,7 +274,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     const attempt = this.createAttempt(plan)
     plan.plugin.nextPackageId = packageId
     plan.plugin.latestRun = attempt
-    if (plan.definition.clientCode === undefined) {
+    if (plan.definition.clientCode === undefined && this.resolved.allowUnapprovedHostRuns) {
       const started = await this.activate(plan, undefined, false, attempt)
       if (started.ok) return this.runResponse(plan.plugin, started)
       this.failAttempt(plan.plugin, attempt, 'host-load', started)
@@ -275,8 +282,8 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     }
 
     const requestId = ApprovalRequestId(this.registry.mintApprovalRequestId())
-    const requiresApproval = !plan.plugin.clientVersionUpdatesApproved
-      && !plan.plugin.approvedClientPackages.has(packageId)
+    const requiresApproval = plan.definition.clientCode === undefined
+      || (!plan.plugin.clientVersionUpdatesApproved && !plan.plugin.approvedClientPackages.has(packageId))
     attempt.approvalRequestId = requestId
     attempt.requiresApproval = requiresApproval
     attempt.status = requiresApproval ? 'awaiting-approval' : 'starting-host'
@@ -297,6 +304,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
       name: plan.definition.name,
       purpose: plan.definition.purpose,
       requiresApproval,
+      hasClientHalf: plan.definition.clientCode !== undefined,
     })
     return {
       ok: true,
@@ -730,7 +738,8 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
   }
 
   /**
-   * Invoke an active Host method while rejecting stale Client runs.
+   * Invoke an active Host method while enforcing Agent ownership and rejecting stale Client runs.
+   * @param agent - Agent whose Client half is making the call.
    * @param pluginId - Stable Plugin identity that owns the method.
    * @param pluginRunId - Exact active run authorizing the call.
    * @param method - Registered Host handler name.
@@ -739,12 +748,16 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
    */
   @Remote('invoke')
   async invoke(
+    agent: Agent,
     pluginId: CordisDynamicPluginId,
     pluginRunId: CordisDynamicPluginRunId,
     method: string,
     args: JsonValue,
   ): Promise<DynamicCordisInvokeResult> {
     const plugin = this.registry.get(pluginId)
+    if (plugin !== undefined && plugin.sessionId !== agent.id) {
+      return { ok: false, code: 'not-owned', message: `dynamic plugin "${pluginId}" is owned by another Agent` }
+    }
     if (plugin === undefined || plugin.run === undefined) {
       return { ok: false, code: 'plugin-not-running', message: `dynamic plugin "${pluginId}" is not running` }
     }
@@ -885,8 +898,9 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     hostCode: string,
     run: DynamicCordisRun,
   ): Promise<CordisErrorDetails | undefined> {
+    let sandbox!: object
     const handle = (method: unknown, fn: unknown): (() => void) => {
-      const normalized = normalizeHandler(method, fn)
+      const normalized = normalizeHandler(method, fn, sandboxValueProtector(sandbox))
       run.handlers.set(normalized.method, normalized.handler)
       const dispose = (): void => {
         if (run.handlers.get(normalized.method) === normalized.handler) run.handlers.delete(normalized.method)
@@ -895,7 +909,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
       return dispose
     }
     try {
-      const sandbox = createSandbox(plugin.pluginId, { handle })
+      sandbox = createSandbox(plugin.pluginId, { handle })
       const evaluated = await evaluateHostCode(sandbox, hostCode, plugin.pluginId, this.resolved.vmTimeoutMs)
       if (!isPlugin(evaluated)) {
         throw new Error(evaluated === undefined
@@ -906,6 +920,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
         this.requireGroup(),
         evaluated,
         (error) => { this.steerGuardFailure(plugin, run, 'Host', errorDetails(error)) },
+        sandboxValueProtector(sandbox),
       )
       return undefined
     } catch (error) {
@@ -958,7 +973,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     if (run === undefined || run.pluginRunId !== resolution.pluginRunId) {
       return { ok: false, reason: 'client-half-failed', message: `activation "${resolution.pluginRunId}" is no longer active` }
     }
-    if (attempt !== undefined && attempt.pluginRunId === run.pluginRunId) {
+    if (attempt !== undefined && attempt.pluginRunId === run.pluginRunId && plugin.packages.get(run.packageId)?.clientCode !== undefined) {
       attempt.client = {
         status: resolution.waitingFor === undefined || resolution.waitingFor.length === 0 ? 'running' : 'waiting',
         waitingFor: resolution.waitingFor ?? [],

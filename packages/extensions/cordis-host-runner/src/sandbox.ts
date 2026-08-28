@@ -3,8 +3,10 @@
  * are a tagged write-through console, the `harness` registration helpers, the encoding primitives
  * a bare vm context lacks, and callable traps over the Node APIs the sandbox deliberately
  * withholds. Traps steer filesystem, network, process, and timer work to `ctx.fs`, `ctx.web`,
- * `ctx.bash`, and Cordis timers. This keeps cooperative packages inspectable and disposable but
- * is not containment: host-realm helper functions remain an escape route.
+ * `ctx.bash`, and Cordis timers. Code generation is disabled and host values cross a realm-owned
+ * membrane, which closes the ordinary constructor escape paths. This remains cooperative
+ * in-process execution, not an OS security boundary: use explicit approval and an OS/process
+ * isolation provider for hostile third-party packages.
  *
  * The browser half never reaches this module — it is evaluated by the client-side runner in a
  * closure, with its own facade.
@@ -12,15 +14,21 @@
  */
 
 import { createContext, runInContext, Script } from 'node:vm'
-import { sandboxDefineTool, sandboxRegisterTool } from './guard.ts'
+import {
+  sandboxDefineTool,
+  sandboxRegisterTool,
+  type SandboxValueProtector,
+} from './guard.ts'
+
+const protections = new WeakMap<object, SandboxValueProtector>()
 
 /** Exact Host closure symbols exposed by the sandbox and guarded Context. */
 export const HOST_BUILTIN_INSPECTION = [
   {
     name: 'ctx',
-    description: 'Restricted Cordis Context. Prefer ctx.get(name) with an undefined check; use inject for hard dependencies.',
+    description: 'Restricted Cordis Context. Optional ctx.get(name) is available for ordinary services; services that reach secrets or external effects require inject and an approved activation.',
     signatures: [
-      'ctx.get(name: string): unknown | undefined',
+      'ctx.get(name: string): unknown | undefined (sensitive services require inject and approval)',
       'ctx.on(name: string, listener: Function): () => void',
       'ctx.provide(name: string, value: unknown): () => void',
       'ctx.effect(callback: Function, label?: string): () => void',
@@ -127,7 +135,7 @@ function nodeApiTraps(): Record<string, () => never> {
  * @returns the contextified sandbox object to pass to {@link evaluateHostCode}.
  */
 export function createSandbox(id: string, harnessExtras: Record<string, unknown> = {}): object {
-  const sandbox = {
+  const sandbox: Record<string, unknown> = {
     ...nodeApiTraps(),
     console: taggedConsole(id),
     harness: { defineTool: sandboxDefineTool, registerTool: sandboxRegisterTool, ...harnessExtras },
@@ -136,12 +144,153 @@ export function createSandbox(id: string, harnessExtras: Record<string, unknown>
     // closures over Buffer, never Buffer itself.
     btoa: (s: string) => Buffer.from(s, 'utf-8').toString('base64'),
     atob: (s: string) => Buffer.from(s, 'base64').toString('utf-8'),
-    TextEncoder,
-    TextDecoder,
   }
-  createContext(sandbox)
+  createContext(sandbox, { codeGeneration: { strings: false, wasm: false } })
+  const protector = createProtector(sandbox)
+  protections.set(sandbox, protector)
+  for (const [name, value] of Object.entries(sandbox)) {
+    if (typeof value === 'function') {
+      sandbox[name] = protector.protectFunction(value as (...args: unknown[]) => unknown)
+    }
+  }
+  sandbox.console = protector.protectObject(sandbox.console as object)
+  // Rebuild the harness after the protector exists so tool callbacks receive
+  // membrane-protected host arguments just like service and event callbacks.
+  // `harnessExtras` stays last to preserve the host runner's extension points.
+  sandbox.harness = protector.protectObject({
+    defineTool: (options: unknown) => sandboxDefineTool(options, protector),
+    registerTool: sandboxRegisterTool,
+    ...harnessExtras,
+  })
+  sandbox.btoa = protector.protectFunction(sandbox.btoa as (...args: unknown[]) => unknown)
+  sandbox.atob = protector.protectFunction(sandbox.atob as (...args: unknown[]) => unknown)
+  const encode = protector.protectFunction((value: unknown): number[] =>
+    [...Buffer.from(String(value), 'utf8')])
+  const decode = protector.protectFunction((value: unknown): string => {
+    if (!ArrayBuffer.isView(value)) throw new TypeError('TextDecoder.decode expects an ArrayBuffer view')
+    return Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('utf8')
+  })
+  const codecFactory = runInContext(`(encode, decode) => {
+    class SafeTextEncoder {
+      encode(value) { return Uint8Array.from(encode(String(value))) }
+    }
+    class SafeTextDecoder {
+      decode(value) { return decode(value) }
+    }
+    return { TextEncoder: SafeTextEncoder, TextDecoder: SafeTextDecoder }
+  }`, sandbox) as (encode: unknown, decode: unknown) => unknown
+  const safeCodecs = codecFactory(encode, decode) as { TextEncoder: unknown; TextDecoder: unknown }
+  // The codec classes are realm-owned. Their methods close over only the two
+  // already-protected host primitives, so returned byte arrays remain VM data.
+  sandbox.TextEncoder = safeCodecs.TextEncoder
+  sandbox.TextDecoder = safeCodecs.TextDecoder
   patchDualRealmInstanceof(sandbox)
   return sandbox
+}
+
+/**
+ * Return the membrane associated with a sandbox created by {@link createSandbox}.
+ * @param sandbox - contextified object previously returned by `createSandbox`.
+ * @returns the host-value membrane for that sandbox.
+ */
+export function sandboxValueProtector(sandbox: object): SandboxValueProtector {
+  const protector = protections.get(sandbox)
+  if (protector === undefined) throw new Error('sandbox was not created by createSandbox')
+  return protector
+}
+
+function createProtector(sandbox: object): SandboxValueProtector {
+  const functionPrototype = runInContext('Function.prototype', sandbox) as object
+  const objectPrototype = runInContext('Object.prototype', sandbox) as object
+  const arrayPrototype = runInContext('Array.prototype', sandbox) as object
+  const functionFactory = runInContext(
+    '(invoke) => function (...args) { return invoke(...args) }',
+    sandbox,
+  ) as (invoke: (...args: unknown[]) => unknown) => (...args: unknown[]) => unknown
+  // The contextified global object otherwise retains the host plain-object
+  // prototype. Rebase it before any sandbox code can inspect
+  // `globalThis.constructor`.
+  Object.setPrototypeOf(sandbox, objectPrototype)
+  const functions = new WeakMap<(...args: unknown[]) => unknown, (...args: unknown[]) => unknown>()
+  const objects = new WeakMap<object, object>()
+  function protectFunction(value: (...args: unknown[]) => unknown): (...args: unknown[]) => unknown {
+    if (Object.getPrototypeOf(value) === functionPrototype) return value
+    const existing = functions.get(value)
+    if (existing !== undefined) return existing
+    // The wrapper itself must be VM-owned. A host-created function retains a
+    // host-realm .prototype object even after its [[Prototype]] is rebased, so
+    // value.prototype.constructor.constructor(...) would otherwise recover
+    // the host Function constructor through an own property.
+    const wrapped = functionFactory((...args: unknown[]): unknown =>
+      protectValue(Reflect.apply(value, undefined, args)))
+    functions.set(value, wrapped)
+    return wrapped
+  }
+  function protectValue(value: unknown): unknown {
+    if (typeof value === 'function') return protectFunction(value as (...args: unknown[]) => unknown)
+    if (typeof value === 'object' && value !== null) return protectObject(value)
+    return value
+  }
+  function protectObject(value: object): object {
+    const existing = objects.get(value)
+    if (existing !== undefined) return existing
+    // Always use an extensible VM-realm shadow. Keeping an extensible Host
+    // object as the Proxy target would force non-configurable own properties
+    // (for example a function's .prototype or an array's length) to expose
+    // their raw Host values through Object.getOwnPropertyDescriptor.
+    const shadow = Array.isArray(value)
+      ? runInContext('[]', sandbox) as object
+      : runInContext('({})', sandbox) as object
+    if (Array.isArray(value)) {
+      Reflect.set(shadow, 'length', value.length)
+    }
+    const membrane = new Proxy(shadow, {
+      get(_target, property) {
+        const member = Reflect.get(value, property, value) as unknown
+        if (typeof member === 'function') {
+          return protectFunction((...args: unknown[]): unknown => Reflect.apply(
+            member as (...args: unknown[]) => unknown,
+            value,
+            args,
+          ))
+        }
+        return protectValue(member)
+      },
+      getPrototypeOf() { return Array.isArray(value) ? arrayPrototype : objectPrototype },
+      has(_target, property) {
+        return property in value
+      },
+      ownKeys(_target) {
+        return Reflect.ownKeys(value)
+      },
+      getOwnPropertyDescriptor(target, property) {
+        if (property === 'length' && Array.isArray(value)) return Reflect.getOwnPropertyDescriptor(target, property)
+        const descriptor = Reflect.getOwnPropertyDescriptor(value, property)
+        if (descriptor === undefined) return undefined
+        return {
+          enumerable: descriptor.enumerable === true,
+          configurable: true,
+          writable: true,
+          value: protectValue(Reflect.get(value, property, value)),
+        }
+      },
+      set() {
+        return false
+      },
+      defineProperty() {
+        return false
+      },
+      deleteProperty() {
+        return false
+      },
+      setPrototypeOf() {
+        return false
+      },
+    })
+    objects.set(value, membrane)
+    return membrane
+  }
+  return { protectFunction, protectObject, protectValue }
 }
 
 /**
@@ -242,9 +391,9 @@ function prettyParseContext(wrapped: string, half: 'code.host' | 'code.client', 
 
 /**
  * Evaluate a host half as the body of an async function inside the sandbox. `vmTimeoutMs` only
- * bounds the SYNCHRONOUS portion; an async body escapes it — acceptable under the module's
- * trust stance. Parse errors include the offending line and a TypeScript-removal or bracket-
- * balance hint.
+ * bounds the SYNCHRONOUS portion; asynchronous work remains subject to the cooperative Cordis
+ * lifecycle. Parse errors include the offending line and a TypeScript-removal or bracket-balance
+ * hint. This function does not claim process or OS isolation.
  * @param sandbox - the contextified object from {@link createSandbox}.
  * @param code - the model-written function body; must `return` a plugin.
  * @param id - the package id, used as the vm filename (`cordis-dyn-<id>.js`).

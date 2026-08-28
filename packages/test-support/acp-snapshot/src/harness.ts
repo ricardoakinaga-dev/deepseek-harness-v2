@@ -37,6 +37,20 @@ export type { AgentUnderTest } from './launcher.ts'
 const DEFAULT_WAIT_TIMEOUT_MS = 10_000
 const WAIT_POLL_INTERVAL_MS = 10
 
+/** Run a polling assertion while preserving its diagnostic when Vitest times out. */
+async function waitForDiagnostic(
+  check: () => Promise<void> | void,
+  failure: () => Error,
+  timeoutMs: number,
+): Promise<void> {
+  try {
+    await vi.waitFor(check, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+  } catch (error: unknown) {
+    if (error instanceof Error && error.message === 'Timed out in waitFor!') throw failure()
+    throw error
+  }
+}
+
 /**
  * One step of a scenario's deterministic input script (`input.json`). The
  * harness interprets these in order. `newSession` captures the server-issued
@@ -531,7 +545,11 @@ async function waitForPersistedTurnStart(
   minimumTurn?: number,
 ): Promise<void> {
   let invalidRecord: { error: unknown } | undefined
-  await vi.waitFor(async () => {
+  const failure = (): Error => {
+    const detail = minimumTurn === undefined ? 'turn/start' : `turn/start at or beyond turn ${minimumTurn}`
+    return new Error(`snapshot-harness: session "${sessionId}" did not persist ${detail} within ${timeoutMs}ms`)
+  }
+  await waitForDiagnostic(async () => {
     const log = (await harvestSessionLogs(root)).find(candidate => candidate.id === sessionId)
     let openTurn: number | undefined
     try {
@@ -544,10 +562,9 @@ async function waitForPersistedTurnStart(
       return
     }
     if (openTurn === undefined || (minimumTurn !== undefined && openTurn < minimumTurn)) {
-      const detail = minimumTurn === undefined ? 'turn/start' : `turn/start at or beyond turn ${minimumTurn}`
-      throw new Error(`snapshot-harness: session "${sessionId}" did not persist ${detail} within ${timeoutMs}ms`)
+      throw failure()
     }
-  }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+  }, failure, timeoutMs)
   if (invalidRecord !== undefined) throw invalidRecord.error
 }
 
@@ -562,12 +579,13 @@ async function waitForPersistedTurnEnd(
   sessionId: string,
   timeoutMs = DEFAULT_WAIT_TIMEOUT_MS,
 ): Promise<void> {
-  await vi.waitFor(async () => {
+  const failure = (): Error => new Error(
+    `snapshot-harness: session "${sessionId}" did not persist turn/end within ${timeoutMs}ms`,
+  )
+  await waitForDiagnostic(async () => {
     const log = (await harvestSessionLogs(root)).find(candidate => candidate.id === sessionId)
-    if (log === undefined || !latestTurnIsClosed(log.content)) {
-      throw new Error(`snapshot-harness: session "${sessionId}" did not persist turn/end within ${timeoutMs}ms`)
-    }
-  }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+    if (log === undefined || !latestTurnIsClosed(log.content)) throw failure()
+  }, failure, timeoutMs)
 }
 
 /**
@@ -584,16 +602,15 @@ async function waitForPersistedChildTurnEnd(
   timeoutMs = DEFAULT_WAIT_TIMEOUT_MS,
   minimumTurn = 1,
 ): Promise<void> {
-  await vi.waitFor(async () => {
+  const failure = (): Error => new Error(
+    `snapshot-harness: subagent child #${child} did not persist closed turn ${minimumTurn} within ${timeoutMs}ms`,
+  )
+  await waitForDiagnostic(async () => {
     const log = (await harvestSessionLogs(root))[child]
     if (log === undefined || !latestTurnIsClosed(log.content)
       || !hasRequestHeaderAfterDescriptor(log.content)
-      || !hasClosedTurn(log.content, minimumTurn)) {
-      throw new Error(
-        `snapshot-harness: subagent child #${child} did not persist closed turn ${minimumTurn} within ${timeoutMs}ms`,
-      )
-    }
-  }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+      || !hasClosedTurn(log.content, minimumTurn)) throw failure()
+  }, failure, timeoutMs)
 }
 
 /** Whether a raw session log contains the requested closed turn. */
@@ -611,16 +628,17 @@ async function waitForPersistedGoalPhase(
   phase: string,
   timeoutMs = DEFAULT_WAIT_TIMEOUT_MS,
 ): Promise<void> {
-  await vi.waitFor(async () => {
+  const failure = (): Error => new Error(
+    `snapshot-harness: session "${sessionId}" did not persist goal phase "${phase}" within ${timeoutMs}ms`,
+  )
+  await waitForDiagnostic(async () => {
     const content = (await harvestSessionLogs(root)).find(log => log.id === sessionId)?.content
     const matched = content?.split('\n').filter(Boolean).some((line) => {
       const event = JSON.parse(line) as { type?: unknown; data?: { goal?: { phase?: unknown } } }
       return event.type === 'goal/change' && event.data?.goal?.phase === phase
     }) ?? false
-    if (!matched) {
-      throw new Error(`snapshot-harness: session "${sessionId}" did not persist goal phase "${phase}" within ${timeoutMs}ms`)
-    }
-  }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+    if (!matched) throw failure()
+  }, failure, timeoutMs)
 }
 
 /** Wait until an inserted inbox message contains scenario-owned text. */
@@ -630,7 +648,10 @@ async function waitForPersistedInboxMessage(
   text: string,
   timeoutMs = DEFAULT_WAIT_TIMEOUT_MS,
 ): Promise<void> {
-  await vi.waitFor(async () => {
+  const failure = (): Error => new Error(
+    `snapshot-harness: session "${sessionId}" did not persist expected inbox message within ${timeoutMs}ms`,
+  )
+  await waitForDiagnostic(async () => {
     const log = (await harvestSessionLogs(root)).find(candidate => candidate.id === sessionId)
     const matched = log?.content.split('\n').some((line) => {
       if (line.length === 0) return false
@@ -642,10 +663,8 @@ async function waitForPersistedInboxMessage(
         message.content?.some(block => block.type === 'text'
           && typeof block.text === 'string' && block.text.includes(text))) === true
     }) ?? false
-    if (!matched) {
-      throw new Error(`snapshot-harness: session "${sessionId}" did not persist expected inbox message within ${timeoutMs}ms`)
-    }
-  }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+    if (!matched) throw failure()
+  }, failure, timeoutMs)
 }
 
 /** Whether a child log contains model work after its own descriptor event. */
@@ -665,12 +684,13 @@ async function waitForPersistedTitleAfterTurnEnd(
   sessionId: string,
   timeoutMs = DEFAULT_WAIT_TIMEOUT_MS,
 ): Promise<void> {
-  await vi.waitFor(async () => {
+  const failure = (): Error => new Error(
+    `snapshot-harness: session "${sessionId}" did not persist session/title after turn/end within ${timeoutMs}ms`,
+  )
+  await waitForDiagnostic(async () => {
     const log = (await harvestSessionLogs(root)).find(candidate => candidate.id === sessionId)
-    if (log === undefined || !latestTitleFollowsTurnEnd(log.content)) {
-      throw new Error(`snapshot-harness: session "${sessionId}" did not persist session/title after turn/end within ${timeoutMs}ms`)
-    }
-  }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+    if (log === undefined || !latestTitleFollowsTurnEnd(log.content)) throw failure()
+  }, failure, timeoutMs)
 }
 
 /** Wait until a complete record of `type` follows the latest closed turn. */
@@ -680,12 +700,13 @@ async function waitForPersistedEventAfterTurnEnd(
   type: string,
   timeoutMs = DEFAULT_WAIT_TIMEOUT_MS,
 ): Promise<void> {
-  await vi.waitFor(async () => {
+  const failure = (): Error => new Error(
+    `snapshot-harness: session "${sessionId}" did not persist ${type} after turn/end within ${timeoutMs}ms`,
+  )
+  await waitForDiagnostic(async () => {
     const log = (await harvestSessionLogs(root)).find(candidate => candidate.id === sessionId)
-    if (log === undefined || !latestEventFollowsTurnEnd(log.content, type)) {
-      throw new Error(`snapshot-harness: session "${sessionId}" did not persist ${type} after turn/end within ${timeoutMs}ms`)
-    }
-  }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+    if (log === undefined || !latestEventFollowsTurnEnd(log.content, type)) throw failure()
+  }, failure, timeoutMs)
 }
 
 /** Wait for a cwd-relative marker proving an external action reached readiness. */
@@ -695,11 +716,12 @@ async function waitForWorkspaceFile(
   timeoutMs = DEFAULT_WAIT_TIMEOUT_MS,
 ): Promise<void> {
   const target = join(cwd, path)
-  await vi.waitFor(() => {
-    if (!existsSync(target)) {
-      throw new Error(`snapshot-harness: workspace file "${path}" did not appear within ${timeoutMs}ms`)
-    }
-  }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+  const failure = (): Error => new Error(
+    `snapshot-harness: workspace file "${path}" did not appear within ${timeoutMs}ms`,
+  )
+  await waitForDiagnostic(() => {
+    if (!existsSync(target)) throw failure()
+  }, failure, timeoutMs)
 }
 
 /** Return whether the last complete raw-JSONL turn boundary closes its turn. */

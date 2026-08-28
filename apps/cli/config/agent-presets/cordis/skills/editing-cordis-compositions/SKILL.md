@@ -126,10 +126,10 @@ After a clean mount-validation, ask the user to start a session on the new prese
 Codex and Claude Code providers are independent optional Profile Bundles. Install only the products a Profile needs, then restart the Profile so its Host registers those providers:
 
 ```sh
-dsh plugin --profile <name> add @deepseek-ai/dsh-subagent-codex
-dsh plugin --profile <name> add @deepseek-ai/dsh-subagent-claude-code
-dsh plugin --profile <name> remove @deepseek-ai/dsh-subagent-codex
-dsh plugin --profile <name> remove @deepseek-ai/dsh-subagent-claude-code
+dsh plugin --profile <name> add @deepseek-ai/dsh-subagent-codex --yes
+dsh plugin --profile <name> add @deepseek-ai/dsh-subagent-claude-code --yes
+dsh plugin --profile <name> remove @deepseek-ai/dsh-subagent-codex --yes
+dsh plugin --profile <name> remove @deepseek-ai/dsh-subagent-claude-code --yes
 ```
 
 Each Bundle owns its Host availability; the preset separately grants one Agent its ordinary delegation tool. Never move a product provider into the preset and never add a product-specific settings field. Removing one package withdraws only that provider on the next Profile start.

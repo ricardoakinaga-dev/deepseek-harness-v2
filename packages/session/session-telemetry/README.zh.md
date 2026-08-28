@@ -22,9 +22,9 @@
 
 <a id="the-redact-waterfall"></a>
 
-## 脱敏 waterfall（瀑布式事件）
+## 机密处理与脱敏 waterfall（瀑布式事件）
 
-每条记录在投影后立即经过 `sessionTelemetry/record` waterfall，这是 Service Definition 的脱敏扩展点。本包自身不带任何规则：最内层的 `next()` 原样透传记录，因此未挂载监听器时，记录以捕获时的原样到达后端；导出数据能干净到什么程度，恰恰取决于部署方挂载了什么规则。监听器通过变换 `next()` 的返回值来堆叠；不调用 `next()` 就返回，即替换其下方的全部逻辑；抛出异常的监听器会在协调器的隔离范围内以 fail-closed 方式拦下这一条记录。实时捕获在追加时运行 waterfall；按需捕获则在回放权威日志时使用当时挂载的规则运行 waterfall。脱敏只作用于外发副本；权威会话日志永不改写。
+每条记录会先经过内置的常见机密清理器。它会替换凭据字段（`authorization`、API key、密码、cookie 及相似名称），以及字符串中的常见 bearer/key/private-key 形式。然后记录进入 `sessionTelemetry/record` waterfall，这是 Service Definition 为部署专用策略提供的扩展点。最内层的 `next()` 原样透传已经清理过的记录；监听器可以继续变换、在不调用 `next()` 时替换下方逻辑，或通过抛出异常以 fail-closed 方式拦下该记录。实时捕获在追加时执行这两个步骤；按需捕获则在回放权威日志时使用当时挂载的规则执行。脱敏只作用于外发副本；权威会话日志永不改写。这种启发式清理不能替代部署专用的分类策略或带认证的机密引用设计。
 
 ## handoff 游标
 
@@ -49,5 +49,5 @@
 ## 已知限制与暂缓事项
 
 - **尽力而为的投递**：游标标记的是已交接而非已投递；在重载窗口内被拆除的会话无法重新收养；崩溃时留在后端队列中的内容会丢失。持久化 outbox（spool、每 sink 游标、at-least-once）推迟到有部署方提出明确的崩溃丢失要求时再实现；见[复活 Agent Note](../../../.agents/notes/implemented/feature/2026-07-23-session-telemetry-otel-revival.zh.md)。
-- **不内置脱敏规则**：未挂载 `sessionTelemetry/record` 监听器时，记录以捕获时的原样离开进程，包括文件内容或命令输出中内嵌的任何凭据；向共享 collector 导出的部署方自行负责其规则集。
+- **启发式机密清理**：常见凭据字段和 token 格式会在部署 waterfall 前被移除，但嵌在普通文字中或未知编码中的任意机密仍可能保留；向共享 collector 导出的部署方必须添加符合分类策略的规则。
 - **按需脱敏使用当前状态**：未捕获的事件只存在于权威会话日志中。后续的 `captureSession()` 会使用当时挂载的策略，深拷贝并脱敏其当前值；不存在捕获时的遥测快照或持久化的捕获前 spool。

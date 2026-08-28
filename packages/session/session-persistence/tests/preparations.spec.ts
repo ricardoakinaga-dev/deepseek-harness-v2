@@ -168,6 +168,7 @@ describe('SessionPreparations reservation', () => {
     const first = await preparations.reserve(id, () => Promise.resolve(source), committed)
     expect(first).toBeDefined()
     expect(preparations.reservationFor(source.session)).toBe(first)
+    expect(preparations.hasExclusiveReservation(id)).toBe(true)
     expect(() => preparations.reservationFor(Session.create(id))).toThrow(/cannot publish/)
     expect(() => { preparations.assertWritable(id) }).toThrow(/is reserved/)
 
@@ -209,6 +210,7 @@ describe('SessionPreparations reservation', () => {
     expect(preparations.reservationFor(first!.source.session)).toBe(first)
     preparations.release(first!, false)
     expect(preparations.has(id)).toBe(false)
+    expect(preparations.hasExclusiveReservation(id)).toBe(false)
   })
 
   it('removes a failed commit and wakes another waiter as invalidated', async () => {
@@ -224,12 +226,14 @@ describe('SessionPreparations reservation', () => {
     })
     await commitStarted.promise
     expect(() => { preparations.assertWritable(id) }).toThrow(/is reserved/)
+    expect(preparations.hasExclusiveReservation(id)).toBe(true)
     const second = preparations.reserve(id, () => Promise.resolve(prepared('unused')), committed)
 
     commitGate.reject(failure)
     await expect(first).rejects.toBe(failure)
     await expect(second).resolves.toBeUndefined()
     expect(preparations.has(id)).toBe(false)
+    expect(preparations.hasExclusiveReservation(id)).toBe(false)
   })
 
   it('returns a post-commit cancellation to the ready pool', async () => {

@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -925,10 +926,11 @@ function schemaFace(
 }
 
 async function loadSchema(source: string): Promise<{ safeParse(value: unknown): { success: boolean } }> {
-  const root = mkdtempSync(join(import.meta.dirname, '.generated-schema-'))
+  const root = mkdtempSync(join(tmpdir(), 'dsh-typert-generated-schema-'))
   temporaryRoots.push(root)
   const path = join(root, 'schema.mjs')
-  writeFileSync(path, source)
+  const executable = source.replaceAll("from 'zod'", `from ${JSON.stringify(import.meta.resolve('zod'))}`)
+  writeFileSync(path, executable)
   const generated = await import(`${pathToFileURL(path).href}?test=${Date.now()}-${String(temporaryRoots.length)}`) as {
     Root: { safeParse(value: unknown): { success: boolean } }
   }

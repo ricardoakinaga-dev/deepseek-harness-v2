@@ -1,21 +1,26 @@
 /** Host registry and HTTP adapter for generic Connection RPC channels. */
 
+import { randomBytes } from 'node:crypto'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import {
   clientRequestSchema,
   RpcId,
   type ClientRequest,
+  HostDownlinkCapability,
   type RpcError,
   type RpcErrorDetailsMap,
   type RpcId as RpcIdType,
+  type RpcResult,
   type ServerResponse as RpcServerResponse,
 } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { bridge, type FetchHandler } from './http-bridge.ts'
 import { isTrustedApiRequest } from './api-request-trust.ts'
 import { API_PATH } from './api-path.ts'
+import { requiresHostDownlinkRpc } from './rpc.ts'
 import type {
   ConnectionRpcEndpointMatcher,
+  ConnectionRpcAuthority,
   ConnectionRpcHandler,
   ConnectionRpcHandlerOptions,
   HostConnectionHandle,
@@ -28,8 +33,22 @@ const ENDPOINT_SEGMENT_PATTERN = /^[A-Za-z0-9_$.-]+$/
 
 interface ConnectionRpcInterceptor {
   readonly matches: ConnectionRpcEndpointMatcher
+  readonly handler: ConnectionRpcHandler
   readonly fetchHandler: FetchHandler
   readonly options: ConnectionRpcHandlerOptions
+}
+
+interface HostApprovalOperation {
+  readonly requestId: string
+  readonly settles: boolean
+}
+
+/** One capability lease whose object identity belongs to one accepted Host socket. */
+export interface HostDownlinkLease {
+  /** Opaque 256-bit authority sent only over the leased socket. */
+  readonly capability: HostDownlinkCapability
+  /** Browser authority established by the Host WebSocket upgrade. */
+  readonly authority: ConnectionRpcAuthority
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -42,6 +61,8 @@ declare module '@deepseek-ai/cordis' {
 /** Host Connection service whose channel registrations belong to the caller fiber. */
 export class HostConnectionService extends Service implements HostConnectionHandle {
   private readonly interceptors = new Map<string, ConnectionRpcInterceptor>()
+  private readonly hostDownlinks = new Set<HostDownlinkLease>()
+  private readonly approvalDownlinks = new Map<string, HostDownlinkLease>()
 
   /**
    * Provide the Host half over the active HTTP server.
@@ -63,6 +84,98 @@ export class HostConnectionService extends Service implements HostConnectionHand
   }
 
   /**
+   * Mint one socket-bound capability after a trusted Host WebSocket upgrade.
+   * @param authority - authority established for the upgrade request.
+   * @returns Lease that must accompany every request and be closed with the socket.
+   */
+  openHostDownlink(authority: ConnectionRpcAuthority): HostDownlinkLease {
+    const lease: HostDownlinkLease = {
+      capability: HostDownlinkCapability(randomBytes(32).toString('base64url')),
+      authority,
+    }
+    this.hostDownlinks.add(lease)
+    return lease
+  }
+
+  /**
+   * Revoke one Host socket's capability. In-flight calls already admitted retain their result path.
+   * @param lease - exact lease returned by {@link openHostDownlink}.
+   */
+  closeHostDownlink(lease: HostDownlinkLease): void {
+    this.hostDownlinks.delete(lease)
+    for (const [requestId, owner] of this.approvalDownlinks) {
+      if (owner === lease) this.approvalDownlinks.delete(requestId)
+    }
+  }
+
+  /**
+   * Dispatch a protected RPC only when capability and socket lease are the same.
+   * @param lease - server-owned identity of the socket carrying the message.
+   * @param capability - capability echoed by the Client message.
+   * @param channel - logical RPC channel.
+   * @param endpoint - channel-relative endpoint.
+   * @param payload - channel-owned request payload.
+   * @param signal - socket or request cancellation.
+   * @returns business result, or a fail-closed transport result before the handler runs.
+   */
+  async dispatchHostDownlink(
+    lease: HostDownlinkLease,
+    capability: HostDownlinkCapability,
+    channel: string,
+    endpoint: string,
+    payload: unknown,
+    signal: AbortSignal,
+  ): Promise<RpcResult<unknown>> {
+    if (!this.hostDownlinks.has(lease) || lease.capability !== capability) {
+      return rejectedHostDownlink('Host-downlink capability does not belong to this socket')
+    }
+    if (channel !== API_PATH || !requiresHostDownlinkRpc(channel, endpoint)) {
+      return rejectedHostDownlink('endpoint is not registered for Host-downlink RPC')
+    }
+    const interceptor = this.interceptors.get(channel)
+    if (interceptor === undefined || !interceptor.matches(endpoint)) {
+      return rejectedHostDownlink('protected RPC endpoint is unavailable')
+    }
+    if (interceptor.options.authority === 'loopback' && lease.authority !== 'loopback') {
+      return rejectedHostDownlink('protected RPC endpoint requires loopback authority')
+    }
+    const approval = approvalOperation(endpoint, payload)
+    if (approval === 'invalid') {
+      return rejectedHostDownlink('protected approval RPC has no valid request identity')
+    }
+    const approvalOwner = approval === undefined
+      ? undefined
+      : this.approvalDownlinks.get(approval.requestId)
+    if (approval !== undefined && approvalOwner !== undefined && approvalOwner !== lease) {
+      return rejectedHostDownlink('run approval belongs to another Host socket')
+    }
+    const claimedApproval = approvalOwner === undefined ? approval : undefined
+    if (claimedApproval !== undefined) this.approvalDownlinks.set(claimedApproval.requestId, lease)
+    try {
+      const result = await interceptor.handler(endpoint, payload, signal)
+      if (approval !== undefined) {
+        const completed = approval.settles && acceptedResolution(result)
+        const failedStart = !approval.settles && !acceptedHostStart(result)
+        if (completed || (claimedApproval !== undefined && failedStart)) {
+          if (this.approvalDownlinks.get(approval.requestId) === lease) {
+            this.approvalDownlinks.delete(approval.requestId)
+          }
+        }
+      }
+      return result
+    } catch {
+      if (claimedApproval !== undefined
+        && this.approvalDownlinks.get(claimedApproval.requestId) === lease) {
+        this.approvalDownlinks.delete(claimedApproval.requestId)
+      }
+      return {
+        ok: false,
+        error: { code: 'internal', message: 'Host-downlink RPC handler failed', details: {} },
+      }
+    }
+  }
+
+  /**
    * Compose one shared-channel Fetch handler from its interceptor and fallback.
    * @param channel - shared channel mounted by Connection.
    * @param fallback - handler for endpoints not claimed by the interceptor.
@@ -75,6 +188,9 @@ export class HostConnectionService extends Service implements HostConnectionHand
     return {
       fetch: (request) => {
         const endpoint = endpointFromPath(channel, new URL(request.url).pathname)
+        if (endpoint !== undefined && requiresHostDownlinkRpc(channel, endpoint)) {
+          return Promise.resolve(new Response('forbidden', { status: 403 }))
+        }
         const interceptor = this.interceptors.get(channel)
         if (endpoint === undefined || interceptor === undefined || !interceptor.matches(endpoint)) {
           return fallback.fetch(request)
@@ -126,6 +242,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
     }
     const interceptor: ConnectionRpcInterceptor = {
       matches,
+      handler,
       fetchHandler: rpcFetchHandler(channel, handler),
       options,
     }
@@ -138,6 +255,35 @@ export class HostConnectionService extends Service implements HostConnectionHand
         this.interceptors.delete(channel)
       }
     }, `client-connection: ${channel} rpc interceptor`)
+  }
+}
+
+function approvalOperation(endpoint: string, payload: unknown): HostApprovalOperation | 'invalid' | undefined {
+  if (endpoint !== 'dynamicCordisRunner/runHostHalf'
+    && endpoint !== 'dynamicCordisRunner/resolveRequestRun') return undefined
+  if (!isRecord(payload) || !isRecord(payload.args)) return 'invalid'
+  const requestId = payload.args.requestId
+  if (endpoint === 'dynamicCordisRunner/runHostHalf' && requestId === null) return undefined
+  if (typeof requestId !== 'string') return 'invalid'
+  return { requestId, settles: endpoint === 'dynamicCordisRunner/resolveRequestRun' }
+}
+
+function acceptedHostStart(result: RpcResult<unknown>): boolean {
+  return result.ok && isRecord(result.value) && result.value.ok === true
+}
+
+function acceptedResolution(result: RpcResult<unknown>): boolean {
+  return result.ok && isRecord(result.value) && result.value.accepted === true
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function rejectedHostDownlink(message: string): RpcResult<never> {
+  return {
+    ok: false,
+    error: { code: 'bad-request', message, details: { issues: [] } },
   }
 }
 

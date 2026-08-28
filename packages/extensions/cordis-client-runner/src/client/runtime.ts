@@ -124,6 +124,7 @@ export interface DynamicCordisRunnerEnv {
   slots: SlotRegistry
   /** Route one `host.call` to the package's host half through the Remote namespace. */
   invoke(
+    agentId: SessionId,
     pluginId: CordisDynamicPluginId,
     pluginRunId: CordisDynamicPluginRunId,
     method: string,
@@ -346,7 +347,7 @@ export class DynamicCordisPackageRunner {
     let plugin: DynamicCordisEvaluatedPlugin | ((ctx: unknown) => unknown)
     try {
       plugin = await evaluateClientHalf(half.pluginId, half.code, {
-        invoke: (method, args) => this.env.invoke(half.pluginId, half.pluginRunId, method, args),
+        invoke: (method, args) => this.env.invoke(half.agentId, half.pluginId, half.pluginRunId, method, args),
         noteError: (message) => {
           // A loaded package's own console.error: a page-local diagnostic with
           // no wire carrier (the run round trip settled long before).

@@ -1,0 +1,310 @@
+/**
+ * Keyless long-run lifecycle check for the durable session provider.
+ *
+ * The workload repeatedly creates, appends, loads, and deletes isolated
+ * sessions. It exercises the real JSONL provider without a model key and
+ * reports resource deltas instead of treating one successful load as a soak.
+ */
+
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { availableParallelism, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks'
+import { Context } from '@deepseek-ai/cordis'
+import SessionStore, { SessionId } from '../../packages/core/session/src/index.ts'
+import type { SessionEvent, SessionHeader } from '../../packages/core/session/src/index.ts'
+import JsonlSessionPersistence from '../../packages/session/session-persistence-jsonl/src/index.ts'
+
+const ROOT = resolve(import.meta.dirname, '../..')
+const DEFAULT_SESSIONS = 100
+const DEFAULT_TURNS = 500
+const DEFAULT_MAX_RSS_GROWTH_MB = 256
+const DEFAULT_MAX_EVENT_LOOP_P95_MS = 1_000
+
+/** Options for one long-run persistence lifecycle check. */
+export interface AgentSoakOptions {
+  /** Number of independent sessions to cycle. */
+  readonly sessions: number
+  /** Number of balanced turns appended to each session. */
+  readonly turns: number
+  /** Maximum permitted process RSS growth in MiB. */
+  readonly maxRssGrowthMb: number
+  /** Maximum permitted event-loop p95 delay in milliseconds. */
+  readonly maxEventLoopP95Ms: number
+  /** Optional path for a machine-readable report. */
+  readonly write?: string
+  /** Print JSON instead of a compact human report. */
+  readonly json: boolean
+}
+
+/** Machine-readable report for one keyless long-run check. */
+export interface AgentSoakReport {
+  /** Incompatible report changes increment this number. */
+  readonly schemaVersion: 1
+  /** Host facts needed to interpret resource observations. */
+  readonly host: {
+    readonly platform: NodeJS.Platform
+    readonly arch: string
+    readonly node: string
+    readonly cpuCount: number
+  }
+  /** Workload cardinalities. */
+  readonly workload: {
+    readonly sessions: number
+    readonly turnsPerSession: number
+    readonly eventsPerSession: number
+    readonly totalEvents: number
+  }
+  /** Lifecycle operation counts. */
+  readonly operations: {
+    readonly created: number
+    readonly appended: number
+    readonly loaded: number
+    readonly deleted: number
+    readonly remaining: number
+  }
+  /** Wall-clock duration for the complete cycle. */
+  readonly durationMs: number
+  /** Resource observations around the cycle. */
+  readonly runtime: {
+    readonly memoryBefore: NodeJS.MemoryUsage
+    readonly memoryAfter: NodeJS.MemoryUsage
+    readonly rssDeltaMb: number
+    readonly heapUsedDeltaMb: number
+    readonly eventLoopDelayP95Ms: number
+    readonly activeResourcesBefore: readonly string[]
+    readonly activeResourcesAfter: readonly string[]
+  }
+  /** Explicit quality-bar failures; empty means this run met its local bar. */
+  readonly failures: readonly string[]
+}
+
+/** Run the repeated session lifecycle and return its resource report. */
+export async function runSoak(options: AgentSoakOptions): Promise<AgentSoakReport> {
+  validateOptions(options)
+  const root = await mkdtemp(join(tmpdir(), 'dsh-agent-soak-'))
+  const memoryBefore = process.memoryUsage()
+  const activeResourcesBefore = process.getActiveResourcesInfo()
+  const delay = monitorEventLoopDelay({ resolution: 20 })
+  delay.enable()
+  const started = performance.now()
+  const ctx = new Context()
+  let fiber: { dispose(): Promise<void> } | undefined
+  let created = 0
+  let appended = 0
+  let loaded = 0
+  let deleted = 0
+  let remaining = 0
+  try {
+    await ctx.plugin(SessionStore)
+    fiber = await ctx.plugin(JsonlSessionPersistence, {
+      root,
+      compression: 'zstd',
+      writeBatchMaxDelayMs: 1,
+    })
+    const events = soakEvents(options.turns)
+    for (let index = 0; index < options.sessions; index += 1) {
+      const id = SessionId(`soak-${String(index)}`)
+      const header: SessionHeader = {
+        version: 0,
+        id,
+        createdAt: index + 1,
+        cwd: ROOT,
+        delegationDepth: 0,
+      }
+      await ctx.sessionPersistence.create(header)
+      created += 1
+      await ctx.sessionPersistence.append(id, events)
+      appended += events.length
+      const inspection = await ctx.sessionPersistence.load(id)
+      if (inspection.events.length !== events.length) {
+        throw new Error(`soak session ${id} loaded ${inspection.events.length} events; expected ${events.length}`)
+      }
+      loaded += 1
+      const location = ctx.sessionPersistence.locate(header)
+      if (location === undefined) throw new Error(`soak session ${id} has no durable location after append`)
+      const artifact = await stat(location.path)
+      if (!artifact.isFile() || artifact.size === 0) throw new Error(`soak session ${id} produced an empty artifact`)
+      if (!await ctx.sessionPersistence.delete(id)) throw new Error(`soak session ${id} was not deleted`)
+      deleted += 1
+    }
+    remaining = (await ctx.sessionPersistence.list()).length
+  } finally {
+    await fiber?.dispose()
+    delay.disable()
+    await rm(root, { recursive: true, force: true })
+  }
+  // Let filesystem callbacks scheduled by the final recursive removal leave
+  // the event loop before taking the post-workload resource sample.
+  await new Promise<void>(resolve => setImmediate(resolve))
+  const memoryAfter = process.memoryUsage()
+  const runtime = {
+    memoryBefore,
+    memoryAfter,
+    rssDeltaMb: round((memoryAfter.rss - memoryBefore.rss) / 1024 / 1024),
+    heapUsedDeltaMb: round((memoryAfter.heapUsed - memoryBefore.heapUsed) / 1024 / 1024),
+    eventLoopDelayP95Ms: round(delay.percentile(95) / 1_000_000),
+    activeResourcesBefore,
+    activeResourcesAfter: process.getActiveResourcesInfo(),
+  }
+  const failures = qualityFailures(options, runtime, remaining)
+  const report: AgentSoakReport = {
+    schemaVersion: 1,
+    host: {
+      platform: process.platform,
+      arch: process.arch,
+      node: process.versions.node,
+      cpuCount: availableParallelism(),
+    },
+    workload: {
+      sessions: options.sessions,
+      turnsPerSession: options.turns,
+      eventsPerSession: options.turns * 2,
+      totalEvents: options.sessions * options.turns * 2,
+    },
+    operations: { created, appended, loaded, deleted, remaining },
+    durationMs: round(performance.now() - started),
+    runtime,
+    failures,
+  }
+  if (options.write !== undefined) {
+    await mkdir(resolve(options.write, '..'), { recursive: true })
+    await writeFile(options.write, `${JSON.stringify(report, null, 2)}\n`, { encoding: 'utf8' })
+  }
+  return report
+}
+
+function soakEvents(turns: number): SessionEvent[] {
+  const events: SessionEvent[] = []
+  for (let turn = 0; turn < turns; turn += 1) {
+    const start = turn * 2
+    events.push({ type: 'turn/start', seq: start, time: start + 1, data: { turn: turn + 1 } })
+    events.push({
+      type: 'turn/end',
+      seq: start + 1,
+      time: start + 2,
+      data: { turn: turn + 1, reason: { kind: 'completed' } },
+    })
+  }
+  return events
+}
+
+function qualityFailures(
+  options: AgentSoakOptions,
+  runtime: AgentSoakReport['runtime'],
+  remaining: number,
+): string[] {
+  const failures: string[] = []
+  if (runtime.rssDeltaMb > options.maxRssGrowthMb) {
+    failures.push(`RSS grew by ${String(runtime.rssDeltaMb)} MiB; limit is ${String(options.maxRssGrowthMb)} MiB`)
+  }
+  if (runtime.eventLoopDelayP95Ms > options.maxEventLoopP95Ms) {
+    failures.push(`event-loop p95 is ${String(runtime.eventLoopDelayP95Ms)} ms; limit is ${String(options.maxEventLoopP95Ms)} ms`)
+  }
+  if (remaining !== 0) failures.push(`session store retained ${String(remaining)} session(s) after deletion`)
+  const beforeCounts = countResources(runtime.activeResourcesBefore)
+  const afterCounts = countResources(runtime.activeResourcesAfter)
+  for (const [resource, count] of afterCounts) {
+    const baseline = beforeCounts.get(resource) ?? 0
+    if (count > baseline) {
+      failures.push(`active resource ${resource} increased from ${String(baseline)} to ${String(count)}`)
+    }
+  }
+  return failures
+}
+
+function countResources(resources: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const resource of resources) counts.set(resource, (counts.get(resource) ?? 0) + 1)
+  return counts
+}
+
+function validateOptions(options: AgentSoakOptions): void {
+  for (const [label, value] of [
+    ['sessions', options.sessions],
+    ['turns', options.turns],
+  ] as const) {
+    if (!Number.isSafeInteger(value) || value < 1) throw new Error(`--${label} must be a positive integer`)
+  }
+  for (const [label, value] of [
+    ['max-rss-growth-mb', options.maxRssGrowthMb],
+    ['max-event-loop-p95-ms', options.maxEventLoopP95Ms],
+  ] as const) {
+    if (!Number.isFinite(value) || value < 0) throw new Error(`--${label} must be a non-negative number`)
+  }
+}
+
+function parseOptions(argv: readonly string[]): AgentSoakOptions {
+  let sessions = DEFAULT_SESSIONS
+  let turns = DEFAULT_TURNS
+  let maxRssGrowthMb = DEFAULT_MAX_RSS_GROWTH_MB
+  let maxEventLoopP95Ms = DEFAULT_MAX_EVENT_LOOP_P95_MS
+  let write: string | undefined
+  let json = false
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]
+    if (arg === undefined) throw new Error('soak option disappeared while parsing argv')
+    if (arg === '--') continue
+    if (arg === '--help') {
+      printUsage()
+      process.exit(0)
+    } else if (arg === '--json') json = true
+    else if (arg.startsWith('--sessions=')) sessions = positiveInt(arg.slice('--sessions='.length), 'sessions')
+    else if (arg.startsWith('--turns=')) turns = positiveInt(arg.slice('--turns='.length), 'turns')
+    else if (arg.startsWith('--max-rss-growth-mb=')) maxRssGrowthMb = nonnegativeNumber(arg.slice('--max-rss-growth-mb='.length), 'max-rss-growth-mb')
+    else if (arg.startsWith('--max-event-loop-p95-ms=')) maxEventLoopP95Ms = nonnegativeNumber(arg.slice('--max-event-loop-p95-ms='.length), 'max-event-loop-p95-ms')
+    else if (arg.startsWith('--write=')) write = arg.slice('--write='.length)
+    else throw new Error(`unknown soak option ${JSON.stringify(arg)}`)
+  }
+  return { sessions, turns, maxRssGrowthMb, maxEventLoopP95Ms, ...(write === undefined ? {} : { write }), json }
+}
+
+function positiveInt(raw: string, label: string): number {
+  const value = Number(raw)
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error(`--${label} must be a positive integer`)
+  return value
+}
+
+function nonnegativeNumber(raw: string, label: string): number {
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value < 0) throw new Error(`--${label} must be a non-negative number`)
+  return value
+}
+
+function round(value: number): number {
+  return Number(value.toFixed(3))
+}
+
+function printUsage(): void {
+  console.log([
+    'Usage: pnpm run quality:agent-soak [options]',
+    '',
+    '  --json                              print only the JSON report',
+    '  --sessions=N                        sessions to cycle (default 100)',
+    '  --turns=N                           balanced turns per session (default 500)',
+    '  --max-rss-growth-mb=N               fail when RSS growth exceeds N MiB (default 256)',
+    '  --max-event-loop-p95-ms=N           fail when event-loop p95 exceeds N ms (default 1000)',
+    '  --write=PATH                        write the report to PATH',
+  ].join('\n'))
+}
+
+if (import.meta.main) {
+  try {
+    const options = parseOptions(process.argv.slice(2))
+    const report = await runSoak(options)
+    if (options.json) console.log(JSON.stringify(report, null, 2))
+    else {
+      console.log(`agent-soak: ${String(report.workload.sessions)} sessions × ${String(report.workload.turnsPerSession)} turns`)
+      console.log(`  lifecycle: created ${String(report.operations.created)}, loaded ${String(report.operations.loaded)}, deleted ${String(report.operations.deleted)}`)
+      console.log(`  runtime: ${String(report.durationMs)} ms; RSS Δ ${String(report.runtime.rssDeltaMb)} MiB; event-loop p95 ${String(report.runtime.eventLoopDelayP95Ms)} ms`)
+      if (report.failures.length > 0) {
+        console.error(`agent-soak: ${String(report.failures.length)} quality-bar failure(s)`)
+        for (const failure of report.failures) console.error(`  ${failure}`)
+        process.exitCode = 1
+      }
+    }
+  } catch (error: unknown) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  }
+}

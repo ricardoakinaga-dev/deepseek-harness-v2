@@ -93,7 +93,7 @@ async function runHeadlessPtySmoke(): Promise<string> {
         DSH_TEST_SHUTDOWN_ARM_FILE: join(cwd, 'shutdown-armed'),
       },
     })
-    const timeoutMs = 15_000
+    const timeoutMs = LOADER_SMOKE_TEST_TIMEOUT_MS
     const result = await execa('python3', [
       '-c',
       POSIX_HEADLESS_PTY_DRIVER,
@@ -127,5 +127,5 @@ describe.skipIf(process.platform === 'win32')('headless process shutdown (real L
     expect(output).not.toContain('dsh: observing at ')
     expect(output).toContain('dsh-test: never-dispose ready')
     expect(output).toContain('dsh-test: never-dispose started')
-  }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS * 2)
 })

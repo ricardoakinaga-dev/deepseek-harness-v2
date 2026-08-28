@@ -24,6 +24,7 @@ describe('SessionLogDownloadController', () => {
     const [url, init] = fetcher.mock.calls[0] as unknown as [URL, RequestInit]
     expect(url.pathname).toBe('/api/session.export')
     expect(url.searchParams.get('sessionId')).toBe(SID)
+    expect(url.searchParams.get('agentId')).toBe(SID)
     expect(url.searchParams.get('includeDescendants')).toBe('true')
     expect(init.method).toBe('HEAD')
     expect(init.signal).toBeInstanceOf(AbortSignal)

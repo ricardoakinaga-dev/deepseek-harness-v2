@@ -5,6 +5,7 @@ import AgentRegistry, { Inbox } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { bindScopeParent, createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { JobId } from '@deepseek-ai/dsh-jobs'
 import type { JobHooks, JobKind, JobOutcome, JobSnapshot, JobStart } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry, { type Config as JobsConfig } from '@deepseek-ai/dsh-jobs-local'
@@ -171,6 +172,15 @@ describe('LocalJobRegistry.start', () => {
     async (maxConcurrentJobsPerOwner) => {
       const ctx = new Context()
       await expect(ctx.plugin(LocalJobRegistry, { maxConcurrentJobsPerOwner }))
+        .rejects.toThrow()
+    },
+  )
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, MAX_TIMER_DELAY_MS + 1])(
+    'rejects invalid teardownTimeoutMs config: %s',
+    async (teardownTimeoutMs) => {
+      const ctx = new Context()
+      await expect(ctx.plugin(LocalJobRegistry, { teardownTimeoutMs }))
         .rejects.toThrow()
     },
   )
@@ -369,6 +379,29 @@ describe('LocalJobRegistry reads and settlement', () => {
 
     expect(ctx.jobs.read(id).snapshot).toMatchObject({ status: 'failed', detail: 'Error: transport exploded' })
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('producer contract violation'))
+  })
+
+  it('drops late settlement when the registry or job has been collected', async () => {
+    class EmptyWeakRef {
+      deref(): undefined { return undefined }
+    }
+    vi.stubGlobal('WeakRef', EmptyWeakRef)
+    try {
+      const ctx = await harness({ teardownTimeoutMs: 1 })
+      const completed = producer()
+      const rejected = producer()
+      const completedId = ctx.jobs.start(completed.spec)
+      const rejectedId = ctx.jobs.start(rejected.spec)
+      completed.settle({ status: 'completed' })
+      rejected.reject(new Error('late producer failure'))
+      await tick()
+
+      expect(ctx.jobs.get(completedId).status).toBe('running')
+      expect(ctx.jobs.get(rejectedId).status).toBe('running')
+      await ctx.fiber.dispose()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('unregisters onJobDone listeners with the contributing fiber (HMR safety)', async () => {
@@ -851,6 +884,87 @@ describe('LocalJobRegistry owner cleanup', () => {
     expect(seen[0]?.detail).toContain('cancel threw during teardown')
     expect(ctx.jobs.list(owner)).toEqual([])
   })
+
+  it('force-fails a non-settling teardown cancel at the configured bound and drops the registry record', async () => {
+    const ctx = await harness({ teardownTimeoutMs: 25 })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const owner = stubAgent(ctx, 'owner')
+    ctx.agents.register(owner)
+
+    const completed = producer({ owner, label: 'already completed' })
+    const failed = producer({ owner, label: 'already failed' })
+    const completedId = ctx.jobs.start(completed.spec)
+    const failedId = ctx.jobs.start(failed.spec)
+    completed.settle({ status: 'completed', detail: 'exit code: 0' })
+    failed.settle({ status: 'failed', detail: 'provider failure' })
+    await tick()
+
+    const seen: JobSnapshot[] = []
+    ctx.jobs.onJobDone(snapshot => void seen.push(snapshot))
+
+    const pendingA = producer({ owner, label: 'provider ignores cancellation A' })
+    const pendingB = producer({ owner, label: 'provider ignores cancellation B' })
+    const pendingAId = ctx.jobs.start(pendingA.spec)
+    const pendingBId = ctx.jobs.start(pendingB.spec)
+
+    await disposeAgentScope(owner)
+
+    const snapshots = new Map(seen.map(snapshot => [snapshot.id, snapshot]))
+    expect(snapshots.get(completedId)).toBeUndefined()
+    expect(snapshots.get(failedId)).toBeUndefined()
+    expect(snapshots.get(pendingAId)).toMatchObject({ id: pendingAId, status: 'failed', reported: true })
+    expect(snapshots.get(pendingBId)).toMatchObject({ id: pendingBId, status: 'failed', reported: true })
+    expect(snapshots.get(pendingAId)?.detail).toContain('teardown timed out after 25ms')
+    expect(snapshots.get(pendingBId)?.detail).toContain('teardown timed out after 25ms')
+    expect(pendingA.cancels).toEqual(['owner disposed'])
+    expect(pendingB.cancels).toEqual(['owner disposed'])
+    expect(completed.cancels).toEqual([])
+    expect(failed.cancels).toEqual([])
+    expect(warn).toHaveBeenCalledTimes(2)
+    expect(warn.mock.calls.every(([message]) => String(message).includes('record forced failed'))).toBe(true)
+    expect(ctx.jobs.list(owner)).toEqual([])
+    expect((ctx.jobs as unknown as { store: Map<JobId, unknown> }).store.size).toBe(0)
+
+    // Producer completions after forced settlement cannot restore records or
+    // announce second outcomes.
+    pendingA.settle({ status: 'completed' })
+    pendingB.settle({ status: 'completed' })
+    await tick()
+    expect(seen).toHaveLength(2)
+    expect(ctx.jobs.list()).toEqual([])
+    await ctx.fiber.dispose()
+  })
+
+  it('leaves a live record in place when teardown timer setup fails', async () => {
+    const ctx = await harness()
+    const owner = stubAgent(ctx, 'timer-failure-owner')
+    ctx.agents.register(owner)
+    const timerError = new Error('timer setup failed')
+    const logged = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
+    let settle!: (outcome: JobOutcome) => void
+    const id = ctx.jobs.start({
+      kind: 'bash',
+      label: 'timer setup failure',
+      owner,
+      run: () => ({
+        cancel() {},
+        done: new Promise<JobOutcome>((resolve) => { settle = resolve }),
+      }),
+    })
+    const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementationOnce(() => { throw timerError })
+
+    try {
+      await disposeAgentScope(owner)
+    } finally {
+      timer.mockRestore()
+    }
+
+    expect(logged.mock.calls.some(([reason]) => String(reason).includes('timer setup failed'))).toBe(true)
+    expect(ctx.jobs.get(id, owner).status).toBe('stopping')
+    settle({ status: 'killed' })
+    await tick()
+    await ctx.fiber.dispose()
+  })
 })
 
 describe('LocalJobRegistry disposal', () => {
@@ -918,6 +1032,33 @@ describe('LocalJobRegistry disposal', () => {
     expect(disposedWithoutProducerDone).toBe(true)
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('work may be orphaned'))
     expect(seen).toEqual([])
+  })
+
+  it('bounds service disposal when cancellation returns but producer done never settles', async () => {
+    const ctx = await harness({ teardownTimeoutMs: 25 })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    let reject!: (error: unknown) => void
+    const id = ctx.jobs.start({
+      kind: 'bash',
+      label: 'service teardown hang',
+      run: () => ({
+        cancel() {},
+        done: new Promise<JobOutcome>((_, rejectDone) => { reject = rejectDone }),
+      }),
+    })
+    const registry = ctx.jobs as unknown as { store: Map<JobId, unknown> }
+
+    await ctx.fiber.dispose()
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('service teardown timed out'))
+    expect(registry.store.size).toBe(0)
+    // Keep the unresolved producer promise alive only as the test fixture; its
+    // late rejection must be harmless after the service has cleared its store.
+    const warningsAtBoundary = warn.mock.calls.length
+    reject(new Error('late producer rejection'))
+    await tick()
+    expect(warn.mock.calls.length).toBe(warningsAtBoundary)
+    expect(registry.store.has(id)).toBe(false)
   })
 
   it('detaches owner effects from still-live agent scopes when the service unloads', async () => {

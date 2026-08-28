@@ -112,7 +112,10 @@ export class SessionLogDownloadController {
     this.publish(sessionId, { open: true, status: 'downloading', error: null })
     try {
       const url = new URL('/api/session.export', hostBase())
+      // Agent and Session share one identity; sending it separately lets the
+      // Host distinguish an authorized caller from a requested archive root.
       url.searchParams.set('sessionId', sessionId)
+      url.searchParams.set('agentId', sessionId)
       url.searchParams.set('includeDescendants', 'true')
       const response = await this.fetcher(url, { method: 'HEAD', signal })
       if (!response.ok) {

@@ -6,7 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
  * own rules on the `session-telemetry/record` waterfall.
  */
 
-const SECRET = /sk-e2efixture[0-9]+/g
+const SECRET = /fixture-e2e-secret-[0-9]+/g
 const PLACEHOLDER = '[E2E-REDACTED]'
 
 function scrub(value: unknown): unknown {

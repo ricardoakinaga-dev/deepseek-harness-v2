@@ -8,10 +8,12 @@
  * it as plain Markdown.
  */
 
+import { createHash, randomUUID } from 'node:crypto'
 import {
-  copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync,
+  closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync,
+  renameSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs'
-import { basename, dirname, extname, posix, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { gfm } from 'micromark-extension-gfm'
@@ -26,6 +28,123 @@ import {
 const REPOSITORY_URL = 'https://github.com/deepseek-ai/deepseek-harness'
 const root = resolve(import.meta.dirname, '..')
 const generatedRoot = resolve(root, 'website/.generated')
+const RAW_OUTPUT_MANIFEST = '.dsh-raw-markdown-manifest.json'
+interface RawOutputRecord {
+  readonly bytes: number
+  readonly sha256: string
+}
+
+type RawOutputManifest = Map<string, RawOutputRecord>
+
+const generatedRawOutputs = new Map<string, RawOutputManifest>()
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function outputPathFromManifest(outputRoot: string, file: string): string {
+  const absolute = resolve(outputRoot, file)
+  const local = relative(outputRoot, absolute)
+  if (local === '' || local.startsWith('..') || isAbsolute(local) || local === RAW_OUTPUT_MANIFEST) {
+    throw new Error(`project-doc-site: ${RAW_OUTPUT_MANIFEST} contains a path outside the output root or names its own manifest.`)
+  }
+  return absolute
+}
+
+function fileRecord(path: string): RawOutputRecord {
+  const metadata = statSync(path)
+  if (!metadata.isFile()) throw new Error(`project-doc-site: raw-Markdown output ${path} is not a regular file.`)
+  const content = readFileSync(path)
+  return { bytes: content.byteLength, sha256: createHash('sha256').update(content).digest('hex') }
+}
+
+function sameRecord(path: string, expected: RawOutputRecord): boolean {
+  if (!existsSync(path) || !statSync(path).isFile()) return false
+  const actual = fileRecord(path)
+  return actual.bytes === expected.bytes && actual.sha256 === expected.sha256
+}
+
+/** Read projector-owned output paths and their content identities. */
+function readRawOutputManifest(outputRoot: string): RawOutputManifest {
+  const path = resolve(outputRoot, RAW_OUTPUT_MANIFEST)
+  if (!existsSync(path)) return new Map()
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown
+  } catch (error) {
+    throw new Error(`project-doc-site: ${RAW_OUTPUT_MANIFEST} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  if (!isRecord(parsed) || parsed.schemaVersion !== 2 || !Array.isArray(parsed.files)) {
+    throw new Error(`project-doc-site: ${RAW_OUTPUT_MANIFEST} has an invalid format.`)
+  }
+  const owned: RawOutputManifest = new Map()
+  for (const entry of parsed.files) {
+    if (!isRecord(entry) || typeof entry.path !== 'string' || typeof entry.sha256 !== 'string'
+      || typeof entry.bytes !== 'number' || !Number.isSafeInteger(entry.bytes) || entry.bytes < 0
+      || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
+      throw new Error(`project-doc-site: ${RAW_OUTPUT_MANIFEST} contains an invalid file record.`)
+    }
+    const absolute = outputPathFromManifest(outputRoot, entry.path)
+    if (owned.has(absolute)) throw new Error(`project-doc-site: ${RAW_OUTPUT_MANIFEST} contains a duplicate path.`)
+    owned.set(absolute, { bytes: entry.bytes, sha256: entry.sha256 })
+  }
+  return owned
+}
+
+function writeTextAtomically(path: string, content: string): void {
+  const temporary = `${path}.${randomUUID()}.tmp`
+  let descriptor: number | undefined
+  try {
+    descriptor = openSync(temporary, 'wx', 0o644)
+    writeSync(descriptor, content, undefined, 'utf8')
+    fsyncSync(descriptor)
+    closeSync(descriptor)
+    descriptor = undefined
+    renameSync(temporary, path)
+  } catch (error) {
+    if (descriptor !== undefined) {
+      try {
+        closeSync(descriptor)
+      } catch (closeError) {
+        throw new AggregateError([error, closeError], `project-doc-site: failed to close temporary manifest ${temporary}.`)
+      }
+    }
+    try {
+      rmSync(temporary, { force: true })
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], `project-doc-site: failed to clean temporary manifest ${temporary}.`)
+    }
+    throw error
+  }
+}
+
+/** Persist content identities for exactly the raw-Markdown files emitted. */
+function writeRawOutputManifest(outputRoot: string, outputs: ReadonlySet<string>): RawOutputManifest {
+  const files = [...outputs]
+    .map(path => ({ path: relative(outputRoot, path).split(sep).join('/'), ...fileRecord(path) }))
+    .sort((left, right) => left.path.localeCompare(right.path))
+  writeTextAtomically(
+    resolve(outputRoot, RAW_OUTPUT_MANIFEST),
+    `${JSON.stringify({ schemaVersion: 2, files }, null, 2)}\n`,
+  )
+  return new Map(files.map(file => [resolve(outputRoot, file.path), {
+    bytes: file.bytes,
+    sha256: file.sha256,
+  }]))
+}
+
+function removeStaleRawOutputs(
+  previouslyGenerated: RawOutputManifest,
+  generated: ReadonlySet<string>,
+): void {
+  for (const [path, record] of previouslyGenerated) {
+    if (generated.has(path) || !existsSync(path)) continue
+    if (!sameRecord(path, record)) {
+      throw new Error(`project-doc-site: refuses to remove modified raw-Markdown output ${path}.`)
+    }
+    rmSync(path)
+  }
+}
 
 /**
  * Resolve the public repository ref used by projected source links.
@@ -346,8 +465,10 @@ function projectPagesInto(
   context: ProjectionContext,
   pageContent: (markdown: string, page: DocsPage) => string,
   entries: DocsPage[] = context.pages,
-): void {
+  previouslyGenerated: RawOutputManifest = new Map(),
+): Set<string> {
   const routes = new Set<string>()
+  const generated = new Set<string>()
   /** Projected path to the repository file that claimed it, pages and images alike. */
   const claimed = new Map<string, string>()
 
@@ -360,10 +481,11 @@ function projectPagesInto(
         + ` both project to ${relative(targetRoot, target).split(sep).join('/')}.`,
       )
     }
-    // A file the projection did not claim is another producer's output — in
-    // the twin pass, the build VitePress just wrote, including `public/`
+    // A file with no matching content identity is another producer's output —
+    // in the twin pass, the build VitePress just wrote, including `public/`
     // copies. Overwriting one would silently corrupt the site.
-    if (holder === undefined && existsSync(target)) {
+    const previous = previouslyGenerated.get(target)
+    if (holder === undefined && existsSync(target) && (previous === undefined || !sameRecord(target, previous))) {
       throw new Error(
         `project-doc-site: ${repoPath(sourceAbs, context.repoRoot)} would overwrite existing build file`
         + ` ${relative(targetRoot, target).split(sep).join('/')}.`,
@@ -407,13 +529,16 @@ function projectPagesInto(
         const target = resolve(dirname(output), name)
         claim(target, real)
         copyFileSync(real, target)
+        generated.add(target)
         // Encoded because the destination is a Markdown inline target, where an
         // unescaped space would end it early.
         return `./${encodeURI(name)}`
       },
     })
     writeFileSync(output, pageContent(projected, page))
+    generated.add(output)
   }
+  return generated
 }
 
 /** Rebuild the disposable VitePress source tree from the publication manifest. */
@@ -485,23 +610,30 @@ export function rawMarkdownFiles(pages: DocsPage[] = docsPages): string[] {
  * as plain Markdown. Each index route also emits a parent-level alias twin,
  * projected over the alias route so its relative links stay correct.
  * Referenced images are copied beside the pages, keeping the same relative
- * URLs valid in both trees. Existing build files stay in place, and a name
- * collision with one fails the emission.
+ * URLs valid in both trees. The ownership manifest records a digest and byte
+ * count for every emitted file: an unchanged prior output may be replaced,
+ * a changed or unmarked file fails the emission, and stale unchanged outputs
+ * are removed after the new projection succeeds.
  *
  * @param outDir Build output directory to emit into.
  * @param context Manifest and repository inputs, defaulting to this repository.
  */
 export function emitRawMarkdownPages(outDir: string, context: ProjectionContext = defaultProjectionContext()): void {
+  const outputRoot = resolve(outDir)
+  const previouslyGenerated = generatedRawOutputs.get(outputRoot) ?? readRawOutputManifest(outputRoot)
   const aliases = context.pages.flatMap((page) => {
     const alias = indexAliasRoute(page.route)
     return alias === undefined ? [] : [{ ...page, route: alias }]
   })
-  projectPagesInto(
-    outDir,
+  const generated = projectPagesInto(
+    outputRoot,
     context,
     (markdown, page) => rawMarkdownPageContent(markdown, page.source),
     [...context.pages, ...aliases],
+    previouslyGenerated,
   )
+  removeStaleRawOutputs(previouslyGenerated, generated)
+  generatedRawOutputs.set(outputRoot, writeRawOutputManifest(outputRoot, generated))
 }
 
 /**

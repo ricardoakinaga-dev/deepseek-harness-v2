@@ -18,6 +18,7 @@ afterEach(async () => {
   await context?.fiber.dispose()
   context = undefined
   Reflect.deleteProperty(globalThis, '__dshTypertLoaderGate')
+  Reflect.deleteProperty(globalThis, '__dshLoaderEntryGate')
   if (root !== undefined) await rm(root, { recursive: true, force: true })
   root = undefined
 })
@@ -293,6 +294,37 @@ describe('typert loader', () => {
     await new Promise(resolve => setTimeout(resolve, 20))
 
     expect(ctx.typert.getPackage('@fixture/pending')).toBeUndefined()
+  })
+
+  it('does not start a loader entry whose import settles after tree disposal', LOADER_TEST_TIMEOUT, async () => {
+    root = await mkdtemp(join(tmpdir(), 'dsh-typert-loader-'))
+    let markStarted: (() => void) | undefined
+    const started = new Promise<void>((resolve) => { markStarted = resolve })
+    let releaseImport: (() => void) | undefined
+    const wait = new Promise<void>((resolve) => { releaseImport = resolve })
+    let applied = false
+    Reflect.set(globalThis, '__dshLoaderEntryGate', {
+      started: (): void => { markStarted?.() },
+      wait,
+      applied: (): void => { applied = true },
+    })
+    await writePackage(root, '@fixture/pending-entry', {
+      pluginSource: [
+        'globalThis.__dshLoaderEntryGate.started()',
+        'await globalThis.__dshLoaderEntryGate.wait',
+        'export default function pendingEntry() { globalThis.__dshLoaderEntryGate.applied() }',
+        '',
+      ].join('\n'),
+    })
+    const ctx = await boot()
+    const createTask = ctx.loader.create({ name: '@fixture/pending-entry' })
+    await started
+
+    await ctx.loader.root.stop()
+    releaseImport?.()
+
+    await expect(createTask).rejects.toThrow('cannot resolve entry')
+    expect(applied).toBe(false)
   })
 
   it('fails activation loud when an already-mounted contributor is malformed', LOADER_TEST_TIMEOUT, async () => {

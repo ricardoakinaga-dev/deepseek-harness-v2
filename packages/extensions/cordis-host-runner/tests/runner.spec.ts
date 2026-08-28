@@ -147,6 +147,27 @@ describe('dynamic runner definitions', () => {
 })
 
 describe('dynamic runner dispatch', () => {
+  it('membranes host-realm values before invoking a sandbox handler', async () => {
+    const { runner } = await setup()
+    const { pluginId, packageId } = define(runner, {
+      sessionId: AGENT_A.id,
+      name: 'handler-membrane',
+      purpose: 'protect callback arguments',
+      host: `
+        harness.handle('escape', (args) => args.constructor.constructor('return process')())
+        return () => {}
+      `,
+    })
+    const receipt = await runner.run(AGENT_A, pluginId, packageId, 'run')
+    if (!receipt.ok) throw new Error(receipt.message)
+
+    const invocation = await runner.invoke(AGENT_A, pluginId, receipt.pluginRunId, 'escape', { value: 1 })
+    expect(invocation.ok).toBe(false)
+    if (invocation.ok) throw new Error('sandbox handler unexpectedly succeeded')
+    expect(invocation.code).toBe('handler-error')
+    expect(invocation.message).toMatch(/Code generation from strings disallowed/)
+  })
+
   it('starts a host-only package immediately, with no request and no approval', async () => {
     const { ctx, runner, gateway } = await setup()
     const { pluginId, packageId } = define(runner, {
@@ -170,9 +191,30 @@ describe('dynamic runner dispatch', () => {
     expect(gateway.events).toEqual([
       ['cordis/dynamic-package', { pluginId, packageId, pluginRunId: 'run-1', name: 'doubler' }],
     ])
-    await expect(runner.invoke(pluginId, 'run-1' as never, 'double', { value: 21 }))
+    await expect(runner.invoke(AGENT_A, pluginId, 'run-1' as never, 'double', { value: 21 }))
       .resolves.toEqual({ ok: true, value: 42 })
+    await expect(runner.invoke(AGENT_B, pluginId, 'run-1' as never, 'double', { value: 21 }))
+      .resolves.toMatchObject({ code: 'not-owned' })
     expect(running(runner, AGENT_A)).toEqual([{ id: pluginId, running: true }])
+  })
+
+  it('requires user approval before a model-originated Host-only package runs', async () => {
+    const { ctx, runner, gateway } = await setup({ allowUnapprovedHostRuns: false })
+    gateway.answer = 'approve'
+    const { pluginId, packageId } = define(runner, {
+      sessionId: AGENT_A.id, name: 'approval-gated', purpose: 'p', host: HOST_CODE,
+    })
+
+    const receipt = await runner.run(AGENT_A, pluginId, packageId, 'run')
+
+    expect(receipt).toMatchObject({ ok: true, status: 'awaiting-approval', pluginId, packageId })
+    expect(ctx.get('dynDoubler')).toBeUndefined()
+    await gateway.answering
+    expect(ctx.get('dynDoubler')).toEqual({ ok: true })
+    expect(running(runner, AGENT_A)).toEqual([{ id: pluginId, running: true }])
+    expect(gateway.events.map(([name]) => name)).toEqual([
+      'cordis/request-run', 'cordis/dynamic-package', 'cordis/request-run-resolved',
+    ])
   })
 
   it('returns awaiting approval, then records the page activation asynchronously', async () => {
@@ -413,7 +455,7 @@ describe('dynamic runner dispatch', () => {
     expect(receipt).toMatchObject({ ok: false, reason: 'host-half-failed' })
     expect(gateway.events).toEqual([])
     expect(running(runner, AGENT_A)).toEqual([{ id: pluginId, running: false }])
-    await expect(runner.invoke(pluginId, 'run-1' as never, 'never', null))
+    await expect(runner.invoke(AGENT_A, pluginId, 'run-1' as never, 'never', null))
       .resolves.toMatchObject({ code: 'plugin-not-running' })
   })
 })
@@ -432,7 +474,7 @@ describe('dynamic runner teardown', () => {
     await expect(runner.stop(AGENT_A, pluginId)).resolves.toEqual({ ok: true })
 
     expect(ctx.get('dynDoubler')).toBeUndefined()
-    await expect(runner.invoke(pluginId, first.pluginRunId, 'double', { value: 1 }))
+    await expect(runner.invoke(AGENT_A, pluginId, first.pluginRunId, 'double', { value: 1 }))
       .resolves.toMatchObject({ code: 'plugin-not-running' })
     expect(gateway.events.at(-1)).toEqual(['cordis/dynamic-retract', {
       pluginId, packageId, pluginRunId: first.pluginRunId,

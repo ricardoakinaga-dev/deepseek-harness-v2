@@ -9,7 +9,7 @@
  */
 
 import type { Context, Fiber, Plugin } from '@deepseek-ai/cordis'
-import { guardedPlugin } from './guard.ts'
+import { guardedPlugin, type SandboxValueProtector } from './guard.ts'
 
 /**
  * Await the group, start and settle one guarded child, and dispose it before rethrowing any
@@ -17,15 +17,17 @@ import { guardedPlugin } from './guard.ts'
  * @param group - the `cordis-dynamic` group fiber every host half hangs under.
  * @param plugin - the plugin the sandbox returned; wrapped with the registration guard before starting.
  * @param reportGuardFailure - reports post-activation Host guard rejections to the owning Agent.
+ * @param protector - protects host values crossing into the sandbox realm.
  * @returns the settled child fiber (possibly pending on unsatisfied `inject`).
  */
 export async function startHostHalf(
   group: Fiber,
   plugin: Plugin,
   reportGuardFailure: (error: Error) => void,
+  protector?: SandboxValueProtector,
 ): Promise<Fiber> {
   await group.await()
-  const fiber = group.ctx.plugin(guardedPlugin(plugin, reportGuardFailure))
+  const fiber = group.ctx.plugin(guardedPlugin(plugin, reportGuardFailure, protector))
   try {
     await fiber.await()
   } catch (error) {

@@ -9,6 +9,7 @@ import { ConnectionController, type ConnectionConfig, type ConnectionSinks, type
 import { FixtureApiClient } from './fixture.ts'
 import { WebApiClient } from './web-api-client.ts'
 import { createWebConnectionRpc, type RpcFetch } from './rpc.ts'
+import { HostDownlinkRpcClient } from './host-downlink-rpc.ts'
 import { isLoopbackHostname } from '../loopback-hostname.ts'
 import type { ClientConnectionRpc } from '../rpc.ts'
 
@@ -111,8 +112,15 @@ export function apply(ctx: Context): void {
   const fixture = pageLocation !== undefined && new URLSearchParams(pageLocation.search).has('fixture')
   const fixtureClient = fixture ? new FixtureApiClient() : undefined
   const transport = (globalThis as ClientTransportGlobal).__DSH_TRANSPORT__
-  const api: IApiClient = fixtureClient ?? transport?.createApiClient() ?? new WebApiClient()
-  const rpc = fixtureClient?.rpc ?? createWebConnectionRpc(transport?.fetch)
+  let hostDownlink: HostDownlinkRpcClient | undefined
+  let api: IApiClient
+  if (fixtureClient !== undefined) api = fixtureClient
+  else if (transport !== undefined) api = transport.createApiClient()
+  else {
+    hostDownlink = new HostDownlinkRpcClient()
+    api = new WebApiClient(hostDownlink)
+  }
+  const rpc = fixtureClient?.rpc ?? createWebConnectionRpc(transport?.fetch, hostDownlink)
   let started = false
   let description: HostDescription | undefined
   const descriptionListeners = new Set<() => void>()

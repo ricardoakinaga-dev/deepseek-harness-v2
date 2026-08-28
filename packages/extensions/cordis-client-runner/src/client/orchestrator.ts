@@ -100,6 +100,7 @@ export interface CordisRunRequest {
   name: string
   purpose: string
   requiresApproval: boolean
+  hasClientHalf: boolean
 }
 
 /** Direct panel activation request. */
@@ -155,7 +156,7 @@ export class CordisRunOrchestrator {
         packageId: request.packageId,
         mode: request.mode,
         requestId: request.requestId,
-        hasClientHalf: true,
+        hasClientHalf: request.hasClientHalf,
       }).catch((error: unknown) => {
         console.error(`[cordis-client-runner] automatic activation ${request.requestId} failed:`, error)
       })
@@ -198,6 +199,7 @@ export class CordisRunOrchestrator {
         name: pkg.name,
         purpose: pkg.purpose,
         requiresApproval: attempt.requiresApproval ?? attempt.status === 'awaiting-approval',
+        hasClientHalf: pkg.hasClientHalf,
       })
     }
 
@@ -271,7 +273,7 @@ export class CordisRunOrchestrator {
       mode: request.mode,
       requestId,
       approveFutureVersions,
-      hasClientHalf: true,
+      hasClientHalf: request.hasClientHalf,
     })
   }
 
@@ -339,7 +341,12 @@ export class CordisRunOrchestrator {
       }
       return
     }
-    if (!plan.hasClientHalf) return
+    if (!plan.hasClientHalf) {
+      if (plan.requestId !== undefined) {
+        await this.answer(plan.requestId, { ok: true, pluginRunId: started.pluginRunId })
+      }
+      return
+    }
 
     let source: DynamicCordisClientSource
     try {
@@ -455,4 +462,5 @@ function sameRequest(left: CordisRunRequest | undefined, right: CordisRunRequest
     && left.name === right.name
     && left.purpose === right.purpose
     && left.requiresApproval === right.requiresApproval
+    && left.hasClientHalf === right.hasClientHalf
 }

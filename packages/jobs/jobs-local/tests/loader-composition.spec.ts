@@ -26,6 +26,7 @@ describe('jobs-local through a real Loader composition', () => {
       "- name: '@deepseek-ai/dsh-jobs-local'",
       '  config:',
       '    maxConcurrentJobsPerOwner: 1',
+      '    teardownTimeoutMs: 25',
       '',
     ].join('\n'))
 
@@ -47,6 +48,7 @@ describe('jobs-local through a real Loader composition', () => {
     await context.loader.await()
 
     expect(context.jobs).toBeInstanceOf(LocalJobRegistry)
+    expect((context.jobs as unknown as { teardownTimeoutMs: number }).teardownTimeoutMs).toBe(25)
     context.jobs.attachController('loader-test')
     let settle!: (outcome: { status: 'killed' }) => void
     context.jobs.start({

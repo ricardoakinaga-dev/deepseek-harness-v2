@@ -8,8 +8,9 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { readdirSync } from 'node:fs'
-import { open, mkdir, readFile, readdir, realpath, link, rm, stat, truncate } from 'node:fs/promises'
+import { constants, readdirSync } from 'node:fs'
+import { open, mkdir, readFile, readdir, realpath, link, rm, stat, unlink } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
@@ -30,12 +31,30 @@ import {
 import {
   compressZstdFrame, createZstdFrameDecoder, decompressZstdFrame, decompressZstdPrefix, scanZstdFrames,
 } from './zstd.ts'
-import { ensureDurableDirectoryWin32, publishNewFileWin32 } from './win32.ts'
+import { ensureDurableDirectoryWin32, publishNewFileWin32, removeFileWin32 } from './win32.ts'
 
 export type { JsonlCompression } from './format.ts'
 
 const DEFAULT_PACK_CHUNKS = true
 const DEFAULT_COMPRESSION: JsonlCompression = 'zstd'
+const DEFAULT_MUTATION_LOCK_WAIT_MS = 2_000
+const MAX_MUTATION_LOCK_WAIT_MS = 2_147_483_647
+const MUTATION_LOCK_DIRECTORY = '.session-mutation-locks'
+
+interface AtomicWriteModule {
+  withFileLock<T>(
+    filename: string,
+    operation: () => Promise<T>,
+    options: { waitMs: number; signal?: AbortSignal },
+  ): Promise<T>
+}
+
+let atomicWriteModule: Promise<AtomicWriteModule> | undefined
+
+function loadAtomicWrite(): Promise<AtomicWriteModule> {
+  atomicWriteModule ??= import('@deepseek-ai/dsh-atomic-write') as Promise<AtomicWriteModule>
+  return atomicWriteModule
+}
 /**
  * Internal scheduling constant, not deployment configuration: balance
  * frame-boundary event-loop yields against `setImmediate` overhead. One frame
@@ -80,12 +99,22 @@ export interface Config {
   preparedSessionCacheSize?: number
   /** Fixed live-event coalescing window; not a backend completion deadline. */
   writeBatchMaxDelayMs?: number
+  /**
+   * Maximum cross-process per-session mutation-lock wait in milliseconds.
+   * Defaults to 2,000; expiry rejects without stealing the lock or mutating
+   * the transcript.
+   */
+  mutationLockWaitMs?: number
 }
 
-/** Opaque coordinator token for replacing bytes recovered from a torn frame. */
-interface JsonlTornMarker {
+interface JsonlTornTail {
   truncateTo: number
   recoveredEvents: SessionEvent[]
+}
+
+/** Opaque coordinator token binding a torn-tail repair to the bytes it inspected. */
+interface JsonlTornMarker extends JsonlTornTail {
+  revision: PersistenceRevision
 }
 
 interface FileRevisionIdentity {
@@ -130,6 +159,8 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     preparedSessionCacheSize: z.number().step(1).min(1).default(DEFAULT_PREPARED_SESSION_CACHE_SIZE),
     writeBatchMaxDelayMs: z.number().step(1).min(1).max(MAX_WRITE_BATCH_DELAY_MS)
       .default(DEFAULT_WRITE_BATCH_MAX_DELAY_MS),
+    mutationLockWaitMs: z.number().step(1).min(1).max(MAX_MUTATION_LOCK_WAIT_MS)
+      .default(DEFAULT_MUTATION_LOCK_WAIT_MS),
   })
 
   /**
@@ -142,8 +173,10 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   private root: string
   private packChunks: boolean
   private compression: JsonlCompression
+  private mutationLockWaitMs: number
   private coordinator: PersistenceCoordinator<JsonlTornMarker>
   private rootEncodingCheck: Promise<void> | undefined
+  private repairSources = new Map<SessionId, PersistenceRevision>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx)
@@ -154,6 +187,13 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
       ?? DEFAULT_PREPARED_SESSION_CACHE_SIZE
     const writeBatchMaxDelayMs = config.writeBatchMaxDelayMs
       ?? DEFAULT_WRITE_BATCH_MAX_DELAY_MS
+    const mutationLockWaitMs = config.mutationLockWaitMs ?? DEFAULT_MUTATION_LOCK_WAIT_MS
+    if (!Number.isSafeInteger(mutationLockWaitMs)
+      || mutationLockWaitMs < 1
+      || mutationLockWaitMs > MAX_MUTATION_LOCK_WAIT_MS) {
+      throw new TypeError(`mutationLockWaitMs must be an integer between 1 and ${MAX_MUTATION_LOCK_WAIT_MS}`)
+    }
+    this.mutationLockWaitMs = mutationLockWaitMs
     this.packChunks = config.packChunks ?? DEFAULT_PACK_CHUNKS
     this.compression = config.compression ?? DEFAULT_COMPRESSION
     this.assertUsableRoot()
@@ -199,6 +239,11 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     return this.coordinator.readFrom(id, fromSeq, signal)
   }
 
+  /** Delete one session through the serialized coordinator and durable backend. */
+  override delete(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    return this.coordinator.delete(id, signal)
+  }
+
   // One method serves both public `list` and the backend hook; delegating it to
   // the coordinator would call this hook recursively.
 
@@ -211,8 +256,13 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     await this.ensureRootEncoding()
     signal?.throwIfAborted()
     const path = await this.findLog(id, signal)
-    if (path === undefined) return undefined
-    return this.readPrefix(path, id, signal)
+    if (path === undefined) {
+      this.repairSources.delete(id)
+      return undefined
+    }
+    const stored = await this.readPrefix(path, id, signal)
+    this.repairSources.set(id, stored.revision)
+    return stored
   }
 
   /**
@@ -313,7 +363,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     signal?: AbortSignal,
   ): Promise<StoredPrefix<JsonlTornMarker>> {
     const { buffer, revision } = await this.readStableFile(path, signal)
-    let prefix: Omit<StoredPrefix<JsonlTornMarker>, 'revision'>
+    let prefix: Omit<StoredPrefix<JsonlTornTail>, 'revision'>
     try {
       if (this.compression === 'zstd') {
         prefix = await this.readZstdPrefix(buffer, signal)
@@ -341,14 +391,22 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     signal?.throwIfAborted()
     await this.assertStoredIdentity(path, prefix.meta, expectedId, signal)
     signal?.throwIfAborted()
-    return { ...prefix, revision }
+    if (prefix.tornMarker === undefined) {
+      return { meta: prefix.meta, events: prefix.events, revision }
+    }
+    return {
+      meta: prefix.meta,
+      events: prefix.events,
+      tornMarker: { ...prefix.tornMarker, revision },
+      revision,
+    }
   }
 
   /** Decode complete frames and retain complete JSONL records from a torn final frame. */
   private async readZstdPrefix(
     buffer: Buffer,
     signal?: AbortSignal,
-  ): Promise<Omit<StoredPrefix<JsonlTornMarker>, 'revision'>> {
+  ): Promise<Omit<StoredPrefix<JsonlTornTail>, 'revision'>> {
     signal?.throwIfAborted()
     const { frames, tornStart } = scanZstdFrames(buffer)
     signal?.throwIfAborted()
@@ -421,11 +479,72 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   /** Durably append a batch, lazily materializing the file when not yet present. */
   async appendBatch(meta: SessionHeader, events: readonly SessionEvent[], isMaterialized: boolean): Promise<void> {
     await this.ensureRootEncoding()
-    if (isMaterialized) {
-      await this.appendLines(meta, events)
-    } else {
-      await this.materialize(meta, events)
-    }
+    await this.withMutationLock(meta.id, async () => {
+      const currentPath = await this.findLog(meta.id)
+      if (currentPath === undefined) {
+        if (isMaterialized) {
+          throw new Error(`refusing to append session "${meta.id}": its materialized log disappeared while this backend was open`)
+        }
+        await this.materialize(meta, events)
+        this.repairSources.delete(meta.id)
+        return
+      }
+      if (!isMaterialized) {
+        throw new Error(`refusing to materialize "${meta.id}": a log now exists on disk (load/resume it instead)`)
+      }
+
+      const stored = await this.readPrefix(currentPath, meta.id)
+      this.assertMutationHeader(currentPath, stored.meta, meta)
+      if (stored.tornMarker !== undefined) {
+        throw new Error(`refusing to append session "${meta.id}": its stored log requires crash repair`)
+      }
+      this.assertEventSequence(meta.id, events, stored.events.length)
+      await this.appendLines(currentPath, events)
+      this.repairSources.delete(meta.id)
+    })
+  }
+
+  /**
+   * Remove one transcript and make its parent-directory entry durable. The
+   * session directory remains available for other session-owned artifacts.
+   * Cancellation is checked before unlinking; once namespace mutation starts,
+   * the durability step completes before this method returns.
+   * @param id - persisted session id to remove.
+   * @param signal - optional cancellation before namespace mutation.
+   * @returns `true` when a transcript existed, otherwise `false`.
+   */
+  async deleteStored(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted()
+    await this.ensureRootEncoding()
+    signal?.throwIfAborted()
+    return this.withMutationLock(id, async () => {
+      signal?.throwIfAborted()
+      const path = await this.findLog(id, signal)
+      if (path === undefined) {
+        this.repairSources.delete(id)
+        return false
+      }
+      signal?.throwIfAborted()
+      let deleted: boolean
+      /* v8 ignore next -- native Windows coverage exercises the write-through namespace path. */
+      if (process.platform === 'win32') {
+        deleted = await removeFileWin32(path)
+      } else {
+        try {
+          await unlink(path)
+          deleted = true
+        } catch (error: unknown) {
+          if (!isENOENT(error)) throw error
+          deleted = false
+        }
+        if (deleted) {
+          // Unlink is the mutation; cancellation cannot interrupt its durability step.
+          await this.syncDirPosix(dirname(path))
+        }
+      }
+      this.repairSources.delete(id)
+      return deleted
+    }, signal)
   }
 
   /**
@@ -438,9 +557,33 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     tornMarker: JsonlTornMarker | undefined,
     closers: readonly SessionEvent[],
   ): Promise<void> {
-    if (tornMarker !== undefined) await this.repair(meta, tornMarker.truncateTo)
-    const repairedEvents = [...(tornMarker?.recoveredEvents ?? []), ...closers]
-    if (repairedEvents.length > 0) await this.appendLines(meta, repairedEvents)
+    await this.withMutationLock(meta.id, async () => {
+      const expectedRevision = tornMarker?.revision ?? this.repairSources.get(meta.id)
+      if (expectedRevision === undefined) {
+        throw new Error(`refusing to repair session "${meta.id}": no inspected source revision is available`)
+      }
+      const path = await this.findLog(meta.id)
+      if (path === undefined) {
+        throw new Error(`refusing to repair session "${meta.id}": its inspected log no longer exists`)
+      }
+      const stored = await this.readPrefix(path, meta.id)
+      this.assertMutationHeader(path, stored.meta, meta)
+      if (stored.revision !== expectedRevision) {
+        throw new Error(`refusing to repair session "${meta.id}": its stored log changed after inspection`)
+      }
+      if ((stored.tornMarker === undefined) !== (tornMarker === undefined)) {
+        throw new Error(`refusing to repair session "${meta.id}": its torn-tail state changed after inspection`)
+      }
+
+      const recoveredEvents = stored.tornMarker?.recoveredEvents ?? []
+      const committedEventCount = stored.events.length - recoveredEvents.length
+      this.assertEventSequence(meta.id, recoveredEvents, committedEventCount)
+      this.assertEventSequence(meta.id, closers, stored.events.length)
+      if (stored.tornMarker !== undefined) await this.repair(path, stored.tornMarker.truncateTo)
+      const repairedEvents = [...recoveredEvents, ...closers]
+      if (repairedEvents.length > 0) await this.appendLines(path, repairedEvents)
+      this.repairSources.delete(meta.id)
+    })
   }
 
   /** List valid unique stored sessions' metadata (header line only — no full-log parse). */
@@ -615,6 +758,38 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     return tmp
   }
 
+  /** Serialize every physical mutation for one id across backends and processes. */
+  private async withMutationLock<T>(id: SessionId, operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted()
+    await mkdir(this.root, { recursive: true, mode: 0o700 })
+    const lockDirectory = join(this.root, MUTATION_LOCK_DIRECTORY)
+    await mkdir(lockDirectory, { recursive: true, mode: 0o700 })
+    const atomicWrite = await loadAtomicWrite()
+    return atomicWrite.withFileLock(join(lockDirectory, encodeSegment(id)), operation, {
+      waitMs: this.mutationLockWaitMs,
+      ...(signal === undefined ? {} : { signal }),
+    })
+  }
+
+  /** Require the latest physical header to remain the coordinator's immutable header. */
+  private assertMutationHeader(path: string, stored: SessionHeader, expected: SessionHeader): void {
+    if (JSON.stringify(toHeaderLine(stored)) !== JSON.stringify(toHeaderLine(expected))) {
+      throw new Error(`refusing to mutate session "${expected.id}": header changed in "${path}"`)
+    }
+  }
+
+  /** Require one batch to continue the physical log observed while locked. */
+  private assertEventSequence(id: SessionId, events: readonly SessionEvent[], start: number): void {
+    for (const [index, event] of events.entries()) {
+      if (event.seq !== start + index) {
+        throw new Error(
+          `append seq mismatch for "${id}" after cross-process recheck: `
+          + `expected ${start + index} at index ${index}, got ${event.seq}`,
+        )
+      }
+    }
+  }
+
   /** Encode the header and first batch without combining their frame boundaries. */
   private async encodeMaterialization(meta: SessionHeader, events: readonly SessionEvent[]): Promise<Buffer | string> {
     const header = JSON.stringify(toHeaderLine(meta)) + '\n'
@@ -648,17 +823,11 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
    * previous size before rethrowing because the unchanged cursor will retry the
    * batch; leaving partial bytes would create duplicate sequence numbers.
    */
-  private async appendLines(meta: SessionHeader, events: readonly SessionEvent[]): Promise<void> {
+  private async appendLines(path: string, events: readonly SessionEvent[]): Promise<void> {
     const content = await this.encodeEventBatch(events)
-    const path = logPath(this.root, meta.cwd, meta.id, this.compression)
-    const handle = await open(path, 'a')
-    let closed = false
-    const closeAppendHandle = async (): Promise<void> => {
-      if (closed) return
-      closed = true
-      await handle.close()
-    }
-
+    // O_APPEND without O_CREAT cannot recreate a transcript deleted after the
+    // locked physical-state check.
+    const handle = await open(path, constants.O_WRONLY | constants.O_APPEND)
     try {
       const { size: before } = await handle.stat()
       try {
@@ -666,34 +835,27 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
         await handle.sync()
       } catch (error) {
         try {
-          await closeAppendHandle()
-          await this.rollbackAppend(path, before)
+          await this.rollbackAppend(handle, before)
         } catch (rollbackError) {
           throw new AggregateError([error, rollbackError], `failed to roll back append to "${path}"`)
         }
         throw error
       }
     } finally {
-      await closeAppendHandle()
-    }
-  }
-
-  private async rollbackAppend(path: string, size: number): Promise<void> {
-    const handle = await open(path, 'r+')
-    try {
-      await handle.truncate(size)
-      await handle.sync()
-    } finally {
       await handle.close()
     }
   }
 
+  private async rollbackAppend(handle: FileHandle, size: number): Promise<void> {
+    await handle.truncate(size)
+    await handle.sync()
+  }
+
   /** Truncate the log file to `offset` bytes and fsync (discard the crash tail). */
-  private async repair(meta: SessionHeader, offset: number): Promise<void> {
-    const path = logPath(this.root, meta.cwd, meta.id, this.compression)
-    await truncate(path, offset)
+  private async repair(path: string, offset: number): Promise<void> {
     const handle = await open(path, 'r+')
     try {
+      await handle.truncate(offset)
       await handle.sync()
     } finally {
       await handle.close()
@@ -853,7 +1015,9 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
       signal?.throwIfAborted()
       const entries = await readdir(this.root, { withFileTypes: true })
       signal?.throwIfAborted()
-      return entries.filter(e => e.isDirectory()).map(e => join(this.root, e.name))
+      return entries
+        .filter(e => e.isDirectory() && e.name !== MUTATION_LOCK_DIRECTORY)
+        .map(e => join(this.root, e.name))
     } catch (error) {
       // Only an absent root means no sessions; rethrow every other I/O failure.
       if (isENOENT(error)) return []

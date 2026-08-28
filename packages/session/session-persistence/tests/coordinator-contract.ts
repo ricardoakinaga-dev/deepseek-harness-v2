@@ -242,6 +242,69 @@ export function runCoordinatorContract(name: string, makeFixture: () => Promise<
       }
     })
 
+    it('rejects deletion while a live Session owns the persisted id', async () => {
+      const fix = await makeFixture()
+      const { ctx, fiber } = await freshCtx(fix)
+      try {
+        const session = ctx.sessions.create(SessionId('delete-live'), { meta: { cwd: WORK } })
+        send(session, oneTurnLog())
+        await ctx.sessions.flush(session)
+
+        await expect(ctx.sessionPersistence.delete(session.id))
+          .rejects.toThrow(`cannot delete session "${session.id}" while it has a live persistence owner`)
+        expect((await ctx.sessionPersistence.list()).map(header => header.id)).toContain(session.id)
+      } finally {
+        await fiber.dispose()
+        await fix.cleanup()
+      }
+    })
+
+    it('rejects deletion when a live owner appears before the queued delete enters its id chain', async () => {
+      const fix = await makeFixture()
+      const { ctx, fiber } = await freshCtx(fix)
+      try {
+        const id = SessionId('delete-live-race')
+        const header = meta(id, WORK)
+        const events = oneTurnLog()
+        await ctx.sessionPersistence.create(header)
+        await ctx.sessionPersistence.append(id, events)
+
+        const deleting = ctx.sessionPersistence.delete(id)
+        const live = ctx.sessions.create(id, { seed: events, meta: header })
+        await expect(deleting)
+          .rejects.toThrow(`cannot delete session "${id}" while it has a live persistence owner`)
+        await expect(ctx.sessions.flush(live)).resolves.toBe(true)
+        expect((await ctx.sessionPersistence.list()).map(stored => stored.id)).toContain(id)
+      } finally {
+        await fiber.dispose()
+        await fix.cleanup()
+      }
+    })
+
+    it('rejects deletion while an unpublished preparation owns the persisted id', async () => {
+      const fix = await makeFixture()
+      const { ctx, fiber } = await freshCtx(fix)
+      let preparation!: Awaited<ReturnType<typeof ctx.sessionPersistence.prepare>>
+      try {
+        const id = SessionId('delete-prepared')
+        await ctx.sessionPersistence.create(meta(id, WORK))
+        await ctx.sessionPersistence.append(id, oneTurnLog())
+        preparation = await ctx.sessionPersistence.prepare(id)
+
+        await expect(ctx.sessionPersistence.delete(id))
+          .rejects.toThrow(`cannot delete session "${id}" while its unpublished preparation is reserved`)
+        expect((await ctx.sessionPersistence.list()).map(header => header.id)).toContain(id)
+
+        preparation[Symbol.dispose]()
+        await expect(ctx.sessionPersistence.delete(id)).resolves.toBe(true)
+        expect((await ctx.sessionPersistence.list()).map(header => header.id)).not.toContain(id)
+      } finally {
+        preparation?.[Symbol.dispose]()
+        await fiber.dispose()
+        await fix.cleanup()
+      }
+    })
+
     it('rejects crash-repair load while a live session owns the persisted prefix', async () => {
       const fix = await makeFixture()
       const { ctx, fiber } = await freshCtx(fix)

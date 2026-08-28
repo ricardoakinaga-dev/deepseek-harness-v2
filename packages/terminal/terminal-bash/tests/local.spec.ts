@@ -65,7 +65,7 @@ async function harness(
   const fiber = await ctx.plugin(ptyLocal, {
     shellDialect: dialect,
     pollIntervalMs: 10,
-    exactProbeAfterMs: 20,
+    exactProbeAfterMs: 150,
     idleSilenceMs: timing.idleSilenceMs ?? 250,
     handoffGraceMs: timing.handoffGraceMs ?? 250,
     timeoutMs: timing.timeoutMs ?? 2_000,

@@ -154,6 +154,63 @@ function methodFor(path: string): keyof RpcMethodMap | undefined {
  */
 const INVALID_REQUEST_RPC_ID = RpcId('invalid-request')
 
+/**
+ * Parse one HTTP Host authority without allowing URL syntax to rewrite it.
+ * The enclosing client-connection carrier owns the deployment allowlist; this
+ * check keeps the export route from accepting a malformed authority when the
+ * fetch handler is exercised directly or through another HTTP bridge.
+ * @param value - the raw Host header.
+ * @returns the normalized authority, or undefined when the header is invalid.
+ */
+function sessionExportHost(value: string | null): string | undefined {
+  if (value === null || value === '' || value.trim() !== value || /[,/?#@]/u.test(value)) return undefined
+  try {
+    const http = new URL(`http://${value}`)
+    const https = new URL(`https://${value}`)
+    if (http.username !== '' || http.password !== '' || http.pathname !== '/' || http.search !== '' || http.hash !== '') {
+      return undefined
+    }
+    const port = http.port === '' ? https.port : http.port
+    const canonical = port === '' ? http.hostname : `${http.hostname}:${port}`
+    if (canonical !== value.toLowerCase()) return undefined
+    return http.host
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Validate the HTTP markers that identify a same-origin export request. The
+ * outer client-connection carrier checks whether this Host is trusted by the
+ * deployment; this local check also covers direct fetch-handler consumers.
+ * @param request - HTTP(S) request reaching the fetch handler.
+ * @returns the transport facts passed to the ApiProxy, or undefined when the
+ * request is not an allowed HTTP carrier request.
+ */
+function sessionExportTransport(request: Request): { transport: 'http'; host: string } | undefined {
+  const protocol = new URL(request.url).protocol
+  if (protocol !== 'http:' && protocol !== 'https:') return undefined
+  const host = sessionExportHost(request.headers.get('host'))
+  if (host === undefined) return undefined
+  const fetchSite = request.headers.get('sec-fetch-site')
+  if (fetchSite?.split(',').some(value => value.trim().toLowerCase() === 'cross-site') === true) return undefined
+  const origin = request.headers.get('origin')
+  if (origin === null) return { transport: 'http', host }
+  if (origin === 'null') return undefined
+  try {
+    const originUrl = new URL(origin)
+    if ((originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:')
+      || originUrl.username !== '' || originUrl.password !== ''
+      || originUrl.pathname !== '/' || originUrl.search !== '' || originUrl.hash !== '') {
+      return undefined
+    }
+    if (originUrl.host !== host) return undefined
+  } catch {
+    return undefined
+  }
+  return { transport: 'http', host }
+}
+
 /** Wrap a business error as a ServerResponse full form (rpcId backfilled; an unreadable rpcId uses the invalid-request sentinel). */
 function errorResponse(rpcId: RpcId, error: RpcError): Response {
   const body: ServerResponse = { type: 'server-response', rpcId, result: { ok: false, error } }
@@ -258,13 +315,16 @@ export function toFetchHandler(api: ApiProxy): { fetch: typeof fetch } {
         return sseResponse(api.events.host({ rpcId: RpcId(randomUUID()), payload: {} }, req.signal))
       }
       if (path === '/api/session.export' && (req.method === 'GET' || req.method === 'HEAD')) {
+        const transport = sessionExportTransport(req)
+        if (transport === undefined) return new Response('forbidden', { status: 403 })
         // Query params are a different boundary from the POST envelope, but
         // the request still casts its brands only through the domain schema.
         const parsed = sessionLogQuerySchema.safeParse(Object.fromEntries(url.searchParams))
         if (!parsed.success) {
-          return new Response('missing or invalid sessionId query parameter', { status: 400 })
+          return new Response('missing or invalid sessionId or agentId query parameter', { status: 400 })
         }
-        const response = await api.downloads.sessionLog(parsed.data, req.signal)
+        const { agentId, ...request } = parsed.data
+        const response = await api.downloads.sessionLog(request, req.signal, { agentId, ...transport })
         if (req.method === 'GET') return response
         await response.body?.cancel()
         return new Response(null, { status: response.status, headers: response.headers })

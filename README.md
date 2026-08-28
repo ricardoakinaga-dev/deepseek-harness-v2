@@ -52,6 +52,16 @@ Start with the [development guide](docs/development.md) and [architecture docume
 
 For agents, follow [AGENTS.md](AGENTS.md).
 
+### Release evidence
+
+Release packing records `dist/npm/evidence-manifest.json` (or the vendor output directory) with the checked-out commit, every generated artifact's SHA-256 and byte count, and the checks completed before packing. Verify the manifest before publishing:
+
+```sh
+pnpm run release:evidence -- verify --family dsh --root dist/npm
+```
+
+Verification fails when the manifest is absent, the checkout commit or family differs, an artifact is missing or extra, bytes changed, or a recorded check is not passed. The release workflows generate and verify this file before uploading or publishing tarballs.
+
 ## License
 
 [MIT](LICENSE)

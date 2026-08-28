@@ -5,12 +5,19 @@ import { AbstractApiClient } from './api.ts'
 import { hostFrameSchema, muxFrameSchema } from '@deepseek-ai/dsh-host-apiproxy/api/events.schema'
 import { serverRequestSchema } from '@deepseek-ai/dsh-host-apiproxy/api/rpc.schema'
 import { HOST_EVENTS_PATH, MUX_EVENTS_PATH } from '../api-path.ts'
+import { parseHostDownlinkResponse } from '../downlink-rpc.ts'
+import { HostDownlinkRpcClient } from './host-downlink-rpc.ts'
 
 type SocketItem<F> = { kind: 'frame'; envelope: RpcRequest<F> } | { kind: 'end' }
 type Parser<F> = { parse(value: unknown): F }
 
-/** Browser platform subclass: unary/respond use fetch; mux/host use downlink-only WebSockets. */
+/** Browser carrier: ordinary uplink uses fetch; protected Remote calls share the Host WebSocket. */
 export class WebApiClient extends AbstractApiClient {
+  /** @param hostDownlink - page-local RPC channel sharing this client's Host socket. */
+  constructor(private readonly hostDownlink: HostDownlinkRpcClient) {
+    super()
+  }
+
   protected doFetch(input: URL, init?: RequestInit): Promise<Response> {
     return globalThis.fetch(input, init)
   }
@@ -28,7 +35,77 @@ export class WebApiClient extends AbstractApiClient {
     signal: AbortSignal,
     onOpen?: () => void,
   ): AsyncIterable<RpcRequest<HostFrame>> {
-    return this.readWebSocket(HOST_EVENTS_PATH, signal, hostFrameSchema, onOpen)
+    return this.readHostWebSocket(signal, onOpen)
+  }
+
+  private async *readHostWebSocket(
+    signal: AbortSignal,
+    onOpen?: () => void,
+  ): AsyncGenerator<RpcRequest<HostFrame>> {
+    const url = new URL(HOST_EVENTS_PATH, this.resolveBase())
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    const socket = new WebSocket(url)
+    const inbox: SocketItem<HostFrame>[] = []
+    let wake: (() => void) | undefined
+    let ready = false
+    const enqueue = (item: SocketItem<HostFrame>): void => {
+      inbox.push(item)
+      const notify = wake
+      wake = undefined
+      notify?.()
+    }
+    const handleMessage = (event: MessageEvent): void => {
+      let raw: unknown
+      try {
+        if (typeof event.data !== 'string') throw new Error('binary WebSocket frame')
+        raw = JSON.parse(event.data)
+        const response = parseHostDownlinkResponse(raw)
+        if (response !== undefined) {
+          this.onEnvelope(response)
+          this.hostDownlink.receive(socket, response)
+          return
+        }
+        const full = serverRequestSchema.parse(raw)
+        const frame = hostFrameSchema.parse(full.payload)
+        if (frame.type === 'host/downlink-ready') {
+          if (ready) throw new Error('duplicate Host-downlink capability')
+          ready = true
+          this.hostDownlink.attach(socket, frame.capability)
+          onOpen?.()
+          return
+        }
+        if (!ready) throw new Error('Host frame preceded the downlink capability')
+        this.onEnvelope(full)
+        enqueue({ kind: 'frame', envelope: { rpcId: full.rpcId, payload: frame } })
+      } catch (error) {
+        console.error(`[client-connection] dropping malformed WebSocket frame on ${HOST_EVENTS_PATH}:`, error)
+        socket.close(1008, 'invalid host frame')
+      }
+    }
+    const handleClose = (): void => { enqueue({ kind: 'end' }) }
+    const handleAbort = (): void => {
+      if (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN) socket.close()
+    }
+    socket.addEventListener('message', handleMessage)
+    socket.addEventListener('close', handleClose, { once: true })
+    signal.addEventListener('abort', handleAbort, { once: true })
+    if (signal.aborted) handleAbort()
+    try {
+      while (true) {
+        while (inbox.length > 0) {
+          const item = inbox.shift() as SocketItem<HostFrame>
+          if (item.kind === 'end') return
+          yield item.envelope
+        }
+        await new Promise<void>((resolve) => { wake = resolve })
+      }
+    } finally {
+      signal.removeEventListener('abort', handleAbort)
+      socket.removeEventListener('message', handleMessage)
+      socket.removeEventListener('close', handleClose)
+      this.hostDownlink.detach(socket, new Error('Host downlink closed'))
+      handleAbort()
+    }
   }
 
   private async *readWebSocket<F extends MuxFrame | HostFrame>(

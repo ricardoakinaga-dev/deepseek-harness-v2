@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/process/2026-08-27-keyless-agent-performance-benchmark.md
+2026-08-27-keyless-agent-performance-benchmark.md: 10b127985a925318b0d83d5dd505441ea5b07a78
+2026-08-27-keyless-agent-performance-benchmark.zh.md: bab0d92953e5fd3b7c5ad1de446f781a9dd8c510

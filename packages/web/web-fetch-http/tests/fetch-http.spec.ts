@@ -1,12 +1,56 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { AddressInfo } from 'node:net'
+import type { LookupAddress, LookupOptions } from 'node:dns'
 import { Context } from '@deepseek-ai/cordis'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import { HttpFetchProvider, LOCAL_FETCH_PROVIDER_ID } from '@deepseek-ai/dsh-web-fetch-http'
 import type { HttpFetchLimits } from '@deepseek-ai/dsh-web-fetch-http'
 import * as fetchPlugin from '@deepseek-ai/dsh-web-fetch-http'
-import { classifyContentType, decoderForCharset, isSameOrigin, parseCharset, validateFetchUrl } from '../src/policy.ts'
+import { classifyContentType, decoderForCharset, isPublicIp, isSameOrigin, parseCharset, validateFetchUrl } from '../src/policy.ts'
+
+type DnsCallback = (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void
+type DnsLookup = (hostname: string, options: LookupOptions, callback: DnsCallback) => void
+type PinnedRecord = { address: string; family: 4 | 6; ttl: number }
+type PinnedCallback = (error: NodeJS.ErrnoException | null, addresses: PinnedRecord[]) => void
+type PinnedLookup = (origin: URL, options: LookupOptions, callback: PinnedCallback) => void
+type IpFamily = 0 | 4 | 6
+type IsIp = (input: string) => IpFamily
+type StringSplit = (this: string, separator: string | RegExp, limit?: number) => string[]
+
+const lookupMock = vi.hoisted(() => vi.fn<DnsLookup>())
+const forcedIpFamilies = vi.hoisted(() => new Map<string, IpFamily>())
+const isIpMock = vi.hoisted(() => vi.fn<IsIp>())
+const undiciState = vi.hoisted(() => ({
+  lookup: undefined as PinnedLookup | undefined,
+  closeCount: 0,
+}))
+
+vi.mock('node:dns', () => ({ lookup: lookupMock }))
+vi.mock('node:net', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:net')>()
+  isIpMock.mockImplementation((input) => {
+    const forced = forcedIpFamilies.get(input)
+    if (forced !== undefined) return forced
+    const family = original.isIP(input)
+    return family === 4 || family === 6 ? family : 0
+  })
+  return { ...original, isIP: isIpMock }
+})
+vi.mock('undici', () => ({
+  Agent: class TestAgent {
+    constructor(options: { interceptors: { Agent: Array<{ lookup: PinnedLookup }> } }) {
+      undiciState.lookup = options.interceptors.Agent[0]?.lookup
+    }
+
+    async close(): Promise<void> {
+      undiciState.closeCount++
+    }
+  },
+  interceptors: {
+    dns: (options: { lookup: PinnedLookup }): { lookup: PinnedLookup } => ({ lookup: options.lookup }),
+  },
+}))
 
 const limits: HttpFetchLimits = {
   maxUrlLength: 2048,
@@ -15,6 +59,7 @@ const limits: HttpFetchLimits = {
   timeoutMs: 5_000,
   maxRedirects: 5,
   userAgent: 'test-agent/1.0',
+  allowPrivateNetworks: true,
 }
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void
@@ -24,6 +69,10 @@ let base: string
 let handler: Handler
 
 beforeEach(async () => {
+  lookupMock.mockReset()
+  forcedIpFamilies.clear()
+  undiciState.lookup = undefined
+  undiciState.closeCount = 0
   handler = (_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('default') }
   server = createServer((req, res) => { handler(req, res) })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -40,6 +89,33 @@ function provider(overrides: Partial<HttpFetchLimits> = {}): HttpFetchProvider {
   return new HttpFetchProvider({ ...limits, ...overrides })
 }
 
+function forceIpFamily(address: string, family: IpFamily): void {
+  forcedIpFamilies.set(address, family)
+}
+
+function mockDnsAddresses(addresses: LookupAddress[]): void {
+  lookupMock.mockImplementation((_hostname, _options, callback) => { callback(null, addresses) })
+}
+
+function mockDnsError(): void {
+  const error = Object.assign(new Error('deterministic DNS failure'), { code: 'EAI_AGAIN' })
+  lookupMock.mockImplementation((_hostname, _options, callback) => { callback(error, []) })
+}
+
+function readPinnedRecords(): PinnedRecord[] {
+  const lookup = undiciState.lookup
+  if (lookup === undefined) throw new Error('publicDispatcher did not install a DNS resolver')
+  let failure: NodeJS.ErrnoException | null = null
+  let records: PinnedRecord[] | undefined
+  lookup(new URL('http://public.test/'), { all: true, order: 'verbatim' }, (error, addresses) => {
+    failure = error
+    records = addresses
+  })
+  if (failure !== null) throw failure
+  if (records === undefined) throw new Error('pinned lookup did not invoke its callback')
+  return records
+}
+
 describe('policy helpers', () => {
   it('validates scheme, credentials, and length', () => {
     expect(validateFetchUrl('https://example.com/x', 2048).hostname).toBe('example.com')
@@ -47,6 +123,162 @@ describe('policy helpers', () => {
     expect(() => validateFetchUrl('not a url', 2048)).toThrow(expect.objectContaining({ code: 'WEB_INVALID_URL' }))
     expect(() => validateFetchUrl('https://user:pass@example.com', 2048)).toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
     expect(() => validateFetchUrl(`https://example.com/${'a'.repeat(3000)}`, 2048)).toThrow(expect.objectContaining({ code: 'WEB_INVALID_URL' }))
+  })
+
+  it('classifies special-use and mapped addresses as non-public', () => {
+    expect(isPublicIp('not-an-ip')).toBe(false)
+    expect(isPublicIp('8.8.8.8')).toBe(true)
+    expect(isPublicIp('0.0.0.0')).toBe(false)
+    expect(isPublicIp('127.0.0.1')).toBe(false)
+    expect(isPublicIp('10.0.0.1')).toBe(false)
+    expect(isPublicIp('224.0.0.1')).toBe(false)
+    expect(isPublicIp('100.64.0.1')).toBe(false)
+    expect(isPublicIp('100.63.0.1')).toBe(true)
+    expect(isPublicIp('100.128.0.1')).toBe(true)
+    expect(isPublicIp('169.254.169.254')).toBe(false)
+    expect(isPublicIp('169.253.0.1')).toBe(true)
+    expect(isPublicIp('172.16.0.1')).toBe(false)
+    expect(isPublicIp('172.15.0.1')).toBe(true)
+    expect(isPublicIp('172.32.0.1')).toBe(true)
+    expect(isPublicIp('192.0.0.1')).toBe(false)
+    expect(isPublicIp('192.0.1.1')).toBe(true)
+    expect(isPublicIp('192.0.2.1')).toBe(false)
+    expect(isPublicIp('192.0.3.1')).toBe(true)
+    expect(isPublicIp('192.168.0.1')).toBe(false)
+    expect(isPublicIp('192.167.0.1')).toBe(true)
+    expect(isPublicIp('192.169.0.1')).toBe(true)
+    expect(isPublicIp('192.88.99.1')).toBe(false)
+    expect(isPublicIp('192.88.98.1')).toBe(true)
+    expect(isPublicIp('198.18.0.1')).toBe(false)
+    expect(isPublicIp('198.17.0.1')).toBe(true)
+    expect(isPublicIp('198.20.0.1')).toBe(true)
+    expect(isPublicIp('198.51.100.1')).toBe(false)
+    expect(isPublicIp('198.51.99.1')).toBe(true)
+    expect(isPublicIp('203.0.113.1')).toBe(false)
+    expect(isPublicIp('203.0.112.1')).toBe(true)
+    expect(isPublicIp('::')).toBe(false)
+    expect(isPublicIp('198.51.100.10')).toBe(false)
+    expect(isPublicIp('::1')).toBe(false)
+    expect(isPublicIp('fc00::1')).toBe(false)
+    expect(isPublicIp('fe80::1')).toBe(false)
+    expect(isPublicIp('ff02::1')).toBe(false)
+    expect(isPublicIp('2001:0::1')).toBe(false)
+    expect(isPublicIp('2001:2::1')).toBe(false)
+    expect(isPublicIp('2001:10::1')).toBe(false)
+    expect(isPublicIp('2001:20::1')).toBe(false)
+    expect(isPublicIp('2001:4860:4860:0:0:0:0:8888')).toBe(true)
+    expect(isPublicIp('2002::1')).toBe(false)
+    expect(isPublicIp('2003::1')).toBe(true)
+    expect(isPublicIp('::ffff:8.8.8.8')).toBe(true)
+    expect(isPublicIp('::ffff:127.0.0.1')).toBe(false)
+    expect(isPublicIp('::127.0.0.1')).toBe(false)
+    expect(isPublicIp('::ffff:0:8.8.8.8')).toBe(false)
+    expect(isPublicIp('64:ff9b::7f00:1')).toBe(false)
+    expect(isPublicIp('fec0::1')).toBe(false)
+    expect(isPublicIp('fd00::1')).toBe(false)
+    expect(isPublicIp('fe00::1')).toBe(true)
+    expect(isPublicIp('3fff::1')).toBe(false)
+    expect(isPublicIp('3fff:1000::1')).toBe(true)
+    expect(isPublicIp('2001:db8::1')).toBe(false)
+    expect(isPublicIp('64:ff9a::1')).toBe(true)
+  })
+
+  it('fails closed for malformed address parser inputs', () => {
+    const malformedIpv6 = [
+      '1::2::3',
+      '1:2:3',
+      '1:gg::1',
+      '1::gg',
+      '1:2:3:4:5:6:7',
+      '1:2:3:4:5:6:7:8::',
+      '1.2.3.4:1::',
+      '1::999.1.1.1',
+    ]
+    for (const address of malformedIpv6) {
+      forceIpFamily(address, 6)
+      expect(isPublicIp(address)).toBe(false)
+    }
+
+    const invalidLength = '1.2.3'
+    forceIpFamily(invalidLength, 4)
+    expect(isPublicIp(invalidLength)).toBe(false)
+    const invalidOctet = '999.1.1.1'
+    forceIpFamily(invalidOctet, 4)
+    expect(isPublicIp(invalidOctet)).toBe(false)
+
+    const validDottedTail = '1::8.8.8.8'
+    forceIpFamily(validDottedTail, 6)
+    expect(isPublicIp(validDottedTail)).toBe(true)
+    const noCompression = '1:2:3:4:5:6:7:8'
+    forceIpFamily(noCompression, 6)
+    expect(isPublicIp(noCompression)).toBe(true)
+    const emptyRight = '1:2:3:4:5:6:7::'
+    forceIpFamily(emptyRight, 6)
+    expect(isPublicIp(emptyRight)).toBe(true)
+  })
+
+  it('handles defensive parser results with a missing split entry', () => {
+    const address = 'missing-left'
+    const originalSplit = Object.getOwnPropertyDescriptor(String.prototype, 'split')?.value as StringSplit | undefined
+    if (originalSplit === undefined) throw new Error('String.prototype.split is unavailable')
+    const splitSpy = vi.spyOn(String.prototype, 'split')
+    splitSpy.mockImplementation(function (this: string, separator: unknown, limit?: number): string[] {
+      if (this === address && separator === '::') {
+        const pieces = new Array<string>(2)
+        pieces[1] = '1'
+        return pieces
+      }
+      return originalSplit.call(this, separator as string | RegExp, limit)
+    })
+    try {
+      forceIpFamily(address, 6)
+      expect(isPublicIp(address)).toBe(false)
+    } finally {
+      splitSpy.mockRestore()
+    }
+  })
+
+  it('handles a defensive iterator result with an absent IPv4 tail word', () => {
+    const address = '1::8.8.8.8'
+    const dottedTail = '8.8.8.8'
+    let customApplied = false
+    let mapApplied = false
+    let someApplied = false
+    let mappedResult: number[] | undefined
+    const originalSplit = Object.getOwnPropertyDescriptor(String.prototype, 'split')?.value as StringSplit | undefined
+    if (originalSplit === undefined) throw new Error('String.prototype.split is unavailable')
+    const splitSpy = vi.spyOn(String.prototype, 'split')
+    splitSpy.mockImplementation(function (this: string, separator: unknown, limit?: number): string[] {
+      const result = originalSplit.call(this, separator as string | RegExp, limit)
+      if (this === dottedTail && separator === '.') {
+        customApplied = true
+        const mapped = [1, 2, 3, 4]
+        Object.defineProperty(mapped, 3, { configurable: true, value: undefined })
+        Object.defineProperty(mapped, 'some', { configurable: true, value: (): boolean => { someApplied = true; return false } })
+        Object.defineProperty(mapped, Symbol.iterator, {
+          configurable: true,
+          value: function* (): IterableIterator<number> {
+            yield* mapped.slice(0, 3)
+          },
+        })
+        Object.defineProperty(result, 'map', { value: (_callback: unknown): number[] => { mapApplied = true; mappedResult = mapped; return mapped } })
+      }
+      return result
+    })
+    try {
+      forceIpFamily(address, 6)
+      const result = isPublicIp(address)
+      expect(splitSpy).toHaveBeenCalledWith('.')
+      expect(customApplied).toBe(true)
+      expect(mapApplied).toBe(true)
+      expect(someApplied).toBe(true)
+      expect(isIpMock.mock.results.at(-1)?.value).toBe(6)
+      expect(mappedResult?.[3]).toBeUndefined()
+      expect([...mappedResult!]).toEqual([1, 2, 3])
+      expect(result).toBe(false)
+    } finally {
+      splitSpy.mockRestore()
+    }
   })
 
   it('classifies content types', () => {
@@ -274,6 +506,137 @@ describe('HttpFetchProvider redirects', () => {
 })
 
 describe('HttpFetchProvider invalid URLs and abort', () => {
+  it('rejects a literal private destination by default before network access', async () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const safe = provider({ allowPrivateNetworks: false })
+    await expect(safe.fetch({ url: base }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('rejects a host name that resolves to loopback by default', async () => {
+    mockDnsAddresses([{ address: '127.0.0.1', family: 4 }])
+    await expect(provider({ allowPrivateNetworks: false }).fetch({ url: 'http://localhost/' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL' }))
+  })
+
+  it('allows a public IPv4 literal through the public dispatcher without DNS', async () => {
+    const fetchSpy = vi.fn(async () => new Response('public', { status: 200, headers: { 'content-type': 'text/plain' } }))
+    vi.stubGlobal('fetch', fetchSpy)
+
+    const result = await provider({ allowPrivateNetworks: false }).fetch({ url: 'http://8.8.8.8/' })
+
+    expect(result.body).toEqual({ kind: 'text', content: 'public' })
+    expect(lookupMock).not.toHaveBeenCalled()
+    expect(fetchSpy).toHaveBeenCalledWith(expect.any(URL), expect.objectContaining({ dispatcher: expect.anything() as unknown }))
+    expect(undiciState.closeCount).toBe(1)
+    expect(readPinnedRecords()).toEqual([{ address: '8.8.8.8', family: 4, ttl: 0 }])
+  })
+
+  it('allows a public IPv4-mapped literal through the public dispatcher', async () => {
+    const fetchSpy = vi.fn(async () => new Response('mapped', { status: 200, headers: { 'content-type': 'text/plain' } }))
+    vi.stubGlobal('fetch', fetchSpy)
+
+    const result = await provider({ allowPrivateNetworks: false }).fetch({ url: 'http://[::ffff:8.8.8.8]/' })
+
+    expect(result.body).toEqual({ kind: 'text', content: 'mapped' })
+    expect(lookupMock).not.toHaveBeenCalled()
+    expect(readPinnedRecords()).toEqual([{ address: '::ffff:808:808', family: 6, ttl: 0 }])
+  })
+
+  it('pins every public DNS answer and sends the request through the dispatcher', async () => {
+    mockDnsAddresses([
+      { address: '93.184.216.34', family: 4 },
+      { address: '2001:4860:4860::8888', family: 6 },
+    ])
+    const fetchSpy = vi.fn(async () => new Response('resolved', { status: 200, headers: { 'content-type': 'text/plain' } }))
+    vi.stubGlobal('fetch', fetchSpy)
+
+    const result = await provider({ allowPrivateNetworks: false }).fetch({ url: 'http://public.test/' })
+
+    expect(result.body).toEqual({ kind: 'text', content: 'resolved' })
+    expect(lookupMock).toHaveBeenCalledWith('public.test', { all: true, order: 'verbatim' }, expect.any(Function))
+    expect(fetchSpy).toHaveBeenCalledWith(expect.any(URL), expect.objectContaining({ dispatcher: expect.anything() as unknown }))
+    expect(readPinnedRecords()).toEqual([
+      { address: '93.184.216.34', family: 4, ttl: 0 },
+      { address: '2001:4860:4860::8888', family: 6, ttl: 0 },
+    ])
+    expect(undiciState.closeCount).toBe(1)
+  })
+
+  it('rejects a public hostname that resolves without addresses', async () => {
+    mockDnsAddresses([])
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+
+    await expect(provider({ allowPrivateNetworks: false }).fetch({ url: 'http://empty.test/' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR', message: 'host name "empty.test" resolved without an address' }))
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('rejects a public hostname when any DNS answer is private', async () => {
+    mockDnsAddresses([
+      { address: '93.184.216.34', family: 4 },
+      { address: '10.0.0.1', family: 4 },
+    ])
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+
+    await expect(provider({ allowPrivateNetworks: false }).fetch({ url: 'http://mixed.test/' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_BLOCKED_URL', message: 'destination "mixed.test (10.0.0.1)" is not a public network address' }))
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('maps a DNS lookup error to WEB_PROVIDER_ERROR', async () => {
+    mockDnsError()
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+
+    await expect(provider({ allowPrivateNetworks: false }).fetch({ url: 'http://failure.test/' }))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_PROVIDER_ERROR', message: 'could not resolve host "failure.test"' }))
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('aborts a pending DNS lookup and ignores its late callback', async () => {
+    let lateCallback: DnsCallback | undefined
+    lookupMock.mockImplementation((_hostname, _options, callback) => { lateCallback = callback })
+    const controller = new AbortController()
+    const pending = provider({ allowPrivateNetworks: false }).fetch({ url: 'http://pending.test/' }, controller.signal)
+
+    await vi.waitFor(() => { expect(lookupMock).toHaveBeenCalledTimes(1) })
+    controller.abort()
+    await expect(pending).rejects.toThrow(expect.objectContaining({ code: 'WEB_ABORTED' }))
+
+    lateCallback?.(null, [{ address: '93.184.216.34', family: 4 }])
+    expect(undiciState.closeCount).toBe(0)
+  })
+
+  it('rejects before calling DNS when the fused signal is already aborted', async () => {
+    const controller = new AbortController()
+    let reads = 0
+    Object.defineProperty(controller.signal, 'aborted', {
+      configurable: true,
+      get: () => reads++ > 0,
+    })
+
+    await expect(provider({ allowPrivateNetworks: false, timeoutMs: 0 }).fetch({ url: 'http://pre-aborted.test/' }, controller.signal))
+      .rejects.toThrow(expect.objectContaining({ code: 'WEB_ABORTED' }))
+    expect(lookupMock).not.toHaveBeenCalled()
+  })
+
+  it('ignores a redundant abort after a DNS callback has settled', async () => {
+    mockDnsAddresses([{ address: '93.184.216.34', family: 4 }])
+    const controller = new AbortController()
+    vi.spyOn(controller.signal, 'removeEventListener').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('settled', { status: 200, headers: { 'content-type': 'text/plain' } })))
+
+    await expect(provider({ allowPrivateNetworks: false, timeoutMs: 0 }).fetch({ url: 'http://settled.test/' }, controller.signal))
+      .resolves.toMatchObject({ body: { content: 'settled' } })
+    controller.abort()
+    expect(undiciState.closeCount).toBe(1)
+  })
+
   it('rejects a non-http scheme before any network access', async () => {
     await expect(provider().fetch({ url: 'ftp://example.com' }))
       .rejects.toThrow(expect.objectContaining({ code: 'WEB_INVALID_URL' }))
@@ -371,7 +734,7 @@ describe('web-fetch-http plugin registration', () => {
   it('registers the provider into ctx.web (HMR-safe)', async () => {
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { fetchProvider: LOCAL_FETCH_PROVIDER_ID })
-    const fiber = await ctx.plugin(fetchPlugin, {})
+    const fiber = await ctx.plugin(fetchPlugin, { allowPrivateNetworks: true })
     await expect(ctx.web.fetch({ url: `${base}/` }))
       .resolves.toMatchObject({ statusCode: 200 })
     await fiber.dispose()
@@ -421,7 +784,7 @@ describe('web-fetch-http plugin registration', () => {
   it('accepts maxRedirects: 0 (follow no redirects) as valid config', async () => {
     const ctx = new Context()
     await ctx.plugin(WebRuntime, { fetchProvider: LOCAL_FETCH_PROVIDER_ID })
-    const fiber = await ctx.plugin(fetchPlugin, { maxRedirects: 0 })
+    const fiber = await ctx.plugin(fetchPlugin, { maxRedirects: 0, allowPrivateNetworks: true })
     await expect(ctx.web.fetch({ url: `${base}/` }))
       .resolves.toMatchObject({ statusCode: 200 })
     await fiber.dispose()

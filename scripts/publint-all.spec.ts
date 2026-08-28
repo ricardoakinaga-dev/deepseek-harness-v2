@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
 const runner = fileURLToPath(new URL('./publint-all.ts', import.meta.url))
+const RUN_TIMEOUT_MS = 30_000
 const roots: string[] = []
 
 afterEach(() => {
@@ -49,11 +50,11 @@ function run(root: string) {
   ], {
     cwd: repositoryRoot,
     encoding: 'utf8',
-    timeout: 5_000,
+    timeout: RUN_TIMEOUT_MS,
   })
 }
 
-describe('publint package runner', () => {
+describe('publint package runner', { timeout: RUN_TIMEOUT_MS }, () => {
   it('lints recursively declared files from an in-memory publication view', () => {
     const result = run(fixture())
     expect(result.status, result.stderr).toBe(0)

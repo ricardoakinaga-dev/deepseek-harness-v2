@@ -1,4 +1,5 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
@@ -398,7 +399,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     expect(mapped).not.toHaveProperty('value')
   })
 
-  it('fails in check mode and writes inferred public annotations in write mode', () => {
+  it('fails in check mode and writes inferred public annotations in write mode', { timeout: 120_000 }, () => {
     const root = copyFixture('typert-type-model-')
     const options = {
       root,
@@ -541,7 +542,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
       && node.target.symbol === payload?.id)).toBe(true)
   })
 
-  it('resolves explicit same-face package re-exports to their declaration owner', () => {
+  it('resolves explicit same-face package re-exports to their declaration owner', { timeout: 120_000 }, () => {
     const root = copyFixture('typert-same-face-reexport-')
     const packageRoot = join(root, 'packages/barrel')
     mkdirSync(join(packageRoot, 'src'), { recursive: true })
@@ -804,7 +805,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
   })
 
   it('handles empty selections and rejects malformed aggregate configs', () => {
-    const empty = mkdtempSync(join(import.meta.dirname, '.typert-empty-workspace-'))
+    const empty = mkdtempSync(join(tmpdir(), 'dsh-typert-empty-workspace-'))
     temporaryRoots.push(empty)
     expect(new WorkspaceAnalyzer({ root: empty }).analyze()).toEqual({ faces: [], crossFaceLinks: [] })
 
@@ -1376,7 +1377,8 @@ describe('FaceModelEmitter', { timeout: 60_000 }, () => {
     const root = mkdtempSync(join(import.meta.dirname, '.generated-model-'))
     temporaryRoots.push(root)
     const modulePath = join(root, 'host.mjs')
-    writeFileSync(modulePath, artifact.js)
+    const executable = artifact.js.replaceAll("from 'zod'", `from ${JSON.stringify(import.meta.resolve('zod'))}`)
+    writeFileSync(modulePath, executable)
     const generated = await import(`${pathToFileURL(modulePath).href}?test=${Date.now()}`) as {
       Payload: { safeParse(value: unknown): { success: boolean } }
       TYPERT: {

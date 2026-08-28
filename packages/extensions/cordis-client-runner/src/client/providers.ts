@@ -39,9 +39,9 @@ const SUBTREE_INPUT = {
 export const CLIENT_BUILTIN_INSPECTION: readonly JsonValue[] = [
   {
     name: 'ctx',
-    description: 'Restricted Cordis Context. Prefer ctx.get(name) with an undefined check; use inject only for hard dependencies.',
+    description: 'Restricted Cordis Context. Optional ctx.get(name) is available for ordinary services; services that reach secrets or external effects require inject and an approved activation.',
     signatures: [
-      'ctx.get(name: string): unknown | undefined',
+      'ctx.get(name: string): unknown | undefined (sensitive services require inject and approval)',
       'ctx.on(name: string, listener: Function): () => void',
       'ctx.provide(name: string, value: unknown): () => void',
       'ctx.effect(callback: Function, label?: string): () => void',

@@ -277,6 +277,45 @@ export function runPersistenceContract(name: string, make: () => Promise<Contrac
       }
     })
 
+    it('deletes a materialized session, reports missing ids, and removes it from listing', async () => {
+      const { persistence, dispose } = await make()
+      try {
+        const m = meta('delete-session')
+        await expect(persistence.delete(SessionId('missing-delete'))).resolves.toBe(false)
+        const lazy = meta('delete-lazy')
+        await persistence.create(lazy)
+        await expect(persistence.delete(lazy.id)).resolves.toBe(false)
+        await expect(persistence.create(lazy)).resolves.toBeUndefined()
+        await persistence.create(m)
+        await persistence.append(m.id, oneTurnLog())
+
+        await expect(persistence.delete(m.id)).resolves.toBe(true)
+        expect((await persistence.list()).map(header => header.id)).not.toContain(m.id)
+        expect((await persistence.listSnapshots()).map(snapshot => snapshot.header.id))
+          .not.toContain(m.id)
+        await expect(persistence.delete(m.id)).resolves.toBe(false)
+      } finally {
+        await dispose()
+      }
+    })
+
+    it('cancels deletion before commit without changing a stored session', async () => {
+      const { persistence, dispose } = await make()
+      try {
+        const m = meta('cancelled-delete')
+        await persistence.create(m)
+        await persistence.append(m.id, oneTurnLog())
+        const reason = new Error('persistence deletion cancelled')
+        const controller = new AbortController()
+        controller.abort(reason)
+
+        await expect(persistence.delete(m.id, controller.signal)).rejects.toBe(reason)
+        expect((await persistence.list()).map(header => header.id)).toContain(m.id)
+      } finally {
+        await dispose()
+      }
+    })
+
     it('rejects pre-aborted observation reads with the exact cancellation reason', async () => {
       const { persistence, dispose } = await make()
       try {

@@ -23,12 +23,11 @@ declare module '@deepseek-ai/cordis' {
 
   interface Events {
     /**
-     * Transform one outbound record before it reaches the backend. This
-     * waterfall is the Service Definition's redaction extension point. It ships NO rules
-     * of its own: the
-     * innermost `next()` passes the record through unchanged, and with no
-     * listener mounted records reach the backend as captured, so exported
-     * data is exactly as clean as the rules a deployment mounts. Listeners
+     * Transform one outbound record before it reaches the backend. The
+     * coordinator first applies its built-in common secret scrubber; this
+     * waterfall is the Service Definition's extension point for
+     * deployment-specific policy. The innermost `next()` passes that already
+     * scrubbed record through unchanged. Listeners
      * stack by transforming `next()`'s return value; returning without
      * `next()` replaces everything beneath. Dispatched synchronously on the
      * capture hot path inside the coordinator's containment: a throwing
@@ -175,4 +174,4 @@ export abstract class SessionTelemetryBackend extends Service implements Session
   abstract shutdown(): Promise<void>
 }
 
-export { SessionTelemetryCoordinator, type SessionTelemetryCapture } from './coordinator.ts'
+export { SessionTelemetryCoordinator, redactTelemetryRecord, type SessionTelemetryCapture } from './coordinator.ts'

@@ -1,0 +1,555 @@
+/** Boot-free local skill catalog operations and the local scaffold writer. */
+
+import { randomBytes } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { mkdir, mkdtemp, open, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { boot } from '@deepseek-ai/dsh-app-boot'
+import { isSkillName, type SkillDefinition, type SkillInvocationPolicy, type SkillSummary } from '@deepseek-ai/dsh-skill'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import type { DshInvocation } from './args.ts'
+import { cliErrorMessage, classifyCliError, CLI_EXIT_CODES } from './exit-codes.ts'
+import { INSTALL_ANCHOR } from './profile-boot.ts'
+
+const NAME = 'dsh'
+const REPORT_VERSION = 1 as const
+const USER_SKILL_DIR = 'skills'
+const SKILL_FILE = 'SKILL.md'
+const README_FILE = 'README.md'
+const VALIDATION_DIR = '.validation'
+const VALIDATION_FILE = 'fixture.yml'
+const DEFAULT_DESCRIPTION = 'Reusable task-specific instructions.'
+const DEFAULT_WHEN_TO_USE = 'Use when this task-specific guidance is relevant.'
+
+/** Stable skill metadata exposed by the CLI. */
+interface SkillSummaryReport {
+  /** Kebab-case skill id. */
+  name: string
+  /** Routing description from frontmatter. */
+  description: string
+  /** Optional routing hint from frontmatter. */
+  whenToUse?: string
+  /** Model and user invocation policy. */
+  invocation: SkillInvocationPolicy
+  /** Provider-discovered source bucket. */
+  source: string
+  /** Provider name. */
+  provider: string
+  /** Provider resource base, when one exists. */
+  resourceBase?: SkillSummary['resourceBase']
+}
+
+/** Stable machine-readable local skill listing. */
+interface SkillListReport {
+  /** Report format version. */
+  schemaVersion: typeof REPORT_VERSION
+  /** Operation name for consumers that combine reports. */
+  operation: 'list'
+  /** Workspace used for project-root discovery. */
+  cwd: string
+  /** Whether all registered providers completed discovery. */
+  complete: boolean
+  /** Sorted skill summaries. */
+  skills: readonly SkillSummaryReport[]
+}
+
+/** Dispose a skill-only context and always attempt to remove its private root. */
+async function cleanupTemporaryRoot(ctx: { fiber: { dispose(): Promise<void> } } | undefined, dir: string): Promise<void> {
+  let disposeError: unknown
+  try {
+    if (ctx !== undefined) await ctx.fiber.dispose()
+  } catch (error: unknown) {
+    disposeError = error
+  }
+  let removeError: unknown
+  try {
+    await rm(dir, { recursive: true, force: true })
+  } catch (error: unknown) {
+    removeError = error
+  }
+  if (disposeError !== undefined && removeError !== undefined) {
+    throw new AggregateError([disposeError, removeError], 'dsh: temporary skill root cleanup failed')
+  }
+  if (disposeError !== undefined) throw new Error('dsh: temporary skill context disposal failed', { cause: disposeError })
+  if (removeError !== undefined) throw new Error('dsh: temporary skill root removal failed', { cause: removeError })
+}
+
+/** Stable machine-readable local skill inspection. */
+interface SkillInspectReport {
+  /** Report format version. */
+  schemaVersion: typeof REPORT_VERSION
+  /** Operation name for consumers that combine reports. */
+  operation: 'inspect'
+  /** Workspace used for project-root discovery. */
+  cwd: string
+  /** Complete loaded skill definition. */
+  skill: SkillDefinition
+}
+
+/** One validation observation for a discovered skill. */
+interface SkillValidationItem {
+  /** Skill id checked. */
+  name: string
+  /** Whether the summary was found in the provider catalog. */
+  discovered: boolean
+  /** Whether the complete definition loaded successfully. */
+  loaded: boolean
+  /** Whether this item passed the registry validation. */
+  valid: boolean
+  /** Failure detail, when invalid. */
+  detail?: string
+}
+
+/** Stable machine-readable local skill validation. */
+interface SkillValidateReport {
+  /** Report format version. */
+  schemaVersion: typeof REPORT_VERSION
+  /** Operation name for consumers that combine reports. */
+  operation: 'validate'
+  /** Workspace used for project-root discovery. */
+  cwd: string
+  /** Whether discovery completed and every selected definition loaded. */
+  valid: boolean
+  /** Validation scope. */
+  validation: 'registry-discovery-and-definition-load'
+  /** Individual validation observations. */
+  skills: readonly SkillValidationItem[]
+}
+
+/** Stable machine-readable local scaffold result. */
+interface SkillCreateReport {
+  /** Report format version. */
+  schemaVersion: typeof REPORT_VERSION
+  /** Operation name for consumers that combine reports. */
+  operation: 'create'
+  /** Created skill id. */
+  name: string
+  /** Symbolic user skill root. */
+  root: '$DSH_HOME/skills'
+  /** Absolute target path, supplied so the user knows what to edit. */
+  path: string
+  /** Files generated by the scaffold. */
+  files: readonly string[]
+  /** Whether the operation was only a preview. */
+  dryRun: boolean
+  /** Whether files changed. */
+  changed: boolean
+}
+
+/** Stable machine-readable refusal when a scaffold write lacks confirmation. */
+interface SkillConfirmationReport {
+  /** Report format version. */
+  schemaVersion: typeof REPORT_VERSION
+  /** Operation name for consumers that combine reports. */
+  operation: 'create'
+  /** Requested skill id. */
+  name: string
+  /** Symbolic user skill root. */
+  root: '$DSH_HOME/skills'
+  /** Target path that would be created. */
+  path: string
+  /** The local scaffold is supported, but this invocation did not confirm it. */
+  supported: true
+  /** Explicit confirmation was not supplied. */
+  confirmed: false
+  /** Whether input was explicitly disabled. */
+  noInput: boolean
+  /** Why no file was written. */
+  reason: string
+  /** Actionable rerun. */
+  next: string
+}
+
+/** Stable machine-readable refusal for unsupported skill lifecycle actions. */
+interface SkillUnsupportedReport {
+  /** Report format version. */
+  schemaVersion: typeof REPORT_VERSION
+  /** Rejected lifecycle action. */
+  operation: 'install' | 'enable' | 'disable' | 'remove'
+  /** Optional target supplied by the caller. */
+  target?: string
+  /** No safe lifecycle service exists for this operation. */
+  supported: false
+  /** Why the operation was rejected. */
+  reason: string
+  /** Existing safe alternative. */
+  next: string
+}
+
+/** Stable JSON error result for a CLI-owned skill operation. */
+interface SkillErrorReport {
+  /** Report format version. */
+  schemaVersion: typeof REPORT_VERSION
+  /** Operation that failed. */
+  operation: string
+  /** Workspace associated with the read operation. */
+  cwd?: string
+  /** The operation did not produce a valid result. */
+  valid: false
+  /** Stable process category and diagnostic. */
+  error: { category: string; code: number; message: string }
+}
+
+interface SkillRegistryLike {
+  list(options?: { cwd?: string }): Promise<readonly SkillSummary[]>
+  snapshot(options?: { cwd?: string }): Promise<{ skills: SkillSummary[]; complete: boolean }>
+  get(name: string, options?: { cwd?: string }): Promise<SkillDefinition | undefined>
+}
+
+function resolveModule(name: string): string {
+  try {
+    return pathToFileURL(createRequire(INSTALL_ANCHOR).resolve(name)).href
+  } catch {
+    try {
+      return pathToFileURL(createRequire(INSTALL_ANCHOR).resolve(`${name}/lib/index.js`)).href
+    } catch {
+      throw new Error(`${NAME}: cannot resolve built skill module ${JSON.stringify(name)}; run the build before using skill commands`)
+    }
+  }
+}
+
+/** Run a read-only operation against the first-party skill registry and local provider. */
+async function withSkillRegistry<T>(operation: (skills: SkillRegistryLike) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-skill-cli-'))
+  const root = join(dir, 'cordis.yml')
+  let ctx
+  try {
+    await writeFile(root, '[]\n', { mode: 0o600 })
+    ctx = await boot(`${NAME} skill`, root, [{ insert: [
+      { id: 'skill', name: resolveModule('@deepseek-ai/dsh-skill') },
+      {
+        id: 'skill-filesystem',
+        name: resolveModule('@deepseek-ai/dsh-skill-filesystem'),
+        config: { watch: false, dshHome: resolveDshHome() },
+      },
+    ] }])
+    const skills = ctx.get('skills') as SkillRegistryLike | undefined
+    if (skills === undefined) throw new Error(`${NAME}: skill boot completed without ctx.skills; refusing to report a catalog`)
+    return await operation(skills)
+  } finally {
+    await cleanupTemporaryRoot(ctx, dir)
+  }
+}
+
+function summary(skill: SkillSummary): SkillSummaryReport {
+  return {
+    name: skill.name,
+    description: skill.description,
+    ...(skill.whenToUse === undefined ? {} : { whenToUse: skill.whenToUse }),
+    invocation: skill.invocation,
+    source: skill.source,
+    provider: skill.provider,
+    ...(skill.resourceBase === undefined ? {} : { resourceBase: skill.resourceBase }),
+  }
+}
+
+function categoryForCode(code: number): string {
+  for (const [category, value] of Object.entries(CLI_EXIT_CODES)) {
+    if (value === code) return category
+  }
+  return 'runtime'
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function reportFailure(operation: string, error: unknown, json: boolean, cwd?: string, fallback: 'provider' | 'validation' | 'permission' | 'runtime' = 'runtime'): number {
+  const code = classifyCliError(error, fallback)
+  if (json) {
+    const report: SkillErrorReport = {
+      schemaVersion: REPORT_VERSION,
+      operation,
+      ...(cwd === undefined ? {} : { cwd }),
+      valid: false,
+      error: { category: categoryForCode(code), code, message: cliErrorMessage(error) },
+    }
+    process.stdout.write(`${JSON.stringify(report)}\n`)
+  } else {
+    process.stderr.write(`${NAME} skill ${operation}: ${errorMessage(error)}\n`)
+  }
+  return code
+}
+
+/**
+ * List local skills through the existing SkillRegistry and filesystem provider.
+ * @param invocation - parsed skill-list invocation.
+ * @returns the stable CLI exit code.
+ */
+export async function runSkillList(invocation: Extract<DshInvocation, { mode: 'skill-list' }>): Promise<number> {
+  try {
+    const snapshot = await withSkillRegistry(skills => skills.snapshot({ cwd: invocation.cwd }))
+    const report: SkillListReport = {
+      schemaVersion: REPORT_VERSION,
+      operation: 'list',
+      cwd: invocation.cwd,
+      complete: snapshot.complete,
+      skills: snapshot.skills.map(summary),
+    }
+    if (invocation.json) process.stdout.write(`${JSON.stringify(report)}\n`)
+    else {
+      process.stdout.write(`dsh skill list — ${invocation.cwd}\n`)
+      for (const skill of report.skills) process.stdout.write(`${skill.name} — ${skill.description}\n`)
+      process.stdout.write(`summary: ${report.skills.length} skill(s); discovery ${report.complete ? 'complete' : 'incomplete'}\n`)
+    }
+    return report.complete ? CLI_EXIT_CODES.success : CLI_EXIT_CODES.provider
+  } catch (error) {
+    return reportFailure('list', error, invocation.json, invocation.cwd, 'provider')
+  }
+}
+
+/**
+ * Inspect one local skill and load its complete definition.
+ * @param invocation - parsed skill-inspect invocation.
+ * @returns the stable CLI exit code.
+ */
+export async function runSkillInspect(invocation: Extract<DshInvocation, { mode: 'skill-inspect' }>): Promise<number> {
+  try {
+    const skill = await withSkillRegistry(skills => skills.get(invocation.name, { cwd: invocation.cwd }))
+    if (skill === undefined) throw new Error(`${NAME}: skill ${JSON.stringify(invocation.name)} was not found`)
+    const report: SkillInspectReport = {
+      schemaVersion: REPORT_VERSION,
+      operation: 'inspect',
+      cwd: invocation.cwd,
+      skill,
+    }
+    if (invocation.json) process.stdout.write(`${JSON.stringify(report)}\n`)
+    else {
+      process.stdout.write(`dsh skill inspect ${JSON.stringify(invocation.name)}\n`)
+      process.stdout.write(`description: ${skill.description}\n`)
+      process.stdout.write(`source: ${skill.source}; provider: ${skill.provider}\n`)
+      if (skill.path !== undefined) process.stdout.write(`path: ${skill.path}\n`)
+      process.stdout.write(`invocation: model=${skill.invocation.modelInvocable ? 'yes' : 'no'}, user=${skill.invocation.userInvocable ? 'yes' : 'no'}\n`)
+      process.stdout.write(`${skill.content}\n`)
+    }
+    return CLI_EXIT_CODES.success
+  } catch (error) {
+    return reportFailure('inspect', error, invocation.json, invocation.cwd, 'validation')
+  }
+}
+
+/**
+ * Validate one or every discovered local skill by loading complete definitions.
+ * @param invocation - parsed skill-validate invocation.
+ * @returns the stable CLI exit code.
+ */
+export async function runSkillValidate(invocation: Extract<DshInvocation, { mode: 'skill-validate' }>): Promise<number> {
+  try {
+    const result = await withSkillRegistry(async (skills) => {
+      const snapshot = await skills.snapshot({ cwd: invocation.cwd })
+      const selected = invocation.name === undefined
+        ? snapshot.skills
+        : snapshot.skills.filter(skill => skill.name === invocation.name)
+      if (invocation.name !== undefined && selected.length === 0) {
+        throw new Error(`${NAME}: skill ${JSON.stringify(invocation.name)} was not found`)
+      }
+      const items: SkillValidationItem[] = []
+      for (const skill of selected) {
+        try {
+          const loaded = await skills.get(skill.name, { cwd: invocation.cwd })
+          items.push({ name: skill.name, discovered: true, loaded: loaded !== undefined, valid: loaded !== undefined,
+            ...(loaded === undefined ? { detail: 'the definition disappeared or could not be loaded' } : {}) })
+        } catch (error) {
+          items.push({ name: skill.name, discovered: true, loaded: false, valid: false, detail: errorMessage(error) })
+        }
+      }
+      return { complete: snapshot.complete, items }
+    })
+    const valid = result.complete && result.items.every(item => item.valid)
+    const report: SkillValidateReport = {
+      schemaVersion: REPORT_VERSION,
+      operation: 'validate',
+      cwd: invocation.cwd,
+      valid,
+      validation: 'registry-discovery-and-definition-load',
+      skills: result.items,
+    }
+    if (invocation.json) process.stdout.write(`${JSON.stringify(report)}\n`)
+    else {
+      process.stdout.write(`dsh skill validate — ${valid ? 'valid' : 'invalid'}\n`)
+      process.stdout.write('validation: registry discovery and complete definition loads; no model request\n')
+      for (const item of result.items) if (!item.valid) process.stdout.write(`invalid: ${item.name} — ${item.detail ?? 'unknown error'}\n`)
+    }
+    return valid ? CLI_EXIT_CODES.success : CLI_EXIT_CODES.validation
+  } catch (error) {
+    return reportFailure('validate', error, invocation.json, invocation.cwd, 'validation')
+  }
+}
+
+function yamlString(value: string): string {
+  return JSON.stringify(value)
+}
+
+function scaffoldFiles(name: string, description: string): ReadonlyMap<string, string> {
+  const skill = [
+    '---',
+    `name: ${yamlString(name)}`,
+    `description: ${yamlString(description)}`,
+    `whenToUse: ${yamlString(DEFAULT_WHEN_TO_USE)}`,
+    'disable-model-invocation: false',
+    'user-invocable: true',
+    'metadata:',
+    '  capabilities: []',
+    '  permissions: []',
+    '---',
+    '',
+    `# ${name}`,
+    '',
+    '## Instructions',
+    '',
+    'Replace this paragraph with the ordered instructions the agent should follow.',
+    '',
+    '## Capabilities and permissions',
+    '',
+    'This scaffold declares no capabilities or permissions. Actual access comes from the agent preset composition; metadata does not grant runtime access.',
+    '',
+  ].join('\n')
+  const readme = [
+    `# ${name}`,
+    '',
+    description,
+    '',
+    'Edit `SKILL.md` to replace the placeholder instructions. The frontmatter keeps model and user invocation enabled.',
+    '',
+    'The `metadata.capabilities` and `metadata.permissions` fields are descriptive only. Add the required provider and tool rows to an agent preset when the skill needs runtime access.',
+    '',
+    'Run `dsh skill validate ' + name + ' --json` from the repository or workspace that owns this skill to check discovery and definition loading.',
+    '',
+  ].join('\n')
+  const fixture = [
+    `skill: ${yamlString(name)}`,
+    'expected:',
+    '  discovered: true',
+    '  valid: true',
+    '  modelInvocable: true',
+    '  userInvocable: true',
+    '',
+  ].join('\n')
+  return new Map([
+    [SKILL_FILE, skill],
+    [README_FILE, readme],
+    [join(VALIDATION_DIR, VALIDATION_FILE), fixture],
+  ])
+}
+
+async function targetExists(path: string): Promise<boolean> {
+  try {
+    await stat(path)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}
+
+/** Write one new file through a same-directory temporary and atomic rename. */
+async function writeNewFile(path: string, content: string): Promise<void> {
+  const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
+  let handle
+  try {
+    handle = await open(temporary, 'wx', 0o600)
+    await handle.writeFile(content, 'utf8')
+    await handle.sync()
+    await handle.close()
+    handle = undefined
+    await rename(temporary, path)
+  } finally {
+    if (handle !== undefined) await handle.close()
+    await rm(temporary, { force: true })
+  }
+}
+
+/**
+ * Create a local skill scaffold under `$DSH_HOME/skills`.
+ * @param invocation - parsed skill-create invocation.
+ * @returns the stable CLI exit code.
+ */
+export async function runSkillCreate(invocation: Extract<DshInvocation, { mode: 'skill-create' }>): Promise<number> {
+  if (!isSkillName(invocation.name)) {
+    return reportFailure('create', new Error(`skill name ${JSON.stringify(invocation.name)} must be kebab-case`), invocation.json, undefined, 'validation')
+  }
+  const description = invocation.description?.trim() || DEFAULT_DESCRIPTION
+  const path = join(resolveDshHome(), USER_SKILL_DIR, invocation.name)
+  const files = [...scaffoldFiles(invocation.name, description).keys()]
+  let createdDirectory = false
+  try {
+    if (await targetExists(path)) throw new Error(`${NAME}: skill ${JSON.stringify(invocation.name)} already exists at ${path}`)
+    if (!invocation.dryRun && !invocation.yes) {
+      const report: SkillConfirmationReport = {
+        schemaVersion: REPORT_VERSION,
+        operation: 'create',
+        name: invocation.name,
+        root: '$DSH_HOME/skills',
+        path,
+        supported: true,
+        confirmed: false,
+        noInput: invocation.noInput,
+        reason: 'creating a local skill writes user files and requires explicit --yes',
+        next: `rerun with --yes, or use --dry-run to preview ${path}`,
+      }
+      if (invocation.json) process.stdout.write(`${JSON.stringify(report)}\n`)
+      else {
+        process.stderr.write(`${NAME} skill create: confirmation required; no files were written\n`)
+        process.stderr.write(`next: ${report.next}\n`)
+      }
+      return CLI_EXIT_CODES.validation
+    }
+    const report: SkillCreateReport = {
+      schemaVersion: REPORT_VERSION,
+      operation: 'create',
+      name: invocation.name,
+      root: '$DSH_HOME/skills',
+      path,
+      files,
+      dryRun: invocation.dryRun,
+      changed: false,
+    }
+    if (invocation.dryRun) {
+      if (invocation.json) process.stdout.write(`${JSON.stringify(report)}\n`)
+      else process.stdout.write(`dsh skill create: would write ${files.join(', ')} under ${path}\n`)
+      return CLI_EXIT_CODES.success
+    }
+    await mkdir(join(resolveDshHome(), USER_SKILL_DIR), { recursive: true, mode: 0o700 })
+    await mkdir(path, { mode: 0o700 })
+    createdDirectory = true
+    const contents = scaffoldFiles(invocation.name, description)
+    await mkdir(join(path, VALIDATION_DIR), { mode: 0o700 })
+    for (const [relativePath, content] of contents) await writeNewFile(join(path, relativePath), content)
+    const completed: SkillCreateReport = { ...report, changed: true }
+    if (invocation.json) process.stdout.write(`${JSON.stringify(completed)}\n`)
+    else process.stdout.write(`created local skill ${invocation.name} at ${path}\n`)
+    return CLI_EXIT_CODES.success
+  } catch (error) {
+    if (createdDirectory) await rm(path, { recursive: true, force: true })
+    return reportFailure('create', error, invocation.json, undefined, 'permission')
+  }
+}
+
+/**
+ * Reject skill installation, enablement, disablement, and removal until a
+ * signed lifecycle service exists. No package manager or editor is invoked.
+ * @param invocation - parsed unsupported skill operation.
+ * @returns the security-policy exit code.
+ */
+export function runSkillUnsupported(invocation: Extract<DshInvocation, { mode: 'skill-unsupported' }>): number {
+  const report: SkillUnsupportedReport = {
+    schemaVersion: REPORT_VERSION,
+    operation: invocation.action,
+    ...(invocation.target === undefined ? {} : { target: invocation.target }),
+    supported: false,
+    reason: invocation.action === 'install'
+      ? 'remote skill installation has no signed and allowlisted source service'
+      : `skill ${invocation.action} has no existing local lifecycle service; the CLI will not mutate or delete skill files implicitly`,
+    next: invocation.action === 'install'
+      ? 'create a local scaffold with dsh skill create, then review its files before use'
+      : 'edit the local skill files deliberately and run dsh skill validate <name> --json',
+  }
+  if (invocation.json) process.stdout.write(`${JSON.stringify(report)}\n`)
+  else {
+    process.stderr.write(`${NAME} skill ${invocation.action}: unsupported or refused — ${report.reason}\n`)
+    process.stderr.write(`next: ${report.next}\n`)
+  }
+  return CLI_EXIT_CODES.security
+}

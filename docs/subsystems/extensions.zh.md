@@ -242,14 +242,15 @@ inspectPackage( agent: Agent, pluginId: CordisDynamicPluginId, packageId: Cordis
 @Remote('reportClientGuardFailure') async reportClientGuardFailure( agent: Agent, pluginId: CordisDynamicPluginId, pluginRunId: CordisDynamicPluginRunId, failure: CordisErrorDetails, ): Promise<null>
 
 /**
- * Invoke an active Host method while rejecting stale Client runs.
+ * Invoke an active Host method while enforcing Agent ownership and rejecting stale Client runs.
+ * @param agent - Agent whose Client half is making the call.
  * @param pluginId - Stable Plugin identity that owns the method.
  * @param pluginRunId - Exact active run authorizing the call.
  * @param method - Registered Host handler name.
  * @param args - JSON argument delivered to the handler.
  * @returns The JSON result or a typed invocation failure.
  */
-@Remote('invoke') async invoke( pluginId: CordisDynamicPluginId, pluginRunId: CordisDynamicPluginRunId, method: string, args: JsonValue, ): Promise<DynamicCordisInvokeResult>
+@Remote('invoke') async invoke( agent: Agent, pluginId: CordisDynamicPluginId, pluginRunId: CordisDynamicPluginRunId, method: string, args: JsonValue, ): Promise<DynamicCordisInvokeResult>
 ```
 
 Types: [Agent](core.zh.md)

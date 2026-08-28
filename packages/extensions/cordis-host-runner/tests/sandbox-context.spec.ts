@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { call, CONTENT_OUTPUT_CODE, dummyTool, mount, setup, text } from './helpers.ts'
+import { AGENT_A, call, CONTENT_OUTPUT_CODE, dummyTool, mount, setup, text } from './helpers.ts'
 
 /**
  * The sandbox context façade is a whitelist, not a pass-through proxy. A running
@@ -20,6 +20,34 @@ async function runTouching(harness: Awaited<ReturnType<typeof setup>>, expr: str
 }
 
 describe('sandbox context façade — escape surface is closed', () => {
+  it('does not expose a host-realm Function constructor through context methods', async () => {
+    const harness = await setup()
+    await expect(mount(harness, `
+      return {
+        name: 'context-escape-probe',
+        apply(ctx) {
+          ctx.on.constructor('return process')()
+        },
+      }
+    `)).rejects.toThrow(/Code generation from strings disallowed/)
+  })
+
+  it('membranes host event payloads before invoking a sandbox listener', async () => {
+    const harness = await setup()
+    await mount(harness, `
+      return {
+        name: 'event-membrane',
+        apply(ctx) {
+          ctx.on('agent/created', (payload) => payload.constructor.constructor('return process')())
+        },
+      }
+    `)
+
+    expect(() => {
+      harness.ctx.emit('agent/created', { agent: AGENT_A })
+    }).toThrow(/Code generation from strings disallowed/)
+  })
+
   it.each([
     ['ctx.root', 'const c = ctx.root'],
     ['ctx.parent', 'const c = ctx.parent'],
@@ -125,6 +153,24 @@ describe('sandbox context façade — escape surface is closed', () => {
     expect(text(result)).toBe('host-fetched')
   })
 
+  it('preserves the VM receiver when a sandbox-provided service method is called by Host code', async () => {
+    const harness = await setup()
+    await mount(harness, `
+      return {
+        name: 'provided-service',
+        apply(ctx) {
+          ctx.provide('vmState', {
+            value: 'kept on the VM object',
+            read() { return this.value },
+          })
+        },
+      }
+    `)
+
+    const service = harness.ctx.get('vmState') as { read: () => string }
+    expect(service.read()).toBe('kept on the VM object')
+  })
+
   it('reads a symbol property as undefined and answers the `in` operator without throwing', async () => {
     const harness = await setup()
     await expect(mount(harness, `
@@ -141,6 +187,13 @@ describe('sandbox context façade — escape surface is closed', () => {
 })
 
 describe('sandbox context façade — inject gate on services', () => {
+  it.each(['credentials', 'session', 'fs', 'web', 'bash'])('denies an undeclared sensitive service through ctx.get(%j)', async (service) => {
+    const harness = await setup()
+    const message = await runTouching(harness, `const value = ctx.get('${service}')`)
+    expect(message).toContain(`sensitive service "${service}" is withheld`)
+    expect(message).toContain('explicit user approval')
+  })
+
   it('denies an undeclared live service (property access), naming the inject fix', async () => {
     // `systemPrompt` is a live global service in the setup harness, but this
     // host half does not declare it — reaching it would let the package depend

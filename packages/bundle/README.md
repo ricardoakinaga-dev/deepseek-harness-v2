@@ -12,4 +12,4 @@ The manifest declaration, not this directory, defines Bundle identity. Domain pa
 | [`web-app/`](web-app/README.md) | Browser surface: web patch layer + runtime glue plugin | mounts rows |
 | [`headless/`](headless/README.md) | Direct one-shot task mode over base, with no Host or Web layer | mounts `headless-runner` |
 
-In-box bundles resolve from the dsh installation; out-of-tree bundles install into a profile through `dsh plugin --profile <name> add <package>`.
+In-box bundles resolve from the dsh installation; out-of-tree bundles install into a profile through the guarded `dsh plugin --profile <name> add <package> --yes` command after the package and install scripts have been reviewed.

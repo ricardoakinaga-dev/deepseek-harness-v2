@@ -12,6 +12,7 @@
  */
 
 import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
 import { join, parse, resolve, toNamespacedPath } from 'node:path'
 
 type MoveFileExW = (existing: string, replacement: string, flags: number) => number
@@ -117,6 +118,31 @@ export async function publishNewFileWin32(existing: string, replacement: string)
   const api = await win32()
   const ok = api.moveFileExW(toNamespacedPath(existing), toNamespacedPath(replacement), MOVEFILE_WRITE_THROUGH)
   if (ok === 0) throw win32Error('MoveFileExW', api.getLastError(), existing, replacement)
+}
+
+/**
+ * Remove one file with a write-through namespace move. The source entry is
+ * moved to a unique same-directory tombstone so its canonical path disappears
+ * atomically; tombstone cleanup is best effort after that durable move.
+ * @param source - file to remove.
+ * @returns `true` when the source existed and was moved, otherwise `false`.
+ */
+export async function removeFileWin32(source: string): Promise<boolean> {
+  const api = await win32()
+  const tombstone = join(parse(source).dir, `.dsh-delete-${randomBytes(12).toString('hex')}`)
+  const ok = api.moveFileExW(toNamespacedPath(source), toNamespacedPath(tombstone), MOVEFILE_WRITE_THROUGH)
+  if (ok === 0) {
+    const code = api.getLastError()
+    if (code === ERROR_FILE_NOT_FOUND || code === ERROR_PATH_NOT_FOUND) return false
+    throw win32Error('MoveFileExW', code, source, tombstone)
+  }
+  try {
+    await rm(toNamespacedPath(tombstone), { force: true })
+  } catch {
+    // The write-through move already removed the canonical entry; only a
+    // cleanup tombstone remains, so its failure must not report false deletion.
+  }
+  return true
 }
 
 /**

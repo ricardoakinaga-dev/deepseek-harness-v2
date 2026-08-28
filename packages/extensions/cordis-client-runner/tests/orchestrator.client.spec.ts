@@ -96,6 +96,7 @@ function ask(bench: Bench, requestId: ApprovalRequestId = REQ): void {
     name: 'demo',
     purpose: 'draw a clock',
     requiresApproval: true,
+    hasClientHalf: true,
   })
 }
 
@@ -228,6 +229,26 @@ describe('the waiting affordance', () => {
 })
 
 describe('approve', () => {
+  it('approves a Host-only model request without attempting a Client load', async () => {
+    const bench = boot()
+    bench.orchestrator.open({
+      requestId: REQ,
+      agentId: AGENT,
+      pluginId: PLUGIN,
+      packageId: PACKAGE,
+      mode: 'run',
+      name: 'host-only',
+      purpose: 'run a host task',
+      requiresApproval: true,
+      hasClientHalf: false,
+    })
+    await bench.orchestrator.approve(REQ, false)
+    expect(bench.host.runHostHalf).toHaveBeenCalledWith(AGENT, PLUGIN, PACKAGE, 'run', REQ, false)
+    expect(bench.host.getClientCode).not.toHaveBeenCalled()
+    expect(bench.load).not.toHaveBeenCalled()
+    expect(bench.answers).toEqual([{ ok: true, pluginRunId: RUN }])
+  })
+
   it('runs the host half first, then loads the browser half, then answers', async () => {
     const bench = boot()
     ask(bench)

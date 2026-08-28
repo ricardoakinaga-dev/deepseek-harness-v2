@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "id": "SAT-000",
+      "title": "Establish the State-of-the-Art baseline and implementation plan",
+      "stage": "AUDIT",
+      "priority": "critical",
+      "status": "DONE",
+      "origin": "user-program:pasted-text-1.txt",
+      "dependencies": [],
+      "owner": "lead",
+      "acceptance_summary": "Produce and verify the thirteen paired reconnaissance documents, implement the highest-impact local security, lifecycle, CLI, performance, session, SDK, and release-evidence slices, preserve the repository gates, and record explicit unavailable provider/platform limits.",
+      "evidence_refs": [".agent/verification.jsonl#VER-SAT-000-FINAL", ".agent/gates/SAT-000-verified.json", "artifacts/engineering/evidence.json"],
+      "next_action": "Reopen only as a new follow-up task when provider, platform, signing, retention, or generic live-control authority and evidence become available"
+    },
+    {
+      "id": "SAT-001",
+      "title": "Harden readiness evidence and measure the real AgentLoop lifecycle",
+      "stage": "VERIFY",
+      "priority": "critical",
+      "status": "DONE",
+      "origin": "user-program:pasted-text-1.txt",
+      "dependencies": ["SAT-000"],
+      "owner": "lead",
+      "acceptance_summary": "Reject above-MVP readiness claims with any non-proven category, bind recorded evidence to the executing host identity, and add a keyless real AgentLoop long-run path or document the seam blocker; preserve explicit provider, platform, signing, retention, isolation, and generic-control limitations.",
+      "evidence_refs": [".agent/plans/state-of-the-art-follow-up.md", ".agent/verification.jsonl#VER-SAT-001-FINAL", ".agent/gates/SAT-001-verified.json", ".agent/authority.jsonl#AUTH-SAT-001-LOCAL", "artifacts/engineering/evidence.json", "artifacts/engineering/readiness.json"],
+      "next_action": "Open a new authorized task before provider, platform, signing, publication, retention, or generic live-control work"
+    }
+  ]
+}

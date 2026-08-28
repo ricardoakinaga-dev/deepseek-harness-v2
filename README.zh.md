@@ -73,6 +73,16 @@ pnpm dsh web
 
 面向 agent：请遵循 [AGENTS.md](AGENTS.md)。
 
+### 发布证据
+
+发布打包会在 `dist/npm/evidence-manifest.json`（或 vendor 输出目录）中记录当前 checkout 的 commit、每个生成产物的 SHA-256 与字节数，以及打包前完成的检查。在发布前验证 manifest：
+
+```sh
+pnpm run release:evidence -- verify --family dsh --root dist/npm
+```
+
+如果 manifest 缺失、checkout 的 commit 或 family 不一致、产物缺失或多出、字节发生变化，或记录的检查不是 `passed`，验证都会失败。发布 workflow 会在上传或发布 tarball 前生成并验证该文件。
+
 ## 许可证
 
 [MIT](LICENSE)

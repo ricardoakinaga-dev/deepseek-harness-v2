@@ -263,7 +263,7 @@ describe('Code Mode typed values: keyless real-worker contracts', () => {
 
   it('uses versioned Cordis DTO ids directly for running and pending Plugins, then confirms removal', async () => {
     ctx = await typedCodeModeHarness()
-    await ctx.plugin(CordisHostRunner)
+    await ctx.plugin(CordisHostRunner, { allowUnapprovedHostRuns: true })
     await ctx.plugin(ToolCordis)
     const agent = {
       id: SessionId('code-mode-cordis'),

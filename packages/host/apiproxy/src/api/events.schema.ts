@@ -69,6 +69,10 @@ export const muxFrameSchema = z.discriminatedUnion('type', [
 /** HostFrame union (payload slot of a host-stream ServerRequest). */
 export const hostFrameSchema = z.discriminatedUnion('type', [
   z.object({
+    type: z.literal('host/downlink-ready'),
+    capability: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  }),
+  z.object({
     type: z.literal('host/session-added'),
     sessionId: sessionIdSchema,
     blank: z.boolean(),

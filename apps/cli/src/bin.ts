@@ -42,9 +42,184 @@ switch (invocation.mode) {
     process.exit(runPlugin(invocation.profile, invocation.args))
     break
   }
+  case 'plugin-list': {
+    const { runPluginList } = await import('./plugin-operations.ts')
+    process.exitCode = runPluginList(invocation)
+    break
+  }
+  case 'plugin-inspect': {
+    const { runPluginInspect } = await import('./plugin-operations.ts')
+    process.exitCode = runPluginInspect(invocation)
+    break
+  }
+  case 'plugin-validate': {
+    const { runPluginValidate } = await import('./plugin-operations.ts')
+    process.exitCode = runPluginValidate(invocation)
+    break
+  }
+  case 'plugin-unsupported': {
+    const { runPluginUnsupported } = await import('./plugin-operations.ts')
+    process.exitCode = runPluginUnsupported(invocation)
+    break
+  }
   case 'dump-config': {
     const { runDumpConfig } = await import('./dump-config.ts')
     runDumpConfig(invocation.profile, invocation.defaultOnly, invocation.patches)
+    break
+  }
+  case 'doctor': {
+    const { runDoctor } = await import('./doctor.ts')
+    process.exitCode = runDoctor(invocation)
+    break
+  }
+  case 'status': {
+    const { runStatus } = await import('./doctor.ts')
+    process.exitCode = runStatus(invocation)
+    break
+  }
+  case 'version': {
+    const { runVersion } = await import('./operational.ts')
+    process.exitCode = runVersion(invocation, readVersion())
+    break
+  }
+  case 'skill-list': {
+    const { runSkillList } = await import('./skill-operations.ts')
+    process.exitCode = await runSkillList(invocation)
+    break
+  }
+  case 'skill-inspect': {
+    const { runSkillInspect } = await import('./skill-operations.ts')
+    process.exitCode = await runSkillInspect(invocation)
+    break
+  }
+  case 'skill-validate': {
+    const { runSkillValidate } = await import('./skill-operations.ts')
+    process.exitCode = await runSkillValidate(invocation)
+    break
+  }
+  case 'skill-create': {
+    const { runSkillCreate } = await import('./skill-operations.ts')
+    process.exitCode = await runSkillCreate(invocation)
+    break
+  }
+  case 'skill-unsupported': {
+    const { runSkillUnsupported } = await import('./skill-operations.ts')
+    process.exitCode = runSkillUnsupported(invocation)
+    break
+  }
+  case 'profile-list': {
+    const { runProfileList } = await import('./operational.ts')
+    process.exitCode = runProfileList(invocation)
+    break
+  }
+  case 'profile-inspect': {
+    const { runProfileInspect } = await import('./operational.ts')
+    process.exitCode = runProfileInspect(invocation)
+    break
+  }
+  case 'session-list': {
+    const { runSessionList } = await import('./operational.ts')
+    process.exitCode = await runSessionList(invocation)
+    break
+  }
+  case 'session-inspect': {
+    const { runSessionInspect } = await import('./operational.ts')
+    process.exitCode = await runSessionInspect(invocation)
+    break
+  }
+  case 'session-delete': {
+    const { runSessionDelete } = await import('./operational.ts')
+    process.exitCode = await runSessionDelete(invocation)
+    break
+  }
+  case 'session-export': {
+    const { runSessionExport } = await import('./operational.ts')
+    process.exitCode = await runSessionExport(invocation)
+    break
+  }
+  case 'session-verify': {
+    const { runSessionVerify } = await import('./operational.ts')
+    process.exitCode = await runSessionVerify(invocation)
+    break
+  }
+  case 'session-timeline': {
+    const { runSessionTimeline } = await import('./operational.ts')
+    process.exitCode = await runSessionTimeline(invocation)
+    break
+  }
+  case 'session-fork': {
+    const { runSessionFork } = await import('./operational.ts')
+    process.exitCode = runSessionFork(invocation)
+    break
+  }
+  case 'session-resume': {
+    const { runSessionResume } = await import('./operational.ts')
+    process.exitCode = runSessionResume(invocation)
+    break
+  }
+  case 'agent-list': {
+    const { runAgentList } = await import('./operational.ts')
+    process.exitCode = await runAgentList(invocation)
+    break
+  }
+  case 'agent-inspect': {
+    const { runAgentInspect } = await import('./operational.ts')
+    process.exitCode = await runAgentInspect(invocation)
+    break
+  }
+  case 'agent-validate': {
+    const { runAgentValidate } = await import('./operational.ts')
+    process.exitCode = await runAgentValidate(invocation)
+    break
+  }
+  case 'agent-create': {
+    const { runAgentCreate } = await import('./operational.ts')
+    process.exitCode = await runAgentCreate(invocation)
+    break
+  }
+  case 'agent-clone': {
+    const { runAgentClone } = await import('./operational.ts')
+    process.exitCode = await runAgentClone(invocation)
+    break
+  }
+  case 'agent-edit': {
+    const { runAgentEdit } = await import('./operational.ts')
+    process.exitCode = runAgentEdit(invocation)
+    break
+  }
+  case 'agent-run': {
+    const { runAgentRun } = await import('./operational.ts')
+    process.exitCode = await runAgentRun(invocation)
+    break
+  }
+  case 'agent-resume': {
+    const { runAgentResume } = await import('./operational.ts')
+    process.exitCode = runAgentResume(invocation)
+    break
+  }
+  case 'agent-remove': {
+    const { runAgentRemove } = await import('./operational.ts')
+    process.exitCode = await runAgentRemove(invocation)
+    break
+  }
+  case 'workflow-list': {
+    const { runWorkflowList } = await import('./operational.ts')
+    process.exitCode = await runWorkflowList(invocation)
+    break
+  }
+  case 'workflow-inspect': {
+    const { runWorkflowInspect } = await import('./operational.ts')
+    process.exitCode = await runWorkflowInspect(invocation)
+    break
+  }
+  case 'workflow-validate': {
+    const { runWorkflowValidate } = await import('./operational.ts')
+    process.exitCode = await runWorkflowValidate(invocation)
+    break
+  }
+  case 'workflow-run': {
+    const { runWorkflowRun } = await import('./operational.ts')
+    process.exitCode = runWorkflowRun(invocation)
     break
   }
   default:

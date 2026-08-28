@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SessionStore, { Session, SessionId, isJsonValue } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
+import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import {
   DEFAULT_PREPARED_SESSION_CACHE_SIZE, DEFAULT_WRITE_BATCH_MAX_DELAY_MS, MAX_WRITE_BATCH_DELAY_MS,
   SessionPersistence, SessionPersistenceRevision, PersistenceCoordinator,
@@ -101,6 +102,10 @@ class MemoryPersistence extends SessionPersistence implements PersistenceBackend
     return this.coordinator.append(id, events)
   }
 
+  override delete(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    return this.coordinator.delete(id, signal)
+  }
+
   override prepare(id: SessionId, signal?: AbortSignal): ReturnType<PersistenceCoordinator['prepare']> {
     return this.coordinator.prepare(id, signal)
   }
@@ -149,6 +154,13 @@ class MemoryPersistence extends SessionPersistence implements PersistenceBackend
     } else {
       existing.events.push(...structuredClone(events) as SessionEvent[])
     }
+  }
+
+  async deleteStored(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted()
+    const deleted = this.store.delete(id)
+    signal?.throwIfAborted()
+    return deleted
   }
 
   async commitRepair(m: SessionHeader, _tornMarker: undefined, closers: readonly SessionEvent[]): Promise<void> {
@@ -224,6 +236,11 @@ class ControlledBackend implements PersistenceBackend<never> {
     }
   }
 
+  async deleteStored(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted()
+    return this.store.delete(id)
+  }
+
   async commitRepair(m: SessionHeader, _tornMarker: undefined, closers: readonly SessionEvent[]): Promise<void> {
     this.repairAttempts += 1
     const entry = this.store.get(m.id)
@@ -268,6 +285,21 @@ describe('the inherited readRaw default', () => {
     await expect(
       ctx.sessionPersistence.readRaw(SessionId('any-session'), controller.signal),
     ).rejects.toThrow('aborted')
+
+    await expect(
+      SessionPersistence.prototype.delete.call({} as SessionPersistence, SessionId('any-session')),
+    ).rejects.toThrow('does not support session deletion')
+    const deletionReason = new Error('deletion aborted')
+    const deletionController = new AbortController()
+    deletionController.abort(deletionReason)
+    await expect(
+      SessionPersistence.prototype.delete.call({} as SessionPersistence, SessionId('any-session'), deletionController.signal),
+    ).rejects.toBe(deletionReason)
+    const nonErrorDeletion = new AbortController()
+    nonErrorDeletion.abort('boom')
+    await expect(
+      SessionPersistence.prototype.delete.call({} as SessionPersistence, SessionId('any-session'), nonErrorDeletion.signal),
+    ).rejects.toThrow('aborted')
   })
 })
 
@@ -296,6 +328,50 @@ describe('PersistenceCoordinator seed ownership', () => {
       await ctx.sessions.flush(session)
 
       expect(backend.lastAppendedBatch).toBe(seed)
+    } finally {
+      await fiber.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('refuses deletion for an exact live lifecycle outside the session registry', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const backend = new ControlledBackend()
+    let coordinator!: PersistenceCoordinator<never>
+    const fiber = await ctx.plugin(Object.assign((inner: Context) => {
+      coordinator = new PersistenceCoordinator(inner, backend)
+    }, { inject: ['sessions'] }))
+
+    try {
+      const session = Session.create(SessionId('unregistered-live-owner'), [], meta('unregistered-live-owner'))
+      // A session/created event can arrive while the SessionStore registry is
+      // between generations. The coordinator must still recognize its exact
+      // live lifecycle before allowing destructive deletion.
+      ctx.emit(scopeTarget(session, undefined), 'session/created', session)
+      await expect(coordinator.delete(session.id)).rejects.toThrow(/live persistence owner/)
+    } finally {
+      await fiber.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('refuses deletion when only the coordinator live map retains the exact lifecycle', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const backend = new ControlledBackend()
+    let coordinator!: PersistenceCoordinator<never>
+    const fiber = await ctx.plugin(Object.assign((inner: Context) => {
+      coordinator = new PersistenceCoordinator(inner, backend)
+    }, { inject: ['sessions'] }))
+
+    try {
+      const session = Session.create(SessionId('live-map-owner'), [], meta('live-map-owner'))
+      const internals = coordinator as unknown as CoordinatorInternals
+      internals.live.set(session, { writes: { pending: [], active: undefined, hasWork: false } })
+      await expect(coordinator.delete(session.id)).rejects.toThrow(/live persistence owner/)
+      await expect(coordinator.delete(SessionId('different-id'))).resolves.toBe(false)
+      internals.live.delete(session)
     } finally {
       await fiber.dispose()
       await ctx.fiber.dispose()

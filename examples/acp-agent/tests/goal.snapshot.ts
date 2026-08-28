@@ -22,6 +22,9 @@ const stdoutExpected = join(scenarioDir, 'stdout.expected.jsonl')
 const sessionExpected = join(scenarioDir, 'session.expected.jsonl')
 const wrapupDir = join(dirname(fileURLToPath(import.meta.url)), 'goal-snapshots/goal-wrapup')
 const refreshing = process.env.DSH_SNAPSHOT === 'refresh'
+const snapshotNodeOptions = [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning']
+  .filter(Boolean)
+  .join(' ')
 
 const agent: AgentUnderTest = {
   binScript: fileURLToPath(new URL('../../../packages/examples/acp-demo/src/bin.ts', import.meta.url)),
@@ -70,6 +73,7 @@ describe('same-session goal snapshot through the ACP automation driver', () => {
       fixtureFile,
       overrideFile,
       configPath: agent.configPath,
+      env: { NODE_OPTIONS: snapshotNodeOptions },
     })
 
     expect(result.stderr).toBe('')
@@ -119,6 +123,7 @@ describe('same-session goal snapshot through the ACP automation driver', () => {
       fixtureFile: join(wrapupDir, 'session.jsonl'),
       overrideFile: join(wrapupDir, 'replay.override.json'),
       configPath: agent.configPath,
+      env: { NODE_OPTIONS: snapshotNodeOptions },
     })
 
     expect(result.stderr).toBe('')

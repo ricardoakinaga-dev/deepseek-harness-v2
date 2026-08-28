@@ -552,6 +552,12 @@ export interface ToolResultPruneConfig {
 export interface Config {
   /** Maximum synchronous VM evaluation time in milliseconds. */
   vmTimeoutMs?: number
+  /**
+   * Permit model-originated activation of Host-only dynamic packages without
+   * a user approval round. Keep disabled for deployments that execute model
+   * generated code in the host process.
+   */
+  allowUnapprovedHostRuns?: boolean
 }
 ```
 
@@ -903,10 +909,15 @@ export interface Config {
    * omission defaults to 10.
    */
   maxConcurrentJobsPerOwner?: number
+  /**
+   * Maximum time owner or service teardown waits after cancellation for
+   * producer `done` promises; omission defaults to 5 seconds.
+   */
+  teardownTimeoutMs?: number
 }
 ```
 
-来源：[`packages/jobs/jobs-local/src/index.ts:31`](../packages/jobs/jobs-local/src/index.ts)
+来源：[`packages/jobs/jobs-local/src/index.ts:35`](../packages/jobs/jobs-local/src/index.ts)
 
 <a id="deepseek-aidsh-llm-deepseek"></a>
 
@@ -1739,6 +1750,12 @@ export interface Config {
   preparedSessionCacheSize?: number
   /** Fixed live-event coalescing window; not a backend completion deadline. */
   writeBatchMaxDelayMs?: number
+  /**
+   * Maximum cross-process per-session mutation-lock wait in milliseconds.
+   * Defaults to 2,000; expiry rejects without stealing the lock or mutating
+   * the transcript.
+   */
+  mutationLockWaitMs?: number
 }
 
 /** Physical encoding selected for JSONL session artifacts. */
@@ -3095,7 +3112,7 @@ export interface Config {
 需要：`web`
 
 ```ts config-catalog
-/** Plugin config: the provider's transport and size limits plus its `User-Agent` (all defaulted). */
+/** Plugin config: transport limits, public-destination policy, and its `User-Agent` (all defaulted). */
 export interface Config {
   /** Maximum accepted request URL length. */
   maxUrlLength?: number
@@ -3109,6 +3126,11 @@ export interface Config {
   maxRedirects?: number
   /** `User-Agent` header sent on every request. */
   userAgent?: string
+  /**
+   * Allow loopback/private destinations. Keep disabled for public web access;
+   * this exists for explicitly isolated local fixtures and deployments.
+   */
+  allowPrivateNetworks?: boolean
 }
 ```
 

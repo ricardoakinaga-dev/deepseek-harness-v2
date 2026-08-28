@@ -29,6 +29,16 @@ const ANNOTATION_KEYS = ['description', 'title', 'default', 'examples'] as const
 type DynamicToolDefinition = ToolDefinition & { [DYNAMIC_TOOL]: true }
 type DynamicToolMarker = { [DYNAMIC_TOOL]?: unknown }
 
+/** Realm-owned membrane used before host callables or objects enter dynamic code. */
+export interface SandboxValueProtector {
+  /** Return a callable whose constructor stays inside the sandbox realm. */
+  protectFunction(value: (...args: unknown[]) => unknown): (...args: unknown[]) => unknown
+  /** Return an object membrane whose properties are protected recursively. */
+  protectObject(value: object): object
+  /** Protect a value while preserving primitive values. */
+  protectValue(value: unknown): unknown
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   const prototype: unknown = Object.getPrototypeOf(value)
@@ -546,9 +556,10 @@ function assertRenderedContent(value: JsonValue): ContentBlock[] {
  * via a JSON round-trip. Non-JSON or wrong-shape output fails that call instead of poisoning
  * the session log.
  * @param options - the standard `defineTool` options; `parameters` may be the ParameterSchemaSpec DSL or a JSON-Schema-style wrapper.
+ * @param protector - optional membrane used to protect host values passed to callbacks.
  * @returns the marker-tagged definition `harness.registerTool` (and the guarded `ctx.tools.register`) accepts.
  */
-export function sandboxDefineTool(options: unknown): ToolDefinition {
+export function sandboxDefineTool(options: unknown, protector?: SandboxValueProtector): ToolDefinition {
   if (!isPlainRecord(options)) throw new Error('harness.defineTool options must be an object')
   const normalized = normalizeParameterSchemaSpec(options.parameters)
   if (!isPlainRecord(options.output)) {
@@ -564,6 +575,7 @@ export function sandboxDefineTool(options: unknown): ToolDefinition {
   const rawExecute = options.execute as (args: unknown, exec: unknown) => Promise<unknown>
   const rawRender = output.render as (args: unknown, value: unknown) => unknown
   const rawPresentationMeta = output.presentationMeta as ((args: unknown, value: unknown) => unknown) | undefined
+  const protectInput = (value: unknown): unknown => protector?.protectValue(value) ?? value
   const erasedDefineTool = defineTool as unknown as (definition: unknown) => ToolDefinition
   const tool = erasedDefineTool({
     ...options,
@@ -571,16 +583,22 @@ export function sandboxDefineTool(options: unknown): ToolDefinition {
     output: {
       schema,
       render(args: unknown, value: unknown): ContentBlock[] {
-        return assertRenderedContent(cloneJson(rawRender(args, value), 'harness.defineTool output.render result') as JsonValue)
+        return assertRenderedContent(cloneJson(
+          rawRender(protectInput(args), protectInput(value)),
+          'harness.defineTool output.render result',
+        ) as JsonValue)
       },
       ...rawPresentationMeta !== undefined ? {
         presentationMeta(args: unknown, value: unknown): JsonValue {
-          return cloneJson(rawPresentationMeta(args, value), 'harness.defineTool output.presentationMeta result') as JsonValue
+          return cloneJson(rawPresentationMeta(protectInput(args), protectInput(value)), 'harness.defineTool output.presentationMeta result') as JsonValue
         },
       } : {},
     },
     async execute(args: unknown, exec: unknown): Promise<JsonValue> {
-      return cloneJson(await rawExecute(args, exec), 'harness.defineTool execute result') as JsonValue
+      return cloneJson(await rawExecute(
+        protectInput(args),
+        protector === undefined ? exec : toolExecutionForSandbox(exec, protector),
+      ), 'harness.defineTool execute result') as JsonValue
     },
   })
   const parameters = { ...tool.parameters, ...normalized.rootAnnotations }
@@ -599,9 +617,14 @@ export function sandboxDefineTool(options: unknown): ToolDefinition {
  * plain-object contract).
  * @param method - handler name the package's browser half calls through `host.call`.
  * @param fn - sandbox handler receiving the wire-decoded JSON arguments.
+ * @param protector - optional membrane used to protect callback values.
  * @returns the validated name and the clone-wrapped handler.
  */
-export function normalizeHandler(method: unknown, fn: unknown): { method: string; handler: (args: unknown) => Promise<unknown> } {
+export function normalizeHandler(
+  method: unknown,
+  fn: unknown,
+  protector?: SandboxValueProtector,
+): { method: string; handler: (args: unknown) => Promise<unknown> } {
   if (typeof method !== 'string' || method.length === 0) {
     throw new Error('harness.handle(method, fn) needs a non-empty string method name')
   }
@@ -612,7 +635,7 @@ export function normalizeHandler(method: unknown, fn: unknown): { method: string
   return {
     method,
     handler: async (args: unknown): Promise<unknown> =>
-      cloneJson(await rawHandler(args), `harness.handle("${method}") result`),
+      cloneJson(await rawHandler(protector?.protectValue(args) ?? args), `harness.handle("${method}") result`),
   }
 }
 
@@ -629,12 +652,104 @@ export function sandboxRegisterTool(ctx: Context, tool: unknown): () => void {
 }
 
 /**
+ * Expose a sandbox-owned service to trusted Host consumers without allowing a
+ * later Host callback to invoke a VM function with raw Host objects. Values
+ * are read lazily, methods retain their VM receiver, and callback arguments
+ * return through the normal Host-to-VM protector.
+ */
+function provideToHost(
+  value: unknown,
+  protector: SandboxValueProtector,
+  reportFailure: (error: Error) => void,
+): unknown {
+  const directFunctions = new WeakMap<(...args: unknown[]) => unknown, (...args: unknown[]) => unknown>()
+  const methodFunctions = new WeakMap<
+    (...args: unknown[]) => unknown,
+    WeakMap<object, (...args: unknown[]) => unknown>
+  >()
+  const objects = new WeakMap<object, object>()
+  const convert = (candidate: unknown, receiver?: object): unknown => {
+    if (candidate === null || (typeof candidate !== 'object' && typeof candidate !== 'function')) return candidate
+    if (candidate instanceof Context) return denyContext(candidate, 'ctx.provide', reportFailure)
+    if (typeof candidate === 'function') {
+      const functionValue = candidate as (...args: unknown[]) => unknown
+      if (receiver === undefined) {
+        const existing = directFunctions.get(functionValue)
+        if (existing !== undefined) return existing
+        const wrapped = (...args: unknown[]): unknown => convert(Reflect.apply(
+          functionValue,
+          undefined,
+          args.map(argument => protector.protectValue(argument)),
+        ))
+        directFunctions.set(functionValue, wrapped)
+        return wrapped
+      }
+      let byReceiver = methodFunctions.get(functionValue)
+      if (byReceiver === undefined) {
+        byReceiver = new WeakMap()
+        methodFunctions.set(functionValue, byReceiver)
+      }
+      const existing = byReceiver.get(receiver)
+      if (existing !== undefined) return existing
+      const wrapped = (...args: unknown[]): unknown => convert(Reflect.apply(
+        functionValue,
+        receiver,
+        args.map(argument => protector.protectValue(argument)),
+      ))
+      byReceiver.set(receiver, wrapped)
+      return wrapped
+    }
+    const existing = objects.get(candidate)
+    if (existing !== undefined) return existing
+    const wrapped = new Proxy(candidate, {
+      get(target, property) {
+        return convert(Reflect.get(target, property, target), target)
+      },
+      set() { return false },
+      defineProperty() { return false },
+      deleteProperty() { return false },
+    })
+    objects.set(candidate, wrapped)
+    return wrapped
+  }
+  return convert(value)
+}
+
+/** Remove the live Agent object before a dynamic tool sees its execution view. */
+function toolExecutionForSandbox(exec: unknown, protector: SandboxValueProtector): unknown {
+  if (typeof exec !== 'object' || exec === null) return protector.protectValue(exec)
+  const source = exec as Record<string, unknown>
+  const agent = source.agent
+  const agentId = typeof agent === 'object' && agent !== null && typeof (agent as { id?: unknown }).id === 'string'
+    ? (agent as { id: string }).id
+    : undefined
+  const view: Record<string, unknown> = {
+    callId: source.callId,
+    name: source.name,
+    arguments: source.arguments,
+    signal: source.signal,
+    deferContext: source.deferContext,
+    concludeTurn: source.concludeTurn,
+    ...(source.rootCallId === undefined ? {} : { rootCallId: source.rootCallId }),
+    ...(source.parent === undefined ? {} : { parent: source.parent }),
+    ...(agentId === undefined ? {} : { agent: { id: agentId } }),
+  }
+  return protector.protectObject(view)
+}
+
+/**
  * The verbs a running host half may reach through the sandbox `ctx` façade, beyond its injected
  * services. `on`/`once` observe events, `provide` exposes a service to other packages, and the
  * timer helpers schedule work — each a fiber effect that unwinds when the package stops.
  */
 const CTX_VERBS = new Set(['effect', 'on', 'once', 'provide', 'timeout', 'interval', 'setTimeout', 'setInterval', 'throttle', 'debounce'])
 const TIMER_VERBS = new Set(['timeout', 'interval', 'setTimeout', 'setInterval', 'throttle', 'debounce'])
+
+/** Services whose handles can reach secrets, external effects, or other Agents. */
+const PROTECTED_SERVICES = new Set([
+  'credentials', 'session', 'sessions', 'fs', 'web', 'shell', 'bash', 'pwsh', 'subprocess',
+  'terminal', 'llm', 'agent', 'agents', 'subagent', 'workflow', 'dynamicCordisRunner',
+])
 
 /**
  * The tool-registry façade: `register` (marker-guarded) plus READ-ONLY
@@ -645,13 +760,13 @@ const TIMER_VERBS = new Set(['timeout', 'interval', 'setTimeout', 'setInterval',
  * around dispatch, post-policy, final observation, and result normalization. So `get` returns the same
  * name/description/parameters view as `schemas()`, and nothing invocable.
  */
-function sandboxTools(ctx: Context): Record<string, unknown> {
+function sandboxTools(ctx: Context, protector: SandboxValueProtector): Record<string, unknown> {
   // Resolve reads and writes through the package's own scope.
-  return {
+  return protector.protectObject({
     register: (tool: unknown): (() => void) => sandboxRegisterTool(ctx, tool),
     schemas: () => ctx.tools.schemas(scopeOf(ctx)),
     get: (name: string) => ctx.tools.schemas(scopeOf(ctx)).find(schema => schema.name === name),
-  }
+  }) as Record<string, unknown>
 }
 
 /**
@@ -682,18 +797,35 @@ function denyContext(value: unknown, service: string, reportFailure: (error: Err
  * their return values pass through {@link denyContext}. Non-function members
  * (plain data) pass through as-is; a returned Promise is guarded on resolve.
  */
-function guardedService(service: object, name: string, reportFailure: (error: Error) => void): unknown {
-  return new Proxy(service, {
+function guardedService(
+  service: object,
+  name: string,
+  reportFailure: (error: Error) => void,
+  protector: SandboxValueProtector,
+): unknown {
+  return protector.protectObject(new Proxy(service, {
     get(target, prop) {
       const value = Reflect.get(target, prop, target) as unknown
-      if (typeof value !== 'function') return denyContext(value, name, reportFailure)
-      return (...args: unknown[]): unknown => {
-        const result = Reflect.apply(value, target, args) as unknown
-        if (result instanceof Promise) return result.then(v => denyContext(v, name, reportFailure))
-        return denyContext(result, name, reportFailure)
-      }
+      if (typeof value !== 'function') return protector.protectValue(denyContext(value, name, reportFailure))
+      return protector.protectFunction((...args: unknown[]): unknown => {
+        const result = Reflect.apply(value, target, args.map(argument =>
+          typeof argument === 'function'
+            ? (...values: unknown[]): unknown => Reflect.apply(
+              argument,
+              undefined,
+              values.map(value => protector.protectValue(
+                denyContext(value, `${name}.${String(prop)} callback`, reportFailure),
+              )),
+            )
+            : argument,
+        )) as unknown
+        if (result instanceof Promise) {
+          return protector.protectValue(result.then(v => denyContext(v, name, reportFailure)))
+        }
+        return protector.protectValue(denyContext(result, name, reportFailure))
+      })
     },
-  })
+  }))
 }
 /* jscpd:ignore-end */
 
@@ -715,12 +847,22 @@ function declaredInjects(ctx: Context): Set<string> {
  * tools, optional `ctx.get()` lookup, and declared-service property access.
  * Framework plumbing is denied, and service methods cannot return a Context.
  */
-function sandboxContext(ctx: Context, reportFailure: (error: Error) => void): Context {
-  const tools = sandboxTools(ctx)
+function sandboxContext(
+  ctx: Context,
+  reportFailure: (error: Error) => void,
+  protector: SandboxValueProtector,
+): Context {
+  const tools = sandboxTools(ctx, protector)
   const declared = declaredInjects(ctx)
   // A framework member or an undeclared service — distinguish the two so the
   // error teaches the right fix (declare it in inject vs it is withheld).
   const denyRead = (prop: string): never => {
+    if (PROTECTED_SERVICES.has(prop)) {
+      return rejectGuard(reportFailure,
+        `sensitive service "${prop}" is withheld from dynamic code unless the returned Plugin declares `
+        + `inject: ['${prop}', …] and the activation has explicit user approval.`,
+      )
+    }
     if (ctx.get(prop) !== undefined) {
       return rejectGuard(reportFailure,
         `service "${prop}" is not injected. Declare it: inject: ['${prop}', …] on your plugin, `
@@ -737,12 +879,38 @@ function sandboxContext(ctx: Context, reportFailure: (error: Error) => void): Co
   // is the façade's own API on either path.
   const readService = (name: string, requireDeclaration: boolean): unknown => {
     if (name === 'tools') return tools
-    if (requireDeclaration && !declared.has(name)) return denyRead(name)
+    if ((requireDeclaration || PROTECTED_SERVICES.has(name)) && !declared.has(name)) return denyRead(name)
     const service = denyContext(ctx.get(name), name, reportFailure)
     if (service === null || (typeof service !== 'object' && typeof service !== 'function')) return service
-    return guardedService(service, name, reportFailure)
+    return guardedService(service, name, reportFailure, protector)
   }
-  const get = (name: string): unknown => readService(name, false)
+  const get = protector.protectFunction((name: unknown): unknown => {
+    if (typeof name !== 'string') return denyRead(String(name))
+    return readService(name, false)
+  })
+  // Host event emitters, effects, and timers call callbacks later with host-
+  // realm values. Route those arguments through the membrane before invoking
+  // a VM callback; otherwise `payload.constructor.constructor` would recreate
+  // the host Function constructor from an otherwise harmless event listener.
+  const callbackArgs = (prop: string, args: unknown[]): unknown[] => {
+    const forwarded = [...args]
+    const protectCallback = (callback: unknown, label: string): unknown => {
+      if (typeof callback !== 'function') return callback
+      return (...values: unknown[]): unknown => Reflect.apply(
+        callback,
+        undefined,
+        values.map(value => protector.protectValue(denyContext(value, label, reportFailure))),
+      )
+    }
+    if (prop === 'provide') {
+      if (forwarded.length > 1) forwarded[1] = provideToHost(args[1], protector, reportFailure)
+      if (forwarded.length > 2) forwarded[2] = protectCallback(args[2], 'ctx.provide availability callback')
+      return forwarded
+    }
+    const index = prop === 'on' || prop === 'once' ? 1 : 0
+    forwarded[index] = protectCallback(args[index], `ctx.${prop} callback`)
+    return forwarded
+  }
   // The browser half builds the same façade over its own Context
   // (`@deepseek-ai/dsh-cordis-client-runner`, whose CTX_VERBS names this one its
   // twin), and the sameness is the point: a package author meets ONE contract on
@@ -758,11 +926,11 @@ function sandboxContext(ctx: Context, reportFailure: (error: Error) => void): Co
       // Lazy verb forwarder — reads `ctx[verb]` only when called. Timer mixins
       // additionally require the Service declaration before Cordis resolves them.
       if (CTX_VERBS.has(prop)) {
-        return (...args: unknown[]): unknown => {
+        return protector.protectFunction((...args: unknown[]): unknown => {
           if (TIMER_VERBS.has(prop) && !declared.has('timer')) return denyRead('timer')
           const method = ctx[prop as keyof Context]
-          return Reflect.apply(method as (...a: unknown[]) => unknown, ctx, args)
-        }
+          return Reflect.apply(method as (...a: unknown[]) => unknown, ctx, callbackArgs(prop, args))
+        })
       }
       return readService(prop, true)
     },
@@ -797,15 +965,25 @@ export function isPlugin(value: unknown): value is Plugin {
  * Wrap a plugin so `apply` receives the sandbox context while preserving injection metadata.
  * @param plugin - the plugin the host half returned.
  * @param reportFailure - reports a guard rejection to the owning Agent.
+ * @param protector - optional membrane used to protect the sandbox context and callbacks.
  * @returns an equivalent plugin whose `apply` sees the sandbox context façade.
  */
-export function guardedPlugin(plugin: Plugin, reportFailure: (error: Error) => void): Plugin {
+export function guardedPlugin(
+  plugin: Plugin,
+  reportFailure: (error: Error) => void,
+  protector?: SandboxValueProtector,
+): Plugin {
+  const protect = protector ?? {
+    protectFunction: <T extends (...args: unknown[]) => unknown>(value: T): T => value,
+    protectObject: <T extends object>(value: T): T => value,
+    protectValue: (value: unknown): unknown => value,
+  }
   if (typeof plugin === 'function') {
     const functionPlugin = plugin as (ctx: Context, config?: unknown) => unknown
     return {
       name: pluginName(plugin),
       apply(ctx: Context, config?: unknown) {
-        return functionPlugin(sandboxContext(ctx, reportFailure), config)
+        return functionPlugin(sandboxContext(ctx, reportFailure, protect), config)
       },
     }
   }
@@ -813,7 +991,7 @@ export function guardedPlugin(plugin: Plugin, reportFailure: (error: Error) => v
   return {
     ...plugin,
     apply(ctx: Context, config?: unknown) {
-      return objectPlugin.apply(sandboxContext(ctx, reportFailure), config)
+      return objectPlugin.apply(sandboxContext(ctx, reportFailure, protect), config)
     },
   }
 }

@@ -13,7 +13,7 @@ import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { CallId } from '@deepseek-ai/dsh-llm/brand'
 import type { JsonValue, SessionEvent, SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools/presentation'
-import type { RpcError, RpcId, RpcRequest } from './rpc.ts'
+import type { HostDownlinkCapability, RpcError, RpcId, RpcRequest } from './rpc.ts'
 import type { JobView } from './jobs.ts'
 import type { WorkspaceView } from './workspace.ts'
 
@@ -125,6 +125,11 @@ export type MuxFrame =
  * workspace-changed — `workspace.list` re-baselines it on reconnect).
  */
 export type HostFrame =
+  | {
+    /** Connection-private authority for Remote calls on this exact Host socket. */
+    type: 'host/downlink-ready'
+    capability: HostDownlinkCapability
+  }
   | {
     type: 'host/session-added'
     sessionId: SessionId

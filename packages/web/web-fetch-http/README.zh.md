@@ -22,6 +22,7 @@
 - 只跟随**同源**重定向；跨源重定向以 `WEB_REDIRECT_BLOCKED` 失败，要求发起新的工具调用（沿用 Claude Code 的 WebFetch 模式）。
 - 发送显式的产品 `User-Agent`，绝不伪装成浏览器。
 - 不受支持的内容类型（例如二进制）以 `WEB_UNSUPPORTED_CONTENT_TYPE` 拒绝。
+- 默认拒绝字面量特殊用途地址以及解析到任何特殊用途地址的主机名（`WEB_BLOCKED_URL`）。对于公共主机，已验证的 DNS 答案会固定在本次请求中，因此第二次解析不能把连接改到私有地址。
 
 ## 配置
 
@@ -33,6 +34,7 @@
 | `timeoutMs` | `30_000` | Node 定时器范围内的抓取超时：直接 `ctx.web.fetch()` 调用方的资源兜底，而非面向模型的工具调用预算（后者属于 `dsh-tool-call-timeout-policy`）。 |
 | `maxRedirects` | `5` | 同源重定向最大跳数（`0` 表示完全不跟随）。 |
 | `userAgent` | `deepseek-harness/…` | `User-Agent` 标头。 |
+| `allowPrivateNetworks` | `false` | 为隔离的本地 fixture 显式允许私有目标。公共 Web 访问必须保持禁用。 |
 
 数值限制会在插件构造时验证：除 `maxRedirects` 外，每个上限都必须是正的有限数；`maxRedirects` 必须是非负整数。无效值会抛出异常，不会静默构造限制荒谬的提供方。
 
@@ -46,6 +48,7 @@
 
 ## 已知限制与暂缓事项
 
-- **SSRF／私有网络防护暂缓**：不会阻止私有、loopback、link-local、multicast 或其他非公开目标，也不进行 DNS 解析后验证或逐跳重新验证（见 [web 能力 seam Agent Note](../../../.agents/notes/implemented/architecture/2026-06-24-web-capability-seam.zh.md)）。在此功能落地前，该提供方是 SSRF 原语；能够访问敏感内部网络目标的部署**禁止启用它**。
+- **访问私有网络是显式逃生口**：`allowPrivateNetworks` 用于隔离的 loopback fixture 和受信任的本地部署。它会禁用公共目标过滤，不能为面向模型的公共抓取器启用。
+- **DNS 策略采用失败关闭，但不是企业级出口 allowlist**：公共 IP 分类会阻止特殊用途范围，并在每次请求内固定解析地址；仍需要在此提供方之外实现域名 allowlist、代理强制或网络命名空间隔离的部署，应继续提供这些控制。
 - **只解码文本内容**：包括 html/xhtml 与 `text/*` 加 JSON/XML 家族；缺少 `Content-Type` 或任何二进制类型都会抛出 `WEB_UNSUPPORTED_CONTENT_TYPE`，可提取文本的 PDF 解码属于明确的暂缓工作。
 - **charset 只来自 `Content-Type` 标头**（默认为 UTF-8）：HTML `<meta charset>` 声明会被忽略；声明但无法识别的 charset 标签会抛出异常，而非回退。

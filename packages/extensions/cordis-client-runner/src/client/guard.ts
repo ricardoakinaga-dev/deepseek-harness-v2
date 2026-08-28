@@ -24,6 +24,12 @@ const CTX_VERBS = new Set([
 ])
 const TIMER_VERBS = new Set(['timeout', 'interval', 'setTimeout', 'setInterval', 'throttle', 'debounce'])
 
+/** Services whose handles can reach secrets, external effects, or other Agents. */
+const PROTECTED_SERVICES = new Set([
+  'credentials', 'session', 'sessions', 'fs', 'web', 'shell', 'bash', 'pwsh', 'subprocess',
+  'terminal', 'llm', 'agent', 'agents', 'subagent', 'workflow', 'dynamicCordisRunner',
+])
+
 /** One package's slot-registration ledger row (contribution projection source). */
 export interface DynamicCordisSlotLedgerRow {
   /** Target slot name. */
@@ -188,6 +194,12 @@ function guardedTheme(theme: ThemeRuntime, env: DynamicCordisGuardEnv, ctx: Cont
 export function dynamicCordisContext(ctx: Context, env: DynamicCordisGuardEnv): Context {
   const declared = new Set(Object.keys(ctx.fiber.inject))
   const denyRead = (prop: string): never => {
+    if (PROTECTED_SERVICES.has(prop)) {
+      return rejectGuard(env,
+        `sensitive service "${prop}" is withheld from dynamic code unless the returned Plugin declares `
+        + `inject: ['${prop}', …] and the activation has explicit user approval.`,
+      )
+    }
     if (ctx.get(prop) !== undefined) {
       return rejectGuard(env,
         `service "${prop}" is not declared by your plugin. Declare it on the plugin you return: `
@@ -202,7 +214,7 @@ export function dynamicCordisContext(ctx: Context, env: DynamicCordisGuardEnv): 
     )
   }
   const readService = (name: string, requireDeclaration: boolean): unknown => {
-    if (requireDeclaration && !declared.has(name)) return denyRead(name)
+    if ((requireDeclaration || PROTECTED_SERVICES.has(name)) && !declared.has(name)) return denyRead(name)
     const service = denyContext(ctx.get(name), name, env)
     if (service === null || (typeof service !== 'object' && typeof service !== 'function')) return service
     if (name === 'slots') return guardedSlots(service as SlotRegistry, env)

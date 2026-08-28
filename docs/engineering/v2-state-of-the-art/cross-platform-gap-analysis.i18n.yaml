@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/engineering/v2-state-of-the-art/cross-platform-gap-analysis.md
+cross-platform-gap-analysis.md: 1a9acaf98f61407bd754591cf73a0a77c55b0d57
+cross-platform-gap-analysis.zh.md: 5293a87d87974730e20b13af627f8b1c3b69e680

@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import { execa } from 'execa'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { CLI_EXIT_CODES } from '../src/exit-codes.ts'
 
 /** Published-entry acceptance for argument errors, profile lifecycle, and boot-free config dumps. */
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
@@ -155,6 +156,42 @@ function requestProfileShutdown(
     return
   }
   child.kill('SIGTERM')
+}
+
+/** Create an existing JSONL profile fixture for built operational reports. */
+function createOperationalStorageFixture(): { home: string } {
+  const home = mkdtempSync(join(tmpdir(), 'dsh-built-operational-'))
+  const profileDir = join(home, 'profiles', 'storage')
+  mkdirSync(profileDir, { recursive: true })
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-storage',
+    private: true,
+    dependencies: {},
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
+  }, undefined, 2))
+  writeFileSync(join(profileDir, 'cordis.patch.yml'), [
+    '- id: session-persistence-jsonl',
+    '  config:',
+    "    root: !!js dshHomePath('sessions')",
+    '    compression: none',
+    '',
+  ].join('\n'))
+  const sessionDir = join(home, 'sessions', '_no-cwd', 'session-1')
+  mkdirSync(sessionDir, { recursive: true })
+  writeFileSync(join(sessionDir, 'session.jsonl'), [
+    JSON.stringify({ type: 'session', version: 0, id: 'session-1', createdAt: 1000, delegationDepth: 0 }),
+    JSON.stringify({ type: 'tool-workflow/run-start', seq: 0, time: 1000, data: { runId: 'run-1', name: 'built' } }),
+    JSON.stringify({ type: 'tool-workflow/run-end', seq: 1, time: 1001, data: { runId: 'run-1', stopReason: 'completed' } }),
+    JSON.stringify({
+      type: 'tool-workflow/future-record',
+      seq: 2,
+      time: 1002,
+      ignorable: true,
+      data: { runId: 'run-1', value: 'future' },
+    }),
+    '',
+  ].join('\n'))
+  return { home }
 }
 
 function createEnvironmentProbeProfile(home: string, project: string): void {
@@ -312,7 +349,7 @@ function startStartupProfile(fixture: StartupFixture, args: readonly string[]) {
 describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', () => {
   it('requires --profile and rejects removed commands', async () => {
     const bare = await runBuiltBin()
-    expect(bare.code).toBe(1)
+    expect(bare.code).toBe(CLI_EXIT_CODES.usage)
     expect(bare.stdout).toBe('')
     expect(bare.stderr).toContain('--profile <name> is required')
     const help = await runBuiltBin(['--help'])
@@ -322,7 +359,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
     expect(help.stdout).not.toMatch(/^\s+(?:tui|meta|upgrade)\b/mu)
     for (const removed of [['tui'], ['--config', 'x.yml'], ['-p', 'task'], ['run', 'task']]) {
       const result = await runBuiltBin(removed)
-      expect(result.code).toBe(1)
+      expect(result.code).toBe(CLI_EXIT_CODES.usage)
     }
   }, 30_000)
 
@@ -414,6 +451,45 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       expect(result.stderr).toContain('dsh plugin --profile nope add')
     } finally {
       rmSync(home, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('keeps built operational errors and workflow projection reports machine-readable', async () => {
+    const missingHome = mkdtempSync(join(tmpdir(), 'dsh-built-operational-missing-'))
+    const fixture = createOperationalStorageFixture()
+    try {
+      const missing = await runBuiltBin(['session', 'list', '--profile', 'missing', '--json'], { DSH_HOME: missingHome })
+      expect(missing.code).toBe(CLI_EXIT_CODES.notFound)
+      expect(missing.stderr).toBe('')
+      expect(JSON.parse(missing.stdout)).toEqual({
+        schemaVersion: 1,
+        operation: 'session list',
+        valid: false,
+        error: {
+          category: 'notFound',
+          code: CLI_EXIT_CODES.notFound,
+          message: 'profile "missing" does not exist; operational commands never initialize profiles',
+        },
+      })
+
+      const workflow = await runBuiltBin(
+        ['workflow', 'validate', 'run-1', '--profile', 'storage', '--json'],
+        { DSH_HOME: fixture.home },
+      )
+      expect(workflow.code, `${workflow.stderr}\nstdout:\n${workflow.stdout}`).toBe(CLI_EXIT_CODES.validation)
+      expect(workflow.stderr).toBe('')
+      expect(JSON.parse(workflow.stdout)).toMatchObject({
+        operation: 'validate',
+        valid: false,
+        issues: [{
+          session: 'session-1',
+          seq: 2,
+          detail: 'event 2: unknown tool-workflow event type tool-workflow/future-record',
+        }],
+      })
+    } finally {
+      rmSync(missingHome, { recursive: true, force: true })
+      rmSync(fixture.home, { recursive: true, force: true })
     }
   }, 30_000)
 
@@ -623,7 +699,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
   }, 30_000)
 
   it('anchors a relative add spec to the invoking directory, not the profile', async () => {
-    // `dsh plugin --profile x add .` from a plugin checkout must install THAT
+    // `dsh plugin --profile x add . --yes` from a plugin checkout must install THAT
     // checkout — pnpm's cwd is the profile directory, so an un-anchored `.`
     // would self-link the profile.
     const home = mkdtempSync(join(tmpdir(), 'dsh-plugin-anchor-'))
@@ -635,7 +711,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
         dsh: { bundle: { patch: './cordis.patch.yml' } },
       }))
       writeFileSync(join(checkout, 'cordis.patch.yml'), '[]\n')
-      const result = await execa(process.execPath, [dshBin, 'plugin', '--profile', 'anchor', 'add', '.'], {
+      const result = await execa(process.execPath, [dshBin, 'plugin', '--profile', 'anchor', 'add', '.', '--yes'], {
         cwd: checkout,
         input: '',
         timeout: 60_000,
@@ -652,7 +728,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       expect(manifest.dsh.profile.bundles).toContain('anchored-bundle')
 
       const removed = await runBuiltBin(
-        ['plugin', '--profile', 'anchor', 'remove', 'anchored-bundle'],
+        ['plugin', '--profile', 'anchor', 'remove', 'anchored-bundle', '--yes'],
         { DSH_HOME: home },
         checkout,
       )
@@ -670,6 +746,36 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       rmSync(checkout, { recursive: true, force: true })
     }
   }, 90_000)
+
+  it('refuses unconfirmed and arbitrary plugin forwarding before profile initialization', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-plugin-guard-'))
+    try {
+      const unconfirmed = await runBuiltBin(
+        ['plugin', '--profile', 'guarded', 'remove', 'package-name'],
+        { DSH_HOME: home },
+      )
+      expect(unconfirmed.code).toBe(8)
+      expect(unconfirmed.stderr).toContain('requires explicit --yes')
+
+      const arbitrary = await runBuiltBin(
+        ['plugin', '--profile', 'arbitrary', 'exec', '--', 'node', '-e', 'process.exit(42)'],
+        { DSH_HOME: home },
+      )
+      expect(arbitrary.code).toBe(8)
+      expect(arbitrary.stderr).toContain('not allowlisted')
+      const redirected = await runBuiltBin(
+        ['plugin', '--profile', 'redirected', '--dir=/tmp', 'list'],
+        { DSH_HOME: home },
+      )
+      expect(redirected.code).toBe(8)
+      expect(redirected.stderr).toContain('overrides are not allowed')
+      expect(existsSync(join(home, 'profiles', 'guarded'))).toBe(false)
+      expect(existsSync(join(home, 'profiles', 'arbitrary'))).toBe(false)
+      expect(existsSync(join(home, 'profiles', 'redirected'))).toBe(false)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  }, 30_000)
 
   it('activates a dependency that gained dsh.bundle in a later update', async () => {
     // Reconcile runs against the INSTALLED state on every successful pnpm

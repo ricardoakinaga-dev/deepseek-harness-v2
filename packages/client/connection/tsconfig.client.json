@@ -7,9 +7,11 @@
   },
   "files": [
     "src/api-path.ts",
+    "src/downlink-rpc.ts",
     "src/client/api.ts",
     "src/client/connection.ts",
     "src/client/fixture.ts",
+    "src/client/host-downlink-rpc.ts",
     "src/client/index.ts",
     "src/client/random-uuid.ts",
     "src/client/rpc.ts",

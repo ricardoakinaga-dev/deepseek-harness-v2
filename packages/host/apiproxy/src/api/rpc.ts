@@ -17,6 +17,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
  */
 export type RpcId = Branded<'rpc-id'>
 
+/** Opaque authority for Remote calls carried by one Host WebSocket. */
+export type HostDownlinkCapability = Branded<'host-downlink-capability'>
+
 /**
  * Brands a string as RpcId (same precedent as core `SessionId()`). Minted by the initiator:
  * client-request → client mints; server-request → host mints (answerable frames get a stable
@@ -26,6 +29,15 @@ export type RpcId = Branded<'rpc-id'>
  */
 export function RpcId(id: string): RpcId {
   return id as RpcId
+}
+
+/**
+ * Brand a cryptographically random Host-downlink capability after wire validation.
+ * @param value - Base64url capability minted by Connection.
+ * @returns The same string with its carrier authority brand.
+ */
+export function HostDownlinkCapability(value: string): HostDownlinkCapability {
+  return value as HostDownlinkCapability
 }
 
 /** Error code → details type map (a second table isomorphic to RpcMethodMap). New code = one row here + one branch in the error schema. */

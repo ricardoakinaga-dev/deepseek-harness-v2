@@ -6,6 +6,8 @@ import {
   type ClientRequest,
 } from '@deepseek-ai/dsh-host-apiproxy/api'
 import type { ClientConnectionRpc } from '../rpc.ts'
+import { requiresHostDownlinkRpc } from '../rpc.ts'
+import type { HostDownlinkRpcClient } from './host-downlink-rpc.ts'
 import { randomUuid } from './random-uuid.ts'
 
 const INTERNAL_BASE = 'http://dsh.internal'
@@ -18,13 +20,23 @@ export type RpcFetch = (input: URL, init: RequestInit) => Promise<Response>
 /**
  * Create the browser-backed generic RPC caller.
  * @param doFetch - transport override; defaults to the page's global fetch.
+ * @param hostDownlink - current page's capability-bearing Host socket.
  * @returns caller that owns request correlation and response-envelope validation.
  */
-export function createWebConnectionRpc(doFetch?: RpcFetch): ClientConnectionRpc {
+export function createWebConnectionRpc(
+  doFetch?: RpcFetch,
+  hostDownlink?: HostDownlinkRpcClient,
+): ClientConnectionRpc {
   const send: RpcFetch = doFetch ?? ((input, init) => globalThis.fetch(input, init))
   return {
     async call(channel, endpoint, payload, signal) {
       assertTarget(channel, endpoint)
+      if (requiresHostDownlinkRpc(channel, endpoint)) {
+        if (hostDownlink === undefined) {
+          throw new Error(`Host-downlink transport unavailable for ${channel}/${endpoint}`)
+        }
+        return hostDownlink.call(channel, endpoint, payload, signal)
+      }
       const rpcId = RpcId(randomUuid())
       const message: ClientRequest = {
         type: 'client-request',

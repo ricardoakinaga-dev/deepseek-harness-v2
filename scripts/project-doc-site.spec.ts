@@ -652,6 +652,88 @@ describe('emitRawMarkdownPages', () => {
     }).toThrow('would overwrite')
     expect(readFileSync(join(out, 'logo.svg'), 'utf8')).toBe('public copy\n')
   })
+
+  it('allows a repeated build hook to replace its own raw-Markdown output', () => {
+    const { root, pages } = fixture()
+    writeFileSync(join(root, 'docs/a.md'), '# A\n')
+    const out = mirrorDir()
+
+    emitRawMarkdownPages(out, { pages, repoRoot: realpathSync(root), repositoryRef: 'abc123' })
+
+    expect(() => {
+      emitRawMarkdownPages(out, { pages, repoRoot: realpathSync(root), repositoryRef: 'abc123' })
+    }).not.toThrow()
+    expect(readFileSync(join(out, 'a.md'), 'utf8')).toBe('# A\n')
+
+    const manifest = JSON.parse(readFileSync(join(out, '.dsh-raw-markdown-manifest.json'), 'utf8')) as {
+      schemaVersion: number
+      files: Array<{ path: string; bytes: number; sha256: string }>
+    }
+    expect(manifest.schemaVersion).toBe(2)
+    const record = manifest.files.find(file => file.path === 'a.md')
+    expect(record).toBeDefined()
+    expect(record?.bytes).toBe(4)
+    expect(record?.sha256).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('refuses to replace a projector path whose content changed outside the projector', () => {
+    const { root, pages } = fixture()
+    writeFileSync(join(root, 'docs/a.md'), '# A\n')
+    const out = mirrorDir()
+
+    emitRawMarkdownPages(out, { pages, repoRoot: realpathSync(root), repositoryRef: 'abc123' })
+    writeFileSync(join(out, 'a.md'), 'foreign output\n')
+
+    expect(() => {
+      emitRawMarkdownPages(out, { pages, repoRoot: realpathSync(root), repositoryRef: 'abc123' })
+    }).toThrow('would overwrite')
+    expect(readFileSync(join(out, 'a.md'), 'utf8')).toBe('foreign output\n')
+  })
+
+  it('removes stale unchanged projector outputs after a route is withdrawn', () => {
+    const { root, pages } = fixture()
+    const out = mirrorDir()
+    const repositoryRoot = realpathSync(root)
+
+    emitRawMarkdownPages(out, { pages, repoRoot: repositoryRoot, repositoryRef: 'abc123' })
+    const currentPages = pages.filter(page => page.source !== 'docs/b.md')
+    emitRawMarkdownPages(out, { pages: currentPages, repoRoot: repositoryRoot, repositoryRef: 'abc123' })
+
+    expect(existsSync(join(out, 'reference-root/b.md'))).toBe(false)
+    expect(existsSync(join(out, 'en/reference/b.md'))).toBe(false)
+    const manifest = JSON.parse(readFileSync(join(out, '.dsh-raw-markdown-manifest.json'), 'utf8')) as {
+      files: Array<{ path: string }>
+    }
+    expect(manifest.files.some(file => file.path.includes('reference/b.md'))).toBe(false)
+  })
+
+  it('does not remove a stale projector output after another producer changes it', () => {
+    const { root, pages } = fixture()
+    const out = mirrorDir()
+    const repositoryRoot = realpathSync(root)
+
+    emitRawMarkdownPages(out, { pages, repoRoot: repositoryRoot, repositoryRef: 'abc123' })
+    writeFileSync(join(out, 'reference-root/b.md'), 'foreign output\n')
+
+    expect(() => {
+      emitRawMarkdownPages(out, {
+        pages: pages.filter(page => page.source !== 'docs/b.md'),
+        repoRoot: repositoryRoot,
+        repositoryRef: 'abc123',
+      })
+    }).toThrow('refuses to remove modified')
+    expect(readFileSync(join(out, 'reference-root/b.md'), 'utf8')).toBe('foreign output\n')
+  })
+
+  it('rejects an ownership manifest without content identities', () => {
+    const { root, pages } = fixture()
+    const out = mirrorDir()
+    writeFileSync(join(out, '.dsh-raw-markdown-manifest.json'), JSON.stringify({ schemaVersion: 1, files: ['a.md'] }))
+
+    expect(() => {
+      emitRawMarkdownPages(out, { pages, repoRoot: realpathSync(root), repositoryRef: 'abc123' })
+    }).toThrow('invalid format')
+  })
 })
 
 describe('rawMarkdownFiles', () => {

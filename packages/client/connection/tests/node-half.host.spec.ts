@@ -195,6 +195,12 @@ describe('connection node half', () => {
     const read = fakeResponse()
     await routes[0]!.handler(fakeRequest({ host: 'harness.example' }), read.response)
     expect(read.state.status).not.toBe(403)
+    const exportDenied = fakeResponse()
+    await routes[0]!.handler(
+      fakeRequest({ host: 'harness.example' }, '/api/session.export?sessionId=session-root&agentId=session-root'),
+      exportDenied.response,
+    )
+    expect(exportDenied.state).toMatchObject({ status: 403, body: 'forbidden' })
     await dispose()
   })
 

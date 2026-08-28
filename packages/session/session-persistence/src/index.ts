@@ -143,6 +143,28 @@ export abstract class SessionPersistence extends Service {
   abstract append(id: SessionId, events: readonly SessionEvent[]): Promise<void>
 
   /**
+   * Durably delete one materialized session. The operation is serialized with
+   * the session's append, repair, and adoption work by coordinator-backed
+   * providers. It returns `true` when a durable session existed and `false`
+   * when the id was absent; an unmaterialized `create()` intent is discarded
+   * and also returns `false`. A live owner or an exclusive unpublished
+   * preparation rejects the operation. Cancellation is observed while the
+   * operation is queued and before the backend's durable commit; a commit that
+   * has started is completed and cannot be undone by cancellation.
+   * @param _id - the persisted session to delete.
+   * @param signal - optional cancellation while waiting and before commit.
+   * @returns `true` when a materialized session was deleted, otherwise `false`.
+   * @throws when a live owner or exclusive unpublished preparation holds the id,
+   *   or when the backend cannot make the deletion durable.
+   */
+  delete(_id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted === true) {
+      return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'))
+    }
+    return Promise.reject(new Error('this session persistence provider does not support session deletion'))
+  }
+
+  /**
    * Prepare the exact unpublished Session used by resume. Implementations may
    * reuse object graphs retained by an earlier {@link inspect} after confirming
    * their durable revision is still current; disposal releases an unpublished

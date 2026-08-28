@@ -74,10 +74,10 @@ profile manifest 从不需要手写：`dsh plugin` 负责创建和维护它。�
 
 ## 安装进 profile
 
-`dsh plugin --profile <name> <args...>` 在 profile 目录内转发给 pnpm，因此所有 pnpm 子命令都可用。在包含 `hello-plugin` 的目录中安装该包的 checkout：
+`dsh plugin --profile <name> <args...>` 在 profile 目录内运行受保护的 pnpm 子集。只读动词在 allowlist 中；修改包的动词需要明确的 `--yes`，任意执行动词会被拒绝。在包含 `hello-plugin` 的目录中安装该包的 checkout：
 
 ```sh
-dsh plugin --profile demo add ./hello-plugin
+dsh plugin --profile demo add ./hello-plugin --yes
 ```
 
 首次使用会初始化 profile（`@deepseek-ai/dsh-base` 作为它的第一个组合包），pnpm 链接该 checkout，而 `dsh` 因为这个包声明了 `dsh.bundle`，把它追加进 `dsh.profile.bundles`：
@@ -107,7 +107,7 @@ dsh --profile demo --dump-config   # shows a "# == dsh-hello-plugin" layer
 dsh --profile demo
 ```
 
-`dsh plugin --profile demo remove dsh-hello-plugin` 会同时移除依赖和对应的层。
+`dsh plugin --profile demo remove dsh-hello-plugin --yes` 会同时移除依赖和对应的层。确认任一修改之前，请先审查包及其安装脚本。
 
 ## 加载顺序
 
@@ -155,7 +155,7 @@ dsh --profile demo
 发布到注册表不是必须的——用户可以直接从 git 托管安装：
 
 ```sh
-dsh plugin --profile demo add github:you/hello-plugin
+dsh plugin --profile demo add github:you/hello-plugin --yes
 ```
 
 但 git 安装拉取的是**源码，不是构建产物**：没有任何环节运行你的 `build` 脚本，因此 TypeScript 包到手时没有 `lib/` 输出，加载会失败。必须两边各做一件事：
@@ -174,8 +174,8 @@ dsh plugin --profile demo add github:you/hello-plugin
 
 如果不想让用户做这项授权，就改为分发构建产物——以下两种形式都不需要任何构建权限：
 
-- **发布到 npm**，在 `pnpm publish` 时构建好 `lib/`；`dsh plugin add your-package` 安装的就是预构建代码。
-- **交付 tarball**：用 `pnpm pack` 打包；用户执行 `dsh plugin add ./hello-plugin-0.1.0.tgz`。
+- **发布到 npm**，在 `pnpm publish` 时构建好 `lib/`；`dsh plugin add your-package --yes` 安装的就是预构建代码。
+- **交付 tarball**：用 `pnpm pack` 打包；用户执行 `dsh plugin add ./hello-plugin-0.1.0.tgz --yes`。
 
 ## 下一步
 

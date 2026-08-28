@@ -44,6 +44,19 @@ export class SessionPreparations<Source extends PreparedSource, CommitState> {
   }
 
   /**
+   * Whether an unpublished source has crossed into an exclusive reservation.
+   * Loading and ready inspection entries can be invalidated by a serialized
+   * deletion; committing and reserved entries must remain attached to their
+   * caller until that caller releases them.
+   * @param id - session identity.
+   * @returns whether deletion must reject rather than invalidate the entry.
+   */
+  hasExclusiveReservation(id: SessionId): boolean {
+    const phase = this.entries.get(id)?.phase
+    return phase === 'committing' || phase === 'reserved'
+  }
+
+  /**
    * Observe one prepared source, sharing an in-flight read for the same id.
    * @param id - session identity.
    * @param load - cold loader used when no entry exists.

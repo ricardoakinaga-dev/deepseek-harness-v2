@@ -228,6 +228,7 @@ describe('SubagentHeaderLineage', () => {
 
   it('opens only on hover and preserves the portaled-menu crossing grace', async () => {
     vi.useFakeTimers()
+    const addEventListener = vi.spyOn(window, 'addEventListener')
     const view = render(<SubagentHeaderLineage {...props(catalog())} />)
     const trigger = screen.getByRole('button', { name: /2 个子代理/ })
 
@@ -239,7 +240,11 @@ describe('SubagentHeaderLineage', () => {
     expect(screen.queryByRole('tree')).toBeNull()
     await vi.advanceTimersByTimeAsync(1)
     const tree = screen.getByRole('tree')
-    fireEvent.resize(window)
+    await act(async () => { await Promise.resolve() })
+    const resizeCall = addEventListener.mock.calls.find(([type]) => type === 'resize')
+    const resizeListener = resizeCall?.[1]
+    if (typeof resizeListener !== 'function') throw new Error('catalog resize listener was not installed')
+    act(() => { resizeListener(new Event('resize')) })
     fireEvent.mouseLeave(trigger.parentElement!)
     fireEvent.mouseEnter(tree)
     await vi.advanceTimersByTimeAsync(120)

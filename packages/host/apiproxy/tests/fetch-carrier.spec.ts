@@ -803,3 +803,70 @@ describe('resolveBase', () => {
     }
   })
 })
+
+describe('session.export fetch carrier validation', () => {
+  const exportUrl = 'http://host/api/session.export?sessionId=session-1&agentId=agent-1'
+
+  function request(url = exportUrl, headers: HeadersInit = {}): Request {
+    return new Request(url, { headers })
+  }
+
+  function exportApi() {
+    const api = fakeApi()
+    const sessionLog = vi.fn(async () => new Response('zip', { status: 200 }))
+    api.downloads.sessionLog = sessionLog
+    return { api, sessionLog }
+  }
+
+  it.each([
+    ['credentials', 'user:pass@host'],
+    ['path', 'host/path'],
+    ['URL-normalized path', 'host\\path'],
+    ['invalid port', 'host:99999'],
+    ['non-canonical port', 'host:08080'],
+  ])('rejects a malformed Host authority with %s', async (_kind, host) => {
+    const { api, sessionLog } = exportApi()
+    const response = await toFetchHandler(api).fetch(request(exportUrl, { host }))
+
+    expect(response.status).toBe(403)
+    expect(sessionLog).not.toHaveBeenCalled()
+  })
+
+  it('accepts HTTP and HTTPS same-origin carriers, including an explicit port', async () => {
+    const { api, sessionLog } = exportApi()
+    const handler = toFetchHandler(api)
+
+    const http = await handler.fetch(request(exportUrl, { host: 'host' }))
+    const https = await handler.fetch(request(
+      'https://host:8443/api/session.export?sessionId=session-1&agentId=agent-1',
+      { host: 'host:8443', origin: 'https://host:8443', 'sec-fetch-site': 'same-origin' },
+    ))
+
+    expect(http.status).toBe(200)
+    expect(https.status).toBe(200)
+    expect(sessionLog).toHaveBeenCalledTimes(2)
+    expect(sessionLog).toHaveBeenNthCalledWith(2, {
+      sessionId: 'session-1',
+    }, expect.any(AbortSignal), {
+      agentId: 'agent-1', transport: 'http', host: 'host:8443',
+    })
+  })
+
+  it.each([
+    ['cross-site fetch metadata', { host: 'host', 'sec-fetch-site': 'same-origin, cross-site' }],
+    ['null origin', { host: 'host', origin: 'null' }],
+    ['origin protocol', { host: 'host', origin: 'ftp://host' }],
+    ['origin credentials', { host: 'host', origin: 'http://user:pass@host' }],
+    ['origin path', { host: 'host', origin: 'http://host/path' }],
+    ['origin query', { host: 'host', origin: 'http://host/?query' }],
+    ['origin fragment', { host: 'host', origin: 'http://host/#fragment' }],
+    ['malformed origin', { host: 'host', origin: 'not an origin' }],
+    ['origin mismatch', { host: 'host', origin: 'http://other-host' }],
+  ])('rejects %s', async (_kind, headers) => {
+    const { api, sessionLog } = exportApi()
+    const response = await toFetchHandler(api).fetch(request(exportUrl, headers))
+
+    expect(response.status).toBe(403)
+    expect(sessionLog).not.toHaveBeenCalled()
+  })
+})

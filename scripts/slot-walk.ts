@@ -97,7 +97,14 @@ export function scanSlotFiles(scanRoot: string, patterns: readonly string[]): Sc
     .map(path => path.split(sep).join('/')))].sort()
   for (const rel of rels) {
     const abs = resolve(scanRoot, rel)
-    const text = readFileSync(abs, 'utf8')
+    let text: string
+    try {
+      text = readFileSync(abs, 'utf8')
+    } catch (error: unknown) {
+      // The glob is a name snapshot; concurrent contract tests can remove a generated probe before its read.
+      if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw error
+    }
     if (!MERGE_HEAD.test(text) && !REGISTER_HEAD.test(text)) continue
     out.push({
       rel,

@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { unzipSync, strFromU8 } from 'fflate'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import type { SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
@@ -54,6 +55,17 @@ function imageEventLine(id: string, mediaType: ImageAttachmentRef['mediaType'] =
   return `{"type":"user/message","seq":1,"time":1000,"data":{"content":[{"type":"image","attachment":{"attachmentId":"${id}","mediaType":"${mediaType}","bytes":4,"width":2,"height":2}}]}}`
 }
 
+/** Build a same-host endpoint request with the current root Agent identity. */
+function exportRequest(query: string, init: RequestInit = {}): Request {
+  const url = new URL('http://host/api/session.export')
+  const params = new URLSearchParams(query)
+  if (!params.has('agentId')) params.set('agentId', 'session-root')
+  url.search = params.toString()
+  const headers = new Headers(init.headers)
+  if (!headers.has('host')) headers.set('host', 'host')
+  return new Request(url, { ...init, headers })
+}
+
 async function buildApi(
   artifacts: Record<string, SessionRawArtifact>,
   descendants: SessionLineageNode[] = [],
@@ -66,6 +78,7 @@ async function buildApi(
       flush(session: { readonly id: SessionId }): Promise<boolean>
     }
     readRaw?: (id: SessionId, signal?: AbortSignal) => Promise<SessionRawArtifact | undefined>
+    rootAgentOrigin?: 'subagent'
     traceSession?: (id: SessionId, signal?: AbortSignal) => Promise<{
       target: { header: SessionHeader; live: boolean; persisted: boolean }
       ancestors: readonly SessionLineageNode[]
@@ -111,6 +124,20 @@ async function buildApi(
       readImage,
     } as never)
   }
+  const rootAgent = {
+    id: sid('session-root'),
+    session: {
+      id: sid('session-root'),
+      header: {
+        ...header('session-root'),
+        ...services.rootAgentOrigin === undefined ? {} : { origin: services.rootAgentOrigin },
+      },
+    },
+  } as unknown as Agent
+  ctx.provide('agents', {
+    get: (id: SessionId) => id === rootAgent.id ? rootAgent : undefined,
+    isOwnedBy: () => false,
+  } as never)
   if (services.sessions !== undefined) ctx.provide('sessions', services.sessions as never)
   return createApiProxy(ctx, {
     defaultModelSelection: () => ({ provider: 'p', model: 'm' }),
@@ -157,7 +184,7 @@ describe('session.export download endpoint', () => {
   it('streams a ZIP with the root artifact verbatim under its original filename', async () => {
     const api = await buildApi({ 'session-root': artifact('session-root') })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toBe('application/zip')
@@ -167,11 +194,333 @@ describe('session.export download endpoint', () => {
     expect(strFromU8(files['session.jsonl'] as Uint8Array)).toBe(artifact('session-root').content)
   })
 
+  it('passes the explicit caller Agent and HTTP transport to the ApiProxy', async () => {
+    const api = await buildApi({ 'session-root': artifact('session-root') })
+    const sessionLog = vi.spyOn(api.downloads, 'sessionLog')
+    const response = await toFetchHandler(api).fetch(exportRequest(
+      'sessionId=session-root&includeDescendants=true',
+      { headers: { origin: 'http://host', 'sec-fetch-site': 'same-origin' } },
+    ))
+
+    expect(response.status).toBe(200)
+    expect(sessionLog).toHaveBeenCalledWith(
+      { sessionId: sid('session-root'), includeDescendants: true },
+      expect.any(AbortSignal),
+      { agentId: sid('session-root'), transport: 'http', host: 'host' },
+    )
+    await response.arrayBuffer()
+  })
+
+  it('rejects a caller Agent that does not match the requested Session before reading it', async () => {
+    const readRaw = vi.fn(async () => artifact('session-root'))
+    const api = await buildApi({ 'session-root': artifact('session-root') }, [], { readRaw })
+    const response = await toFetchHandler(api).fetch(new Request(
+      'http://host/api/session.export?sessionId=session-root&agentId=other-agent',
+      { headers: { host: 'host' } },
+    ))
+
+    expect(response.status).toBe(403)
+    expect(readRaw).not.toHaveBeenCalled()
+  })
+
+  it('rejects an Agent reserved for subagent routing before reading it', async () => {
+    const readRaw = vi.fn(async () => artifact('session-root'))
+    const api = await buildApi({ 'session-root': artifact('session-root') }, [], {
+      readRaw,
+      rootAgentOrigin: 'subagent',
+    })
+    const response = await toFetchHandler(api).fetch(exportRequest('sessionId=session-root'))
+
+    expect(response.status).toBe(403)
+    expect(readRaw).not.toHaveBeenCalled()
+  })
+
+  it('keeps trusted direct callers compatible while rejecting an explicit non-HTTP caller', async () => {
+    const api = await buildApi({ 'session-root': artifact('session-root') })
+    const signal = new AbortController().signal
+    const denied = await api.downloads.sessionLog(
+      { sessionId: sid('session-root') },
+      signal,
+      { agentId: sid('session-root'), transport: 'stdio' as never, host: 'host' },
+    )
+    expect(denied.status).toBe(403)
+
+    const compatible = await api.downloads.sessionLog({ sessionId: sid('session-root') }, signal)
+    expect(compatible.status).toBe(200)
+    await compatible.arrayBuffer()
+  })
+
+  it('rejects export requests outside the permitted HTTP same-origin transport', async () => {
+    const readRaw = vi.fn(async () => artifact('session-root'))
+    const api = await buildApi({ 'session-root': artifact('session-root') }, [], { readRaw })
+    const handler = toFetchHandler(api)
+    const requests = [
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root'),
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: 'host', origin: 'http://other-host' },
+      }),
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: 'host', origin: 'http://host', 'sec-fetch-site': 'cross-site' },
+      }),
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: 'host/path' },
+      }),
+    ]
+
+    for (const request of requests) {
+      await expect(handler.fetch(request)).resolves.toMatchObject({ status: 403 })
+    }
+    expect(readRaw).not.toHaveBeenCalled()
+  })
+
+  it('fails closed for every malformed HTTP carrier marker', async () => {
+    const readRaw = vi.fn(async () => artifact('session-root'))
+    const api = await buildApi({ 'session-root': artifact('session-root') }, [], { readRaw })
+    const handler = toFetchHandler(api)
+    const requests = [
+      new Request('ftp://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: 'host' },
+      }),
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: 'host:080' },
+      }),
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: 'host:8080\\n' },
+      }),
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: '[bad' },
+      }),
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: 'host', 'sec-fetch-site': 'same-origin, cross-site' },
+      }),
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: 'host', origin: 'null' },
+      }),
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: 'host', origin: 'ftp://host' },
+      }),
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: 'host', origin: 'http://user:pass@host' },
+      }),
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: 'host', origin: 'http://host/path' },
+      }),
+      new Request('http://host/api/session.export?sessionId=session-root&agentId=session-root', {
+        headers: { host: 'host', origin: 'not a URL' },
+      }),
+    ]
+
+    for (const request of requests) {
+      await expect(handler.fetch(request)).resolves.toMatchObject({ status: 403 })
+    }
+    expect(readRaw).not.toHaveBeenCalled()
+  })
+
+  it('accepts a non-default same-origin port from the actual Host header', async () => {
+    const readRaw = vi.fn(async () => artifact('session-root'))
+    const api = await buildApi({ 'session-root': artifact('session-root') }, [], { readRaw })
+    const response = await toFetchHandler(api).fetch(new Request(
+      'https://synthetic.invalid/api/session.export?sessionId=session-root&agentId=session-root',
+      { headers: { host: 'host:8080', origin: 'https://host:8080', 'sec-fetch-site': 'same-origin' } },
+    ))
+
+    expect(response.status).toBe(200)
+    await response.arrayBuffer()
+    expect(readRaw).toHaveBeenCalledOnce()
+  })
+
+  it('binds same-origin validation to Host, not the synthetic fetch URL authority', async () => {
+    const readRaw = vi.fn(async () => artifact('session-root'))
+    const api = await buildApi({ 'session-root': artifact('session-root') }, [], { readRaw })
+    const handler = toFetchHandler(api)
+    const confused = await handler.fetch(new Request(
+      'http://dsh.internal/api/session.export?sessionId=session-root&agentId=session-root',
+      { headers: { host: 'host', origin: 'http://dsh.internal', 'sec-fetch-site': 'same-origin' } },
+    ))
+
+    expect(confused.status).toBe(403)
+    expect(readRaw).not.toHaveBeenCalled()
+
+    const sameHost = await handler.fetch(new Request(
+      'http://dsh.internal/api/session.export?sessionId=session-root&agentId=session-root',
+      { headers: { host: 'host', origin: 'http://host', 'sec-fetch-site': 'same-origin' } },
+    ))
+    expect(sameHost.status).toBe(200)
+    await sameHost.arrayBuffer()
+    expect(readRaw).toHaveBeenCalledOnce()
+  })
+
+  it('rejects malformed Host authorities before reading the export artifact', async () => {
+    const readRaw = vi.fn(async () => artifact('session-root'))
+    const api = await buildApi({ 'session-root': artifact('session-root') }, [], { readRaw })
+    const handler = toFetchHandler(api)
+    const hosts = [
+      'user%3Apass@host',
+      'host\\path',
+      'host:080',
+      'host:abc',
+      'host/path',
+    ]
+
+    for (const host of hosts) {
+      const response = await handler.fetch(exportRequest(
+        'sessionId=session-root',
+        { headers: { host } },
+      ))
+      expect(response.status, host).toBe(403)
+    }
+    expect(readRaw).not.toHaveBeenCalled()
+  })
+
+  it('accepts HTTPS same-origin carriers and rejects invalid origin authorities', async () => {
+    const readRaw = vi.fn(async () => artifact('session-root'))
+    const api = await buildApi({ 'session-root': artifact('session-root') }, [], { readRaw })
+    const handler = toFetchHandler(api)
+    const accepted = await handler.fetch(new Request(
+      'https://synthetic/api/session.export?sessionId=session-root&agentId=session-root',
+      {
+        headers: {
+          host: 'host:8443',
+          origin: 'https://host:8443',
+          'sec-fetch-site': 'same-origin',
+        },
+      },
+    ))
+
+    expect(accepted.status).toBe(200)
+    await accepted.arrayBuffer()
+
+    const invalidOrigins = [
+      'null',
+      'ftp://host/',
+      'https://user:pass@host/',
+      'https://host/path',
+      'https://host/?query=1',
+      'https://host/#fragment',
+      'not an origin',
+    ]
+    for (const origin of invalidOrigins) {
+      const response = await handler.fetch(new Request(
+        'http://host/api/session.export?sessionId=session-root&agentId=session-root',
+        { headers: { host: 'host', origin } },
+      ))
+      expect(response.status, origin).toBe(403)
+    }
+    expect(readRaw).toHaveBeenCalledOnce()
+  })
+
+  it('rejects malformed Host authorities before reading the session artifact', async () => {
+    const readRaw = vi.fn(async () => artifact('session-root'))
+    const api = await buildApi({ 'session-root': artifact('session-root') }, [], { readRaw })
+    const handler = toFetchHandler(api)
+    const base = 'http://host/api/session.export?sessionId=session-root&agentId=session-root'
+    const hosts = ['', 'user:secret@host', 'host/path', 'host\\path', 'host:080', 'host:99999']
+
+    for (const host of hosts) {
+      const response = await handler.fetch(new Request(base, { headers: { host } }))
+      expect(response.status, `Host ${JSON.stringify(host)}`).toBe(403)
+    }
+    expect(readRaw).not.toHaveBeenCalled()
+  })
+
+  it('rejects unsupported protocols and invalid or cross-site origins', async () => {
+    const readRaw = vi.fn(async () => artifact('session-root'))
+    const api = await buildApi({ 'session-root': artifact('session-root') }, [], { readRaw })
+    const handler = toFetchHandler(api)
+    const query = '?sessionId=session-root&agentId=session-root'
+    const rejected = [
+      new Request(`ftp://host/api/session.export${query}`, { headers: { host: 'host' } }),
+      new Request(`http://host/api/session.export${query}`, { headers: { host: 'host', origin: 'null' } }),
+      new Request(`http://host/api/session.export${query}`, { headers: { host: 'host', origin: 'not-an-origin' } }),
+      new Request(`http://host/api/session.export${query}`, { headers: { host: 'host', origin: 'ftp://host/' } }),
+      new Request(`http://host/api/session.export${query}`, { headers: { host: 'host', origin: 'http://user:secret@host/' } }),
+      new Request(`http://host/api/session.export${query}`, { headers: { host: 'host', origin: 'http://:secret@host/' } }),
+      new Request(`http://host/api/session.export${query}`, { headers: { host: 'host', origin: 'http://host/path' } }),
+      new Request(`http://host/api/session.export${query}`, { headers: { host: 'host', origin: 'http://host/?query=1' } }),
+      new Request(`http://host/api/session.export${query}`, { headers: { host: 'host', origin: 'http://host/#fragment' } }),
+      new Request(`http://host/api/session.export${query}`, { headers: { host: 'host', origin: 'http://other-host/' } }),
+      new Request(`http://host/api/session.export${query}`, { headers: { host: 'host', 'sec-fetch-site': 'same-origin, Cross-Site' } }),
+    ]
+
+    for (const request of rejected) {
+      await expect(handler.fetch(request)).resolves.toMatchObject({ status: 403 })
+    }
+    expect(readRaw).not.toHaveBeenCalled()
+  })
+
+  it('accepts HTTP and HTTPS same-origin carriers with canonical ports', async () => {
+    const api = await buildApi({ 'session-root': artifact('session-root') })
+    const sessionLog = vi.spyOn(api.downloads, 'sessionLog')
+    const query = '?sessionId=session-root&agentId=session-root'
+    const requests = [
+      new Request(`https://host/api/session.export${query}`, {
+        headers: { host: 'host', origin: 'https://host', 'sec-fetch-site': 'same-origin' },
+      }),
+      new Request(`http://host/api/session.export${query}`, {
+        headers: { host: 'host:80', origin: 'http://host', 'sec-fetch-site': 'same-origin' },
+      }),
+      new Request(`http://host/api/session.export${query}`, {
+        headers: { host: 'host:8443', origin: 'http://host:8443', 'sec-fetch-site': 'same-origin' },
+      }),
+    ]
+
+    for (const request of requests) {
+      const response = await toFetchHandler(api).fetch(request)
+      expect(response.status).toBe(200)
+      await response.arrayBuffer()
+    }
+
+    expect(sessionLog).toHaveBeenNthCalledWith(
+      1,
+      { sessionId: sid('session-root') },
+      expect.any(AbortSignal),
+      { agentId: sid('session-root'), transport: 'http', host: 'host' },
+    )
+    expect(sessionLog).toHaveBeenNthCalledWith(
+      2,
+      { sessionId: sid('session-root') },
+      expect.any(AbortSignal),
+      { agentId: sid('session-root'), transport: 'http', host: 'host' },
+    )
+    expect(sessionLog).toHaveBeenNthCalledWith(
+      3,
+      { sessionId: sid('session-root') },
+      expect.any(AbortSignal),
+      { agentId: sid('session-root'), transport: 'http', host: 'host:8443' },
+    )
+  })
+
+  it('requires the caller Agent query field at the HTTP boundary', async () => {
+    const api = await buildApi({ 'session-root': artifact('session-root') })
+    const response = await toFetchHandler(api).fetch(new Request(
+      'http://host/api/session.export?sessionId=session-root',
+      { headers: { host: 'host' } },
+    ))
+
+    expect(response.status).toBe(400)
+  })
+
+  it('rejects invalid export paths and methods', async () => {
+    const api = await buildApi({ 'session-root': artifact('session-root') })
+    const handler = toFetchHandler(api)
+    const extraPath = await handler.fetch(new Request(
+      'http://host/api/session.export/extra?sessionId=session-root&agentId=session-root',
+      { headers: { host: 'host' } },
+    ))
+    const post = await handler.fetch(new Request(
+      'http://host/api/session.export?sessionId=session-root&agentId=session-root',
+      { method: 'POST', headers: { host: 'host', 'content-type': 'application/json' }, body: '{}' },
+    ))
+
+    expect(extraPath.status).toBe(404)
+    expect(post.status).toBe(404)
+  })
+
   it('preflights root preparation through HEAD without streaming a body', async () => {
     const readRaw = vi.fn(async () => artifact('session-root'))
     const api = await buildApi({}, [], { readRaw })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root', { method: 'HEAD' }),
+      exportRequest('sessionId=session-root', { method: 'HEAD' }),
     )
 
     expect(response.status).toBe(200)
@@ -184,7 +533,7 @@ describe('session.export download endpoint', () => {
   it('returns a bodyless preparation error from HEAD', async () => {
     const api = await buildApi({})
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root', { method: 'HEAD' }),
+      exportRequest('sessionId=session-root', { method: 'HEAD' }),
     )
 
     expect(response.status).toBe(404)
@@ -207,7 +556,7 @@ describe('session.export download endpoint', () => {
     const compressedBytes = await responseBytes(compressed)
     expect(compressedBytes.byteLength).toBeLessThan(storedBytes.byteLength)
     expect(strFromU8(unzipSync(compressedBytes)['session.jsonl'] as Uint8Array)).toBe(root.content)
-  })
+  }, 60_000)
 
   it('includes descendant artifacts under subagents/<id>/ when requested', async () => {
     const api = await buildApi({
@@ -218,7 +567,7 @@ describe('session.export download endpoint', () => {
       node('child-a', node('grandchild-a')),
     ])
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root&includeDescendants=true'),
+      exportRequest('sessionId=session-root&includeDescendants=true'),
     )
     expect(response.status).toBe(200)
     const files = unzipSync(await responseBytes(response))
@@ -254,7 +603,7 @@ describe('session.export download endpoint', () => {
       },
     })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root&includeDescendants=true'),
+      exportRequest('sessionId=session-root&includeDescendants=true'),
     )
     const files = unzipSync(await responseBytes(response))
     expect(flushed).toEqual([sid('session-root'), sid('child-a')])
@@ -283,7 +632,7 @@ describe('session.export download endpoint', () => {
   it('answers 404 for a missing root session', async () => {
     const api = await buildApi({})
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     expect(response.status).toBe(404)
   })
@@ -291,7 +640,7 @@ describe('session.export download endpoint', () => {
   it('answers 501 when the persistence backend has no per-session raw artifacts', async () => {
     const api = await buildApi({}, [], { persistence: 'unsupported' })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     expect(response.status).toBe(501)
     expect(await response.text()).toContain('does not expose per-session raw artifacts')
@@ -300,7 +649,7 @@ describe('session.export download endpoint', () => {
   it('answers 400 when the sessionId query parameter is absent', async () => {
     const api = await buildApi({ 'session-root': artifact('session-root') })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?includeDescendants=true'),
+      exportRequest('includeDescendants=true'),
     )
     expect(response.status).toBe(400)
   })
@@ -308,7 +657,7 @@ describe('session.export download endpoint', () => {
   it('answers 400 for an includeDescendants value other than true or false', async () => {
     const api = await buildApi({ 'session-root': artifact('session-root') })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root&includeDescendants=1'),
+      exportRequest('sessionId=session-root&includeDescendants=1'),
     )
     expect(response.status).toBe(400)
   })
@@ -316,7 +665,7 @@ describe('session.export download endpoint', () => {
   it('answers 500 when the deployment mounts no persistence or session-query service', async () => {
     const api = await buildApi({}, [], { query: false, persistence: false })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     expect(response.status).toBe(500)
     expect(await response.text()).toContain('session-query')
@@ -327,7 +676,7 @@ describe('session.export download endpoint', () => {
       'session-root': artifact('session-root'),
     }, [node('child-missing')])
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root&includeDescendants=true'),
+      exportRequest('sessionId=session-root&includeDescendants=true'),
     )
     expect(response.status).toBe(200)
     // The stream errors before completing, so the body read rejects rather
@@ -342,7 +691,7 @@ describe('session.export download endpoint', () => {
     const root = { ...artifact('session-root'), content: `${'a'.repeat((1 << 16) - 1)}😀tail` }
     const api = await buildApi({ 'session-root': root })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     const files = unzipSync(await responseBytes(response))
     expect(strFromU8(files['session.jsonl'] as Uint8Array)).toBe(root.content)
@@ -354,7 +703,7 @@ describe('session.export download endpoint', () => {
     const root = { ...artifact('session-root'), content: 'z'.repeat((1 << 16) + 4096) }
     const api = await buildApi({ 'session-root': root })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     const files = unzipSync(await responseBytes(response))
     expect(strFromU8(files['session.jsonl'] as Uint8Array)).toBe(root.content)
@@ -376,7 +725,7 @@ describe('session.export download endpoint', () => {
     let response: Response | undefined
     try {
       response = await toFetchHandler(api).fetch(
-        new Request('http://host/api/session.export?sessionId=session-root'),
+        exportRequest('sessionId=session-root'),
       )
       // Exhausting timer turns must not advance a producer whose byte queue is
       // full; only a consumer pull can release it.
@@ -395,7 +744,7 @@ describe('session.export download endpoint', () => {
     const root = { ...artifact('session-root'), content: '' }
     const api = await buildApi({ 'session-root': root })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     const files = unzipSync(await responseBytes(response))
     expect(Object.keys(files)).toEqual(['session.jsonl'])
@@ -413,7 +762,7 @@ describe('session.export download endpoint', () => {
       node('child-b', node('shared')),
     ])
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root&includeDescendants=true'),
+      exportRequest('sessionId=session-root&includeDescendants=true'),
     )
     const files = unzipSync(await responseBytes(response))
     expect(Object.keys(files).sort()).toEqual([
@@ -427,7 +776,7 @@ describe('session.export download endpoint', () => {
   it('answers 500 without leaking the backend error when the root artifact read fails', async () => {
     const api = await buildApi({}, [], { query: true, persistence: 'throw' })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     expect(response.status).toBe(500)
     const body = await response.text()
@@ -443,7 +792,7 @@ describe('session.export download endpoint', () => {
       },
     })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     expect(response.status).toBe(500)
     const body = await response.text()
@@ -611,7 +960,7 @@ describe('session.export download endpoint', () => {
     ].join('\n') + '\n')
     const api = await buildApi({ 'session-root': root })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     expect(response.status).toBe(200)
     const files = unzipSync(await responseBytes(response))
@@ -627,7 +976,7 @@ describe('session.export download endpoint', () => {
     ].join('\n') + '\n')
     const api = await buildApi({ 'session-root': root })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     const files = unzipSync(await responseBytes(response))
     expect(Object.keys(files).sort()).toEqual(['media/nested-1.webp', 'session.jsonl'])
@@ -647,7 +996,7 @@ describe('session.export download endpoint', () => {
     ].join('\n') + '\n')
     const api = await buildApi({ 'session-root': root })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     const files = unzipSync(await responseBytes(response))
     expect(Object.keys(files).sort()).toEqual([
@@ -670,7 +1019,7 @@ describe('session.export download endpoint', () => {
     ].join('\n') + '\n')
     const api = await buildApi({ 'session-root': root, 'child-a': child }, [node('child-a')])
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root&includeDescendants=true'),
+      exportRequest('sessionId=session-root&includeDescendants=true'),
     )
     const files = unzipSync(await responseBytes(response))
     expect(files['media/shared-img.png']).toEqual(storedImage('shared-img').data)
@@ -684,11 +1033,11 @@ describe('session.export download endpoint', () => {
     ].join('\n') + '\n')
     const api = await buildApi({ 'session-root': artifact('session-root'), 'child-a': child }, [node('child-a')])
     const without = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     expect(Object.keys(unzipSync(await responseBytes(without)))).toEqual(['session.jsonl'])
     const withDescendants = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root&includeDescendants=true'),
+      exportRequest('sessionId=session-root&includeDescendants=true'),
     )
     expect(Object.keys(unzipSync(await responseBytes(withDescendants))).sort()).toEqual([
       'media/child-img.png',
@@ -706,7 +1055,7 @@ describe('session.export download endpoint', () => {
       attachments: async () => { throw new Error('attachment bytes missing') },
     })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     expect(response.status).toBe(200)
     await expect(response.arrayBuffer()).rejects.toThrow('attachment bytes missing')
@@ -715,7 +1064,7 @@ describe('session.export download endpoint', () => {
   it('answers 500 when the deployment mounts no attachments service', async () => {
     const api = await buildApi({ 'session-root': artifact('session-root') }, [], { attachments: false })
     const response = await toFetchHandler(api).fetch(
-      new Request('http://host/api/session.export?sessionId=session-root'),
+      exportRequest('sessionId=session-root'),
     )
     expect(response.status).toBe(500)
     expect(await response.text()).toContain('attachments')

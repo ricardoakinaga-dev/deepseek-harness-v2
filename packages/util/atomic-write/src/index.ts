@@ -107,6 +107,41 @@ export interface FileLockOptions {
    * contender that acquires the lock afterwards re-reads the committed state.
    */
   waitMs?: number
+  /**
+   * Cancellation while waiting or before the operation starts. Once the
+   * operation has acquired the lock, its own promise owns completion and the
+   * lock is released before cancellation is reported.
+   */
+  signal?: AbortSignal
+}
+
+/** Wait for one retry interval without leaving an abort listener behind. */
+async function waitForRetry(delay: number, signal: AbortSignal | undefined): Promise<void> {
+  signal?.throwIfAborted()
+  if (signal === undefined) {
+    await new Promise<void>(resolve => setTimeout(resolve, delay))
+    return
+  }
+  await new Promise<void>((resolve, reject) => {
+    const cleanup = (): void => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+    }
+    const onAbort = (): void => {
+      cleanup()
+      try {
+        signal.throwIfAborted()
+        reject(new Error('atomic-write: lock acquisition was cancelled'))
+      } catch (error: unknown) {
+        reject(error instanceof Error ? error : new Error(String(error), { cause: error }))
+      }
+    }
+    const timer = setTimeout(() => {
+      cleanup()
+      resolve()
+    }, delay)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 /**
@@ -134,6 +169,7 @@ export async function withFileLock<T>(
   const deadline = Date.now() + (options?.waitMs ?? DEFAULT_LOCK_WAIT_MS)
   let delay = LOCK_RETRY_INITIAL_MS
   for (;;) {
+    options?.signal?.throwIfAborted()
     try {
       await writeFile(lockPath, `${process.pid}\n`, { mode: 0o600, flag: 'wx' })
       break
@@ -143,10 +179,11 @@ export async function withFileLock<T>(
     if (Date.now() >= deadline) {
       throw new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`)
     }
-    await new Promise(resolve => setTimeout(resolve, delay))
+    await waitForRetry(delay, options?.signal)
     delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS)
   }
   try {
+    options?.signal?.throwIfAborted()
     return await operation()
   } finally {
     await rm(lockPath, { force: true })

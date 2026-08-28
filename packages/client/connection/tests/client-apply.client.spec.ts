@@ -9,6 +9,7 @@ import type { RpcMessage } from '../src/client/api.ts'
 import { RpcId } from '../src/client/api.ts'
 import { FixtureApiClient } from '../src/client/fixture.ts'
 import { WebApiClient } from '../src/client/web-api-client.ts'
+import { FakeApiClient } from './fake-api.client.ts'
 
 type Win = { location?: { hostname: string; search: string; origin?: string } }
 type WebSocketGlobal = { WebSocket?: typeof WebSocket }
@@ -23,6 +24,7 @@ class FakeWebSocket extends EventTarget {
   static readonly CLOSED = 3
 
   readonly url: string
+  readonly sent: string[] = []
   readyState = FakeWebSocket.CONNECTING
 
   constructor(url: string | URL) {
@@ -42,6 +44,11 @@ class FakeWebSocket extends EventTarget {
     this.dispatchEvent(new Event('close'))
   }
 
+  send(data: string): void {
+    if (this.readyState !== FakeWebSocket.OPEN) throw new Error('fake WebSocket is not open')
+    this.sent.push(data)
+  }
+
   receive(data: unknown): void {
     this.dispatchEvent(new MessageEvent('message', { data }))
   }
@@ -49,6 +56,7 @@ class FakeWebSocket extends EventTarget {
 
 afterEach(() => {
   delete (globalThis as Win).location
+  delete (globalThis as Record<string, unknown>).__DSH_TRANSPORT__
   sockets.length = 0
   if (originalWebSocket === undefined) delete (globalThis as WebSocketGlobal).WebSocket
   else globalThis.WebSocket = originalWebSocket
@@ -63,6 +71,34 @@ async function mount(): Promise<ConnectionHandle> {
 }
 
 describe('connection client apply', () => {
+  it('uses the injected transport API and fetch hook when the carrier owns the page', async () => {
+    ;(globalThis as Win).location = {
+      hostname: 'harness.example', search: '', origin: 'https://harness.example',
+    }
+    const api = new FakeApiClient()
+    const createApiClient = vi.fn(() => api)
+    const fetch = vi.fn(async (input: URL, init: RequestInit) => {
+      if (typeof init.body !== 'string') throw new Error('expected JSON request body')
+      const body = JSON.parse(init.body) as { rpcId: string }
+      expect(input).toEqual(new URL('https://harness.example/api/goals/create'))
+      return Response.json({
+        type: 'server-response', rpcId: body.rpcId, result: { ok: true, value: { transported: true } },
+      })
+    })
+    ;(globalThis as Record<string, unknown>).__DSH_TRANSPORT__ = {
+      createApiClient,
+      fetch,
+    }
+
+    const handle = await mount()
+    expect(createApiClient).toHaveBeenCalledOnce()
+    expect(handle.api).toBe(api)
+    expect(handle.isLoopback).toBe(false)
+    await expect(handle.rpc.call('/api', 'goals/create', { args: {} }))
+      .resolves.toEqual({ ok: true, value: { transported: true } })
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
   it('mounts ctx.connection with the real client when no ?fixture switch is present', async () => {
     ;(globalThis as Win).location = { hostname: 'localhost', search: '' }
     const handle = await mount()
@@ -215,11 +251,17 @@ describe('connection client apply', () => {
       'ws://localhost:3080/api/events.mux',
       'ws://localhost:3080/api/events.host',
     ])
-    await vi.waitFor(() => { expect(opened).toEqual(['mux', 'host']) })
+    await vi.waitFor(() => { expect(opened).toEqual(['mux']) })
 
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     sockets[0]!.receive(new Uint8Array([1, 2, 3]))
-    sockets[1]!.receive(JSON.stringify({ type: 'server-request', rpcId: 'bad', method: 'host/session-status', payload: {} }))
+    sockets[1]!.receive(JSON.stringify({
+      type: 'server-request',
+      rpcId: 'host-ready',
+      method: 'host/downlink-ready',
+      payload: { type: 'host/downlink-ready', capability: 'A'.repeat(43) },
+    }))
+    await vi.waitFor(() => { expect(opened).toEqual(['mux', 'host']) })
     sockets[0]!.receive(JSON.stringify({
       type: 'server-request',
       rpcId: 'mux-browser',
@@ -238,6 +280,7 @@ describe('connection client apply', () => {
     expect(await hostFrame).toMatchObject({
       value: { rpcId: 'host-browser', payload: { type: 'host/remote-event', event: 'commands/change' } },
     })
+    sockets[1]!.receive(JSON.stringify({ type: 'server-request', rpcId: 'bad', method: 'host/session-status', payload: {} }))
     expect(errors).toHaveBeenCalledTimes(2)
     await vi.waitFor(() => { expect(envelopes.flat()).toHaveLength(2) })
     expect(fetch).not.toHaveBeenCalled()
@@ -265,6 +308,54 @@ describe('connection client apply', () => {
     await vi.waitFor(() => { expect(sockets[0]?.url).toBe('wss://harness.example/api/events.mux') })
     abort.abort()
     await expect(pending).resolves.toMatchObject({ done: true })
+  })
+
+  it('rejects malformed Host handshakes, including binary, duplicate-ready, and pre-ready frames', async () => {
+    ;(globalThis as Win).location = {
+      hostname: 'harness.example', search: '', origin: 'https://harness.example',
+    }
+    ;(globalThis as WebSocketGlobal).WebSocket = FakeWebSocket as unknown as typeof WebSocket
+    const client = (await mount()).api
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    const duplicateAbort = new AbortController()
+    const duplicate = client.events.host({}, duplicateAbort.signal, () => undefined)[Symbol.asyncIterator]()
+    const duplicateDone = duplicate.next()
+    await vi.waitFor(() => { expect(sockets).toHaveLength(1) })
+    const ready = JSON.stringify({
+      type: 'server-request', rpcId: 'ready', method: 'host/downlink-ready',
+      payload: { type: 'host/downlink-ready', capability: 'A'.repeat(43) },
+    })
+    sockets[0]!.receive(ready)
+    sockets[0]!.receive(ready)
+    await expect(duplicateDone).resolves.toMatchObject({ done: true })
+    expect(sockets[0]!.readyState).toBe(FakeWebSocket.CLOSED)
+
+    const earlyAbort = new AbortController()
+    const early = client.events.host({}, earlyAbort.signal)[Symbol.asyncIterator]()
+    const earlyDone = early.next()
+    await vi.waitFor(() => { expect(sockets).toHaveLength(2) })
+    sockets[1]!.receive(JSON.stringify({
+      type: 'server-request', rpcId: 'early', method: 'host/remote-event',
+      payload: { type: 'host/remote-event', event: 'commands/change', args: [] },
+    }))
+    await expect(earlyDone).resolves.toMatchObject({ done: true })
+
+    const binaryAbort = new AbortController()
+    const binary = client.events.host({}, binaryAbort.signal)[Symbol.asyncIterator]()
+    const binaryDone = binary.next()
+    await vi.waitFor(() => { expect(sockets).toHaveLength(3) })
+    sockets[2]!.receive(new Uint8Array([1, 2, 3]))
+    await expect(binaryDone).resolves.toMatchObject({ done: true })
+
+    const alreadyAborted = new AbortController()
+    alreadyAborted.abort()
+    const aborted = client.events.host({}, alreadyAborted.signal)[Symbol.asyncIterator]()
+    await expect(aborted.next()).resolves.toMatchObject({ done: true })
+    expect(sockets).toHaveLength(4)
+    expect(sockets[3]!.readyState).toBe(FakeWebSocket.CLOSED)
+    expect(errors).toHaveBeenCalledTimes(3)
+    errors.mockRestore()
   })
 
   it('closes a WebSocket immediately when its signal was already aborted', async () => {
@@ -317,6 +408,56 @@ describe('connection client apply', () => {
       method: 'goals/create',
       payload: { args: { agentId: 'agent-1' } },
     })
+  })
+
+  it('fails protected Remote calls closed until the Host socket supplies its capability', async () => {
+    ;(globalThis as Win).location = {
+      hostname: 'localhost', search: '', origin: 'http://localhost:3080',
+    }
+    ;(globalThis as WebSocketGlobal).WebSocket = FakeWebSocket as unknown as typeof WebSocket
+    const handle = await mount()
+    const fetch = vi.spyOn(globalThis, 'fetch')
+    await expect(handle.rpc.call('/api', 'dynamicCordisRunner/resolveRequestRun', {
+      args: { requestId: 'approval-1' },
+    })).rejects.toThrow(/Host-downlink capability unavailable/)
+    expect(fetch).not.toHaveBeenCalled()
+
+    const abort = new AbortController()
+    let opened!: () => void
+    const ready = new Promise<void>((resolve) => { opened = resolve })
+    const iterator = handle.api.events.host({}, abort.signal, opened)[Symbol.asyncIterator]()
+    const pendingFrame = iterator.next()
+    await vi.waitFor(() => { expect(sockets).toHaveLength(1) })
+    sockets[0]!.receive(JSON.stringify({
+      type: 'server-request',
+      rpcId: 'host-ready',
+      method: 'host/downlink-ready',
+      payload: { type: 'host/downlink-ready', capability: 'B'.repeat(43) },
+    }))
+    await ready
+
+    const result = handle.rpc.call('/api', 'dynamicCordisRunner/resolveRequestRun', {
+      args: { requestId: 'approval-1' },
+    })
+    await vi.waitFor(() => { expect(sockets[0]?.sent).toHaveLength(1) })
+    const request = JSON.parse(sockets[0]!.sent[0]!) as { rpcId: string; capability: string }
+    expect(request).toMatchObject({
+      type: 'host-downlink-request',
+      capability: 'B'.repeat(43),
+      channel: '/api',
+      method: 'dynamicCordisRunner/resolveRequestRun',
+    })
+    sockets[0]!.receive(JSON.stringify({
+      type: 'server-response',
+      rpcId: request.rpcId,
+      result: { ok: true, value: { accepted: true } },
+    }))
+    await expect(result).resolves.toEqual({ ok: true, value: { accepted: true } })
+    expect(fetch).not.toHaveBeenCalled()
+
+    abort.abort()
+    await expect(pendingFrame).resolves.toMatchObject({ done: true })
+    fetch.mockRestore()
   })
 
   it('validates generic RPC transport failures, correlation, and targets', async () => {

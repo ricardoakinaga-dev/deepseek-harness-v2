@@ -8,5 +8,7 @@
       - insert:
           - id: cordis-host-runner
             name: '@deepseek-ai/dsh-cordis-host-runner'
+            config:
+              allowUnapprovedHostRuns: false
           - id: tool-cordis
             name: '@deepseek-ai/dsh-tool-cordis'

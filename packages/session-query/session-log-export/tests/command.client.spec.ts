@@ -23,9 +23,11 @@ describe('/export Web download command', () => {
     await expect(invoke('')).resolves.toEqual({
       kind: 'success', text: 'Session log download requested.',
     })
-    await expect(invoke(' output.zip')).resolves.toEqual({
-      kind: 'error', text: 'The Web /export command does not accept a path.',
-    })
+    for (const input of [' output.zip', ' ../output.zip', ' /tmp/output.zip', ' foo\\bar']) {
+      await expect(invoke(input)).resolves.toEqual({
+        kind: 'error', text: 'The Web /export command does not accept a path.',
+      })
+    }
 
     await fiber.dispose()
     expect(descriptor).toBeUndefined()

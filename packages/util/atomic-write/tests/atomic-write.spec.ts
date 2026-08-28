@@ -146,4 +146,55 @@ describe('withFileLock', () => {
     await holder
     expect(await patient).toBe('patient')
   })
+
+  it('cancels a contended wait without running the operation or stealing the lock', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lockPath = `${target}.lock`
+    await writeFile(lockPath, 'holder\n')
+    const controller = new AbortController()
+    const operation = vi.fn(async () => {})
+    const pending = withFileLock(target, operation, { waitMs: 10_000, signal: controller.signal })
+
+    await new Promise<void>(resolve => setTimeout(resolve, 5))
+    controller.abort(new Error('caller cancelled'))
+
+    await expect(pending).rejects.toThrow('caller cancelled')
+    expect(operation).not.toHaveBeenCalled()
+    expect(await readFile(lockPath, 'utf8')).toBe('holder\n')
+  })
+
+  it('normalizes a non-Error cancellation reason while waiting', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lockPath = `${target}.lock`
+    await writeFile(lockPath, 'holder\n')
+    const controller = new AbortController()
+    const pending = withFileLock(target, async () => {}, { waitMs: 10_000, signal: controller.signal })
+
+    await new Promise<void>(resolve => setTimeout(resolve, 50))
+    controller.abort('caller cancelled')
+
+    await expect(pending).rejects.toMatchObject({ message: 'caller cancelled' })
+    expect(await readFile(lockPath, 'utf8')).toBe('holder\n')
+  })
+
+  it('keeps retrying with cancellation enabled until the holder releases', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const lockPath = `${target}.lock`
+    await writeFile(lockPath, 'holder\n')
+    const controller = new AbortController()
+    const release = setTimeout(() => { void rm(lockPath, { force: true }) }, 30)
+
+    try {
+      await expect(withFileLock(target, async () => 'acquired', {
+        waitMs: 1_000,
+        signal: controller.signal,
+      })).resolves.toBe('acquired')
+    } finally {
+      clearTimeout(release)
+      await rm(lockPath, { force: true })
+    }
+  })
 })

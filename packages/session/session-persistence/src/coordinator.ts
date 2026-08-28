@@ -184,6 +184,16 @@ export interface PersistenceBackend<TornMarker = unknown> {
   appendBatch(meta: SessionHeader, events: readonly SessionEvent[], isMaterialized: boolean): Promise<void>
 
   /**
+   * Durably delete one materialized session. The backend runs its deletion at
+   * the coordinator's per-id serialization point and observes cancellation
+   * before its durable commit; once deletion starts, it finishes the commit.
+   * @param id - persisted session id to delete.
+   * @param signal - optional cancellation before the durable commit.
+   * @returns `true` when a stored session existed, otherwise `false`.
+   */
+  deleteStored(id: SessionId, signal?: AbortSignal): Promise<boolean>
+
+  /**
    * Make a crash repair durable: truncate the torn tail (iff
    * `tornMarker !== undefined`) and append `closers` (iff any). NOT required to
    * be atomic — a file backend may truncate-then-append in two fsync'd steps.
@@ -679,6 +689,21 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     return this.serialize(id, () => this.appendCore(id, batch))
   }
 
+  /**
+   * Delete one stored session after queued retirement and same-id work settle.
+   * A live Session or an exclusive unpublished preparation keeps its durable
+   * identity intact; ready inspection state is invalidated only after the
+   * backend commit succeeds.
+   * @param id - persisted session id to delete.
+   * @param signal - optional cancellation while queued and before commit.
+   * @returns `true` when a materialized session was deleted, otherwise `false`.
+   */
+  async delete(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    const retired = Promise.resolve(this.retirements.get(id))
+    const waited = signal === undefined ? retired : observeQueuedAbort(retired, signal, () => false)
+    return waited.then(() => this.serialize(id, () => this.deleteCore(id, signal), signal))
+  }
+
   private async appendCore(id: SessionId, events: readonly SessionEvent[]): Promise<void> {
     // Every append route converges here: the public service, live write-behind
     // drains, and HMR seed/suffix adoption. Legacy-shape rejection stays at
@@ -707,6 +732,23 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     state.materialized = true
     state.cursor += events.length
     this.preparations.invalidate(id)
+  }
+
+  /** Execute the serialized ownership check and durable deletion. */
+  private async deleteCore(id: SessionId, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted()
+    if (this.hasLiveOwner(id)) {
+      throw new Error(`cannot delete session "${id}" while it has a live persistence owner`)
+    }
+    if (this.preparations.hasExclusiveReservation(id)) {
+      throw new Error(`cannot delete session "${id}" while its unpublished preparation is reserved`)
+    }
+    const deleted = await this.backend.deleteStored(id, signal)
+    // The backend's return is the durable commit point. Clearing coordinator
+    // state after it preserves retryability if storage fails before commit.
+    this.preparations.invalidate(id)
+    this.states.delete(id)
+    return deleted
   }
 
   /**
@@ -995,6 +1037,16 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     return signal === undefined
       ? retired
       : observeQueuedAbort(retired, signal, () => false)
+  }
+
+  /** Whether any exact live Session lifecycle currently owns the id. */
+  private hasLiveOwner(id: SessionId): boolean {
+    if (this.ctx.sessions.get(id) !== undefined) return true
+    if (this.states.get(id)?.owner !== undefined) return true
+    for (const session of this.live.keys()) {
+      if (session.id === id) return true
+    }
+    return false
   }
 
   // Listing is a direct backend read and needs no coordinator state.

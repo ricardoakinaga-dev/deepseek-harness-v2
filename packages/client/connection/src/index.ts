@@ -147,6 +147,16 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
         && !isTrustedApiRequest(request, [])) {
         return new Response('forbidden', { status: 403 })
       }
+      // A raw session export is a read of the complete durable transcript and
+      // may include credentials or private tool output. The route has no
+      // independent authentication token, so keep it on the same loopback
+      // trust plane as the configuration and native-desktop methods. A
+      // deployment can expose ordinary catalog/RPC reads through
+      // `trustedHosts`, but must not turn an unauthenticated LAN page into a
+      // transcript browser.
+      if (pathname === '/api/session.export' && !isTrustedApiRequest(request, [])) {
+        return new Response('forbidden', { status: 403 })
+      }
       if (request.method === 'GET' && (pathname === MUX_EVENTS_PATH || pathname === HOST_EVENTS_PATH)) {
         return new Response('upgrade required', {
           status: 426,
@@ -173,7 +183,7 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
   ctx.effect(() => ctx.webServer.register(route), 'client-connection: /api route')
   ctx.inject(['apiProxy'], (apiCtx) => {
     assertImageBodyCapacity(apiCtx, maxRequestBodyBytes)
-    const downlinks = new WebSocketDownlinks(apiCtx.apiProxy)
+    const downlinks = new WebSocketDownlinks(apiCtx.apiProxy, connection)
     const registerDownlink = (
       path: string,
       handle: WebUpgradeRoute['handler'],
@@ -191,6 +201,9 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
     }
     apiCtx.effect(() => () => downlinks.close(), 'client-connection: WebSocket downlinks')
     registerDownlink(MUX_EVENTS_PATH, (req, socket, head) => { downlinks.handleMux(req, socket, head) })
-    registerDownlink(HOST_EVENTS_PATH, (req, socket, head) => { downlinks.handleHost(req, socket, head) })
+    registerDownlink(HOST_EVENTS_PATH, (req, socket, head) => {
+      const authority = isTrustedApiRequest(req, []) ? 'loopback' : 'trusted-host'
+      downlinks.handleAuthorizedHost(req, socket, head, authority)
+    })
   })
 }

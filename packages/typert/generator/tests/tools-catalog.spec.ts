@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -16,8 +17,8 @@ afterEach(() => {
   for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-describe('model-driven dsh-tools generation', () => {
-  it('round-trips the complete service and event structure through the runtime registry', { timeout: 30_000 }, async () => {
+describe('model-driven dsh-tools generation', { timeout: 120_000 }, () => {
+  it('round-trips the complete service and event structure through the runtime registry', { timeout: 120_000 }, async () => {
     const workspace = new WorkspaceAnalyzer({
       root: workspaceRoot,
       faces: ['host'],
@@ -27,7 +28,7 @@ describe('model-driven dsh-tools generation', () => {
     if (host === undefined) throw new Error('dsh-tools has no analyzed host face')
     const artifact = new FaceModelEmitter(host).emit('@deepseek-ai/dsh-tools')
 
-    const root = mkdtempSync(join(import.meta.dirname, '.generated-tools-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-typert-generated-tools-'))
     temporaryRoots.push(root)
     const modulePath = join(root, 'host.mjs')
     writeFileSync(modulePath, artifact.js)

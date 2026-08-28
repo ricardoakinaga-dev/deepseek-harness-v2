@@ -62,6 +62,8 @@ export class Entry {
 
   _initTask?: Promise<void>
   _disposing = 0
+  private stopSubtree?: () => void | Promise<void>
+  private lifecycleVersion = 0
 
   constructor(public loader: Loader) {
     this.ctx = loader.ctx.extend({ [Entry.key]: this })
@@ -128,10 +130,19 @@ export class Entry {
   }
 
   async _dispose(fiber = this.fiber) {
+    this.lifecycleVersion += 1
     if (!fiber) return
     if (this.fiber === fiber) this.fiber = undefined
+    const stopSubtree = this.stopSubtree
+    this.stopSubtree = undefined
     this._disposing += 1
     try {
+      // A tree carrier can still be activating its children when its own
+      // fiber is disposed. Stop the nested tree first so already-mounted
+      // children release their resources without waiting for the carrier's
+      // async initializer to settle.
+      await stopSubtree?.()
+      await this.subtree?.root.stop()
       await fiber.dispose()
     } finally {
       this._disposing -= 1
@@ -257,8 +268,9 @@ export class Entry {
 
   /** Import and start the configured plugin if it is not already running. */
   async init() {
+    const lifecycleVersion = this.lifecycleVersion
     try {
-      await (this._initTask ??= this._init())
+      await (this._initTask ??= this._init(lifecycleVersion))
     } finally {
       this._initTask = undefined
       if (!this.loader.getTasks().length) this.ctx.reflect.notify(['loader'])
@@ -274,26 +286,39 @@ export class Entry {
     }
   }
 
-  private async _init() {
+  private async _init(lifecycleVersion: number) {
     let plugin: any
     try {
       plugin = this.loader.unwrapExports(await this.parent.tree.import(this.options.name, this.getOuterStack))
     } catch (error) {
       throw updateError('import', this.options, error)
     }
+    if (lifecycleVersion !== this.lifecycleVersion) return
     try {
-      await this._start(plugin)
+      await this._start(plugin, lifecycleVersion)
     } catch (error) {
       throw updateError('apply', this.options, error)
     }
   }
 
-  private async _start(plugin: any) {
+  private async _start(plugin: any, lifecycleVersion = this.lifecycleVersion) {
     let fiber: Fiber | undefined
     try {
+      if (lifecycleVersion !== this.lifecycleVersion) return
       await this._patchContext([])
+      if (lifecycleVersion !== this.lifecycleVersion) return
       this.loader.showLog(this, 'apply')
       fiber = this.fiber = this.ctx.registry.plugin(plugin, this.options.config, this.getOuterStack)
+      // Register before the plugin's first lifecycle checkpoint. Parent
+      // teardown invokes this effect alongside the plugin disposer, allowing
+      // a tree carrier to stop children whose own initializer is still
+      // awaiting its first complete update.
+      this.stopSubtree = fiber.parent.fiber.effect(
+        () => async () => {
+          await this.subtree?.root.stop()
+        },
+        'loader entry subtree',
+      )
       await fiber.await()
     } catch (error) {
       await this._dispose(fiber)
