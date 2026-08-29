@@ -303,7 +303,11 @@ export async function runSoak(options: AgentSoakOptions): Promise<AgentSoakRepor
       memorySampler.stop()
     }
   }
-  if (teardownError !== undefined) throw teardownError
+  if (teardownError !== undefined) {
+    if (teardownError instanceof Error) throw teardownError
+    const detail = typeof teardownError === 'string' ? teardownError : JSON.stringify(teardownError)
+    throw new Error(detail)
+  }
   // Let filesystem callbacks scheduled by the final recursive removal leave
   // the event loop before taking the post-workload resource sample.
   await new Promise<void>(resolve => setImmediate(resolve))

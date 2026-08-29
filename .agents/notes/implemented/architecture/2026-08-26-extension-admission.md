@@ -10,7 +10,7 @@ Profile bundles and local skills had no common declaration for trust, capabiliti
 
 ## Decision
 
-`@deepseek-ai/dsh-extension-security` owns the closed schema, policy parser, deterministic SHA-256 directory digest, path containment check, and external pin comparison. Workspace bundles declare `dsh.bundle.security`; the static config gate and profile loader both require it. Installation-owned bundles must claim `system` trust and use supported `in-process` isolation. Profile-local bundles claim `user` trust and require policy allow-lists plus an exact package digest pin. Declared process isolation is rejected until a real enforcing runtime exists.
+`@deepseek-ai/dsh-extension-security` owns the closed schema, policy parser, deterministic SHA-256 directory digest, path containment check, and external pin comparison. Workspace bundles declare `dsh.bundle.security`; the static config gate and profile loader both require it. Installation-owned bundles must claim `system` trust and use supported `in-process` isolation. Profile-local bundles claim `user` trust and require policy allow-lists plus an exact package digest pin. The profile loader still rejects declared process isolation because it has no profile process provider; the direct Linux host-runner consumer is documented in the [Phase 5 Linux evidence note](2026-08-29-phase5-linux-evidence.md).
 
 Filesystem skills carry the same schema vocabulary with `skill-directory` integrity, `data-only` isolation, only `instructions`, and no host permissions. Bundled skills claim `system` trust and recheck their directory digest before load. Local skills default to `untrusted` and user-only invocation; explicit frontmatter is required to expose them to the model.
 

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-08-26-extension-admission.md
-2026-08-26-extension-admission.md: 6b127c963468398e64d565b4879c8ff58a375a63
-2026-08-26-extension-admission.zh.md: f5ef9a315ef2c71daa05eb3f8b28105f94cbe9f4
+2026-08-26-extension-admission.md: 47a85f842497179ba2bde2a6f4e6bf4abb2201ae
+2026-08-26-extension-admission.zh.md: 5bff139e48b410d7f3a4ea87495648ced40a18ba

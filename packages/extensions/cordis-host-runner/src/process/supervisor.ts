@@ -32,6 +32,8 @@ export interface ProcessSupervisorOptions {
   readonly argv: readonly string[]
   /** Explicit working directory passed to spawn. */
   readonly cwd: string
+  /** Whether non-sensitive ambient variables are inherited before explicit overrides. */
+  readonly inheritEnvironment?: boolean
   /** Explicit non-sensitive environment entries layered after the ambient scrub. */
   readonly env?: Readonly<Record<string, string | undefined>>
   /** Maximum UTF-8 bytes for one newline-delimited frame, including newline. */
@@ -132,15 +134,19 @@ interface ExitFacts {
  * Build the child environment from a scrubbed ambient snapshot and explicit
  * caller entries. Explicit strings are opt-ins; undefined removes a name.
  * @param overrides - explicit environment entries and tombstones.
+ * @param inheritEnvironment - whether to retain non-sensitive ambient entries.
  * @returns a fresh environment object safe to pass to spawn.
  */
 export function scrubbedProcessEnvironment(
   overrides?: Readonly<Record<string, string | undefined>>,
+  inheritEnvironment = true,
 ): Record<string, string> {
   const entries = new Map<string, [string, string]>()
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined || PROCESS_SENSITIVE_ENV_PATTERN.test(key) || key.toUpperCase().startsWith('DSH_')) continue
-    entries.set(environmentLookupKey(key), [key, value])
+  if (inheritEnvironment) {
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value === undefined || PROCESS_SENSITIVE_ENV_PATTERN.test(key) || key.toUpperCase().startsWith('DSH_')) continue
+      entries.set(environmentLookupKey(key), [key, value])
+    }
   }
   for (const [key, value] of Object.entries(overrides ?? {})) {
     if (PROCESS_SENSITIVE_ENV_PATTERN.test(key) || key.toUpperCase().startsWith('DSH_')) {
@@ -298,7 +304,7 @@ export function createProcessSupervisor(options: ProcessSupervisorOptions): Proc
   if (program === undefined) throw new ProcessConfigurationError('argv[0] must be a non-empty executable')
   const limits = { maxFrameBytes: options.maxFrameBytes, maxMessageBytes: options.maxMessageBytes } as const
   const label = executableLabel(program)
-  const environment = scrubbedProcessEnvironment(options.env)
+  const environment = scrubbedProcessEnvironment(options.env, options.inheritEnvironment ?? true)
 
   let child: ChildProcess
   try {

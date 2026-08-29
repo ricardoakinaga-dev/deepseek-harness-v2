@@ -3389,22 +3389,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface EpochHeader {\n    config: LlmCallConfig;\n    adapterDefaults?: LlmCallConfigAdapterDefaults;\n    system?: string;\n    tools?: ToolSchema[];\n}',
   },
   {
-    name: 'ExtensionCapability',
-    declaration: 'export type ExtensionCapability = \'tool\' | \'llm\' | \'fs\' | \'shell\' | \'subprocess\' | \'web\' | \'credentials\' | \'session\' | \'skill\' | \'instructions\';',
-  },
-  {
-    name: 'ExtensionIsolation',
-    declaration: 'export type ExtensionIsolation = \'in-process\' | \'process\' | \'data-only\';',
-  },
-  {
-    name: 'ExtensionPermission',
-    declaration: 'export type ExtensionPermission = \'fs.read\' | \'fs.write\' | \'shell.exec\' | \'process.spawn\' | \'network.connect\' | \'credentials.read\' | \'session.write\';',
-  },
-  {
-    name: 'ExtensionTrust',
-    declaration: 'export type ExtensionTrust = \'system\' | \'user\' | \'untrusted\';',
-  },
-  {
     name: 'FileDiff',
     declaration: 'export interface FileDiff {\n    path: string;\n    oldText: string | null;\n    newText: string;\n}',
   },

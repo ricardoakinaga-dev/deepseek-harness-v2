@@ -237,8 +237,8 @@ describe('workflow control', () => {
     let now = 0
     let leaseNumber = 0
     const firstEngine = testEngine()
-    firstEngine.dispose.mockImplementation(async () => {
-      expect(((await persistence.load()) as WorkflowControlRecord).state).toBe('running')
+    firstEngine.dispose.mockImplementation(() => {
+      expect((persistence.record as WorkflowControlRecord).state).toBe('running')
     })
     const first = controller(persistence, () => now, () => ++leaseNumber, firstEngine).controller
     const second = controller(persistence, () => now, () => ++leaseNumber).controller

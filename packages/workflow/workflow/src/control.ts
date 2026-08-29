@@ -962,10 +962,11 @@ export class WorkflowController {
       'leaseDurationMs',
     )
     const configuredMaxAttempts = attemptLimit(config.maxAttempts ?? DEFAULT_WORKFLOW_MAX_ATTEMPTS)
-    const resumePolicy = config.resumePolicy ?? 'allow'
-    if (resumePolicy !== 'allow' && resumePolicy !== 'refuse') {
+    const resumePolicyValue: unknown = config.resumePolicy ?? 'allow'
+    if (resumePolicyValue !== 'allow' && resumePolicyValue !== 'refuse') {
       throw new WorkflowControlError('workflow resumePolicy must be allow or refuse', 'WORKFLOW_INVALID_ARGUMENT')
     }
+    const resumePolicy = resumePolicyValue
     const now = config.now ?? Date.now
     const createLeaseId = config.createLeaseId ?? (() => WorkflowLeaseId(`lease-${randomUUID()}`))
     this.engine = engine

@@ -52,6 +52,97 @@
       "acceptance_summary": "Create a current Phase 4 gap matrix and evidence gate; implement and test the locally provable OS-process substrate, durable workflow-control seam, backup/data validators, qualification records, and conservative candidate check; preserve explicit UNAVAILABLE or PARTIAL status for credentials, native non-Linux hosts, signing identity, publication, and destructive retention.",
       "evidence_refs": [".agent/plans/phase4-production-candidate.md", ".agent/authority.jsonl#AUTH-P4-001-LOCAL", ".agent/gates/P4-001-verified.json", ".agent/verification.jsonl#VER-P4-001-FINAL-RECONCILE", ".agent/verification.jsonl#VER-P4-001-START-FENCE-VERIFY", ".agent/verification.jsonl#VER-P4-001-FINAL-START-FENCE-RECONCILE", "docs/engineering/phase4/final-audit.md", "artifacts/engineering/phase4/baseline.json", "artifacts/engineering/phase4/readiness.json"],
       "next_action": "Open separately authorized provider, native, isolation-policy, endurance, data-security, and release-attestation lanes; keep this candidate at MVP"
+    },
+    {
+      "id": "P5-001",
+      "title": "Complete the authorized Phase 5 Linux production work and scoped readiness evidence",
+      "stage": "VERIFY",
+      "priority": "critical",
+      "status": "DONE",
+      "origin": "user-program:pasted-text-1.txt",
+      "dependencies": ["P4-001"],
+      "owner": "lead",
+      "acceptance_summary": "Complete the authorized repository-local Linux implementation and evidence harness for hostile extension isolation, cold workflow recovery, endurance, web performance, encrypted archive primitives, and separate Linux/universal readiness; keep partial, deferred, and unavailable lanes below promotion.",
+      "evidence_refs": [".agent/plans/phase5-linux-production-completion.md", ".agent/authority.jsonl#AUTH-P5-001-LOCAL", ".gauntlet/phase5-state.md", "docs/engineering/phase5/final-audit.md", "artifacts/engineering/phase5/readiness.json", ".agent/gates/P5-001-verified.json"],
+      "next_action": "Open a new authority-scoped task before provider, native-platform, signing, publication, deployment, retention, or production-policy work"
+    },
+    {
+      "id": "P5-101",
+      "title": "Assemble the Linux hostile extension isolation path",
+      "stage": "VERIFY",
+      "priority": "critical",
+      "status": "DONE",
+      "origin": "P5-001",
+      "dependencies": ["P5-001"],
+      "owner": "delegated",
+      "acceptance_summary": "Connect manifest admission, Linux process execution, fail-closed filesystem/network/environment/resource policy, bounded IPC, hostile fixtures, descendant cleanup, and diagnostics over the existing extension seam.",
+      "evidence_refs": ["packages/extensions/cordis-host-runner/src/process/extension-isolation.ts", "packages/extensions/cordis-host-runner/tests/assembled-process.spec.ts", "artifacts/engineering/phase5/isolation.json"],
+      "next_action": "Keep CPU and memory enforcement below proof until an enforcing provider is available"
+    },
+    {
+      "id": "P5-102",
+      "title": "Prove cold workflow and session recovery",
+      "stage": "VERIFY",
+      "priority": "critical",
+      "status": "DONE",
+      "origin": "P5-001",
+      "dependencies": ["P5-001"],
+      "owner": "delegated",
+      "acceptance_summary": "Exercise actual worker/control process death and cold restart, validate ownership and durable identity, rehydrate only supported inputs, refuse unsafe or corrupt resumes, and reconnect parent session state without duplicate side effects.",
+      "evidence_refs": ["packages/workflow/workflow/src/recovery.ts", "packages/workflow/workflow/tests/recovery.spec.ts", "artifacts/engineering/phase5/recovery/restart.json"],
+      "next_action": "Open a separate authority-scoped task for distributed or provider-backed recovery"
+    },
+    {
+      "id": "P5-103",
+      "title": "Build the Phase 5 endurance and leak-evidence harness",
+      "stage": "VERIFY",
+      "priority": "high",
+      "status": "DONE",
+      "origin": "P5-001",
+      "dependencies": ["P5-001"],
+      "owner": "delegated",
+      "acceptance_summary": "Provide wall-clock 1h/4h/8h/24h modes, deterministic local workload and fault/restart matrix, periodic resource and latency metrics, slope analysis, replay, orphan detection, and honest NOT_RUN/deferred output.",
+      "evidence_refs": ["scripts/quality/phase5-endurance.ts", "scripts/quality/phase5-endurance.spec.ts", "artifacts/engineering/phase5/endurance.json"],
+      "next_action": "Run an authorized real 1h, 4h, 8h, or 24h target before changing the short-run classification"
+    },
+    {
+      "id": "P5-104",
+      "title": "Add staged backup/restore and opt-in encryption primitives",
+      "stage": "VERIFY",
+      "priority": "high",
+      "status": "DONE",
+      "origin": "P5-001",
+      "dependencies": ["P5-001"],
+      "owner": "delegated",
+      "acceptance_summary": "Extend local data evidence with staged integrity-checked restore and explicit opt-in encryption/key resolution while keeping secrets out of archives and making no approved key-management or retention claim.",
+      "evidence_refs": ["scripts/engineering/phase5-data-security.ts", "scripts/engineering/phase5-data-security.spec.ts", "artifacts/engineering/phase5/data-security.json"],
+      "next_action": "Obtain separate approval for key custody, rotation, revocation, off-host restore, and retention policy"
+    },
+    {
+      "id": "P5-105",
+      "title": "Measure HMR and developer feedback performance",
+      "stage": "VERIFY",
+      "priority": "high",
+      "status": "DONE",
+      "origin": "P5-001",
+      "dependencies": ["P5-001"],
+      "owner": "delegated",
+      "acceptance_summary": "Record repeatable real HMR/web feedback latency, resource samples, startup and failure recovery behavior, and current-checkout evidence without changing the HMR architecture.",
+      "evidence_refs": ["scripts/quality/phase5-web-performance.ts", "scripts/quality/phase5-web-performance.spec.ts", "artifacts/engineering/phase5/web-performance.json"],
+      "next_action": "Run the separately authorized browser, SSE, DOM, and all-package HMR qualification"
+    },
+    {
+      "id": "P5-106",
+      "title": "Publish Linux and universal readiness classification",
+      "stage": "VERIFY",
+      "priority": "critical",
+      "status": "DONE",
+      "origin": "P5-001",
+      "dependencies": ["P5-101", "P5-102", "P5-103", "P5-104", "P5-105"],
+      "owner": "lead",
+      "acceptance_summary": "Validate fresh Phase 5 evidence by target and scope, implement DEFERRED semantics, reject stale/missing/partial/cross-target proof, and expose a read-only readiness CLI surface with bilingual documentation.",
+      "evidence_refs": ["scripts/engineering/phase5-readiness.ts", "scripts/engineering/phase5-readiness.spec.ts", "apps/cli/src/readiness.ts", "artifacts/engineering/phase5/readiness.json", "docs/engineering/phase5/final-audit.md"],
+      "next_action": "Keep both scopes at MVP until the required partial and deferred dimensions have current approved evidence"
     }
   ]
 }

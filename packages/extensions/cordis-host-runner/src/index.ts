@@ -22,6 +22,11 @@ import type {
   DynamicCordisReference, DynamicCordisRun,
 } from './registry.ts'
 import { createSandbox, evaluateHostCode, precheckCode, sandboxValueProtector } from './sandbox.ts'
+import { createUntrustedExtensionProcess } from './process/extension-runner.ts'
+import type { ProcessCall } from './process/supervisor.ts'
+import type { ProcessDiagnostic } from './process/diagnostics.ts'
+import type { ExtensionIsolationDecision } from './process/extension-isolation.ts'
+import type { UntrustedExtensionProcessOptions } from './process/extension-runner.ts'
 import type {
   ApprovalRequestId, CordisDynamicPackageId, CordisDynamicPluginId, CordisDynamicPluginRunId, CordisErrorDetails,
   CordisDynamicRunMode, CordisInspectProviderManifest, CordisInspectQueryResolution,
@@ -40,6 +45,43 @@ export type {
 export { CordisInspectRegistryService } from './inspect-registry.ts'
 export type { HostCordisInspectProviderRegistration } from './inspect-registry.ts'
 export { HOST_BUILTIN_INSPECTION } from './sandbox.ts'
+export {
+  buildLinuxExtensionArgv,
+  decideExtensionIsolation,
+  ExtensionIsolationError,
+  inspectLinuxExtensionIsolationCapabilities,
+} from './process/extension-isolation.ts'
+export type {
+  ExtensionIsolationCapability,
+  ExtensionIsolationDecision,
+  ExtensionIsolationDecisionOptions,
+  ExtensionResourceLimits,
+  LinuxExtensionArgvOptions,
+  LinuxExtensionIsolationCapabilities,
+  LinuxExtensionIsolationProbeOptions,
+} from './process/extension-isolation.ts'
+export { parseExtensionSecurity, parseExtensionSecurityManifest, ExtensionManifestError } from './process/extension-manifest.ts'
+export type {
+  ExtensionCapability,
+  ExtensionIntegrity,
+  ExtensionIntegrityScope,
+  ExtensionIsolation,
+  ExtensionPermission,
+  ExtensionSecurityManifest,
+  ExtensionTrust,
+} from './process/extension-manifest.ts'
+export { createUntrustedExtensionProcess } from './process/extension-runner.ts'
+export type { UntrustedExtensionProcess, UntrustedExtensionProcessOptions } from './process/extension-runner.ts'
+
+/** Result of one assembled, host-owned untrusted extension call. */
+export interface DynamicCordisProcessExtensionResult {
+  /** JSON result returned by the isolated extension. */
+  readonly result: ProcessCall['payload']
+  /** Effective process isolation decision used for the call. */
+  readonly isolation: ExtensionIsolationDecision
+  /** Redacted process and cleanup diagnostics observed after the call. */
+  readonly diagnostic: ProcessDiagnostic
+}
 
 /**
  * Brand a Host-minted Plugin ID.
@@ -148,6 +190,37 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
     this.rootCtx = ctx
     this.resolved = config as ResolvedConfig
     this.inspectRegistry = new CordisInspectRegistryService(ctx)
+  }
+
+  /**
+   * Execute one request through the assembled hostile-extension path.
+   * Dynamic VM packages do not use this method: callers that have an
+   * executable extension provide its security envelope, explicit roots, and
+   * process bounds, and the method performs admission, Linux isolation, JSONL
+   * IPC, result delivery, and terminal cleanup as one operation.
+   *
+   * @param options - executable extension manifest, roots, and process limits.
+   * @param request - bounded JSONL request delivered after the handshake.
+   * @returns the result, effective isolation decision, and redacted cleanup diagnostic.
+   */
+  async executeUntrustedExtension(
+    options: UntrustedExtensionProcessOptions,
+    request: ProcessCall,
+  ): Promise<DynamicCordisProcessExtensionResult> {
+    const extension = createUntrustedExtensionProcess(options)
+    try {
+      await extension.ready
+      const result = await extension.request(request)
+      const outcome = await extension.close('assembled extension call completed')
+      if (outcome.kind !== 'closed') {
+        if ('error' in outcome) throw outcome.error
+        throw new Error('assembled extension call did not close cleanly')
+      }
+      return { result, isolation: extension.isolation, diagnostic: outcome.diagnostic }
+    } catch (error: unknown) {
+      await extension.close('assembled extension call failed')
+      throw error
+    }
   }
 
   /**

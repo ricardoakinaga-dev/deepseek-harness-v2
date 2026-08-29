@@ -19,7 +19,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue, Session, SessionEventMap } from '@deepseek-ai/dsh-session'
 import type {
   WorkflowResult, WorkflowRun, WorkflowStopReason,
-  WorkflowControlRecord, WorkflowControlRegistry, WorkflowControlToken,
+  WorkflowControlRecord, WorkflowControlToken,
 } from '@deepseek-ai/dsh-workflow'
 import {
   WorkflowControlId,
@@ -332,7 +332,7 @@ export function apply(ctx: Context, config: Config): void {
 
       const recordsRun = exec.parent === undefined
       const registry = recordsRun
-        ? ctx.get('workflowControlRegistry') as WorkflowControlRegistry | undefined
+        ? ctx.get('workflowControlRegistry')
         : undefined
       const controlId = registry === undefined
         ? undefined

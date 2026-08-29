@@ -10,7 +10,7 @@ The extension security vocabulary distinguishes `system`, `user`, and `untrusted
 
 ## Decision
 
-`@deepseek-ai/dsh-extension-security` rejects `untrusted` plus `in-process` while parsing the security envelope. Untrusted instruction data may use `data-only`; executable untrusted code must wait for an enforcing process or operating-system provider. The existing `user` in-process path remains available as an explicit cooperative trust decision, and the loader continues to reject `process` until it has an implementation that enforces the declaration.
+`@deepseek-ai/dsh-extension-security` rejects `untrusted` plus `in-process` while parsing the security envelope. Untrusted instruction data may use `data-only`; executable untrusted code must use an enforcing process or operating-system provider. The existing `user` in-process path remains available as an explicit cooperative trust decision, the direct Linux host-runner consumer supplies one process path, and the profile loader continues to reject `process` until a profile provider owns that path; see the [Phase 5 Linux evidence note](2026-08-29-phase5-linux-evidence.md).
 
 ## Alternatives considered
 

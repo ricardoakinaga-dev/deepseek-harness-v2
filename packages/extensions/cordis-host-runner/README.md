@@ -46,11 +46,11 @@ A run request waits for a person, so the round trip has no deadline of its own. 
 
 Service package: default-exports `DynamicCordisRunnerService` (service key `dynamicCordisRunner`), with `./types` carrying the payload shapes the `dynamicCordisRunner` remote namespace and its consumers share. The `define` / `undefine` shapes stay inside the package, because they never cross the wire.
 
-## OS-process substrate
+## OS-process extension consumer
 
-The `@deepseek-ai/dsh-cordis-host-runner/process` subpath provides a real child-process supervisor for a future execution consumer. It uses explicit argv with no shell, scrubs ambient credential-shaped and `DSH_*` environment names, performs a versioned bounded JSON protocol handshake, correlates request ids, supports request cancellation and wall-clock limits, and owns process-tree teardown. Protocol and diagnostic failures are typed and diagnostics retain only a bounded redacted stderr tail.
+The `@deepseek-ai/dsh-cordis-host-runner/process` subpath provides the real child-process supervisor and Linux executable-extension consumer. `DynamicCordisRunnerService.executeUntrustedExtension` assembles the path from a strict security envelope through admission, functional bwrap probing, explicit read-only and writable roots, denied networking, versioned bounded JSONL IPC, a result, and terminal process-tree cleanup. It uses direct argv with no shell, starts the child with explicit environment entries only, supports request cancellation and wall-clock limits, retains bounded redacted diagnostics, and refuses an unconfined fallback.
 
-This substrate is not the dynamic Cordis runner's execution path yet. The current runner remains a cooperative `node:vm` host implementation, and the profile loader still rejects `isolation: process` until a provider maps extension capabilities to a real OS policy such as filesystem, network, and resource restrictions. Therefore this subpath is implementation evidence for the local process boundary, not proof that hostile extensions are isolated in the assembled product.
+The existing model-mounted source path remains a cooperative `node:vm` implementation. The profile loader still rejects `isolation: process` for bundle layers; that loader needs a separate profile provider before arbitrary installed bundles can select this consumer. CPU and memory limits are reported as unavailable and a request that requires either is refused, so the effective diagnostics never describe process isolation alone as a complete sandbox.
 
 ## Model Experience
 

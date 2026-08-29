@@ -92,6 +92,11 @@ switch (invocation.mode) {
     process.exitCode = runVersion(invocation, readVersion())
     break
   }
+  case 'readiness': {
+    const { runReadiness } = await import('./readiness.ts')
+    process.exitCode = runReadiness(invocation)
+    break
+  }
   case 'skill-list': {
     const { runSkillList } = await import('./skill-operations.ts')
     process.exitCode = await runSkillList(invocation)

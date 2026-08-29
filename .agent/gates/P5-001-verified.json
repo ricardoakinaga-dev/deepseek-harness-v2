@@ -1,0 +1,130 @@
+{
+  "record_id": "P5-001-VERIFIED",
+  "timestamp": "2026-08-29T14:31:31-03:00",
+  "gate_id": "VERIFIED",
+  "scope": "Phase 5 authorized repository-local Linux implementation and scoped readiness evidence",
+  "scope_ref": "P5-001",
+  "version": 1,
+  "criteria": [
+    {
+      "id": "P5-BASELINE",
+      "description": "The Phase 5 baseline records current checkout identity, host and toolchain facts, configuration, security probes, command observations, and the stale Phase 4 artifact relationship.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["artifacts/engineering/phase5/baseline.json", "docs/engineering/phase5/baseline.md"],
+      "confidence": "HIGH",
+      "limitations": "The baseline is Linux-local and does not establish provider, native-platform, signing, deployment, or production-policy evidence."
+    },
+    {
+      "id": "P5-ISOLATION",
+      "description": "The assembled host-service path admits an untrusted manifest, runs the hostile fixture through Linux bwrap with explicit roots, scrubbed environment, denied network, private PID namespace, bounded JSONL, timeout, and process-tree cleanup, and refuses unsupported CPU or memory requirements.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["packages/extensions/cordis-host-runner/src/process/extension-isolation.ts", "packages/extensions/cordis-host-runner/tests/assembled-process.spec.ts", "artifacts/engineering/phase5/isolation.json"],
+      "confidence": "HIGH",
+      "limitations": "The evidence remains PARTIAL because this consumer cannot enforce CPU or memory limits; unsupported requirements fail closed."
+    },
+    {
+      "id": "P5-RECOVERY",
+      "description": "A writer process exits, a cold process reopens the durable record, validates ownership and generation, reconstructs a registered step, and completes the recovered operation without serializing a live closure.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["packages/workflow/workflow/src/recovery.ts", "packages/workflow/workflow/tests/recovery.spec.ts", "artifacts/engineering/phase5/recovery/restart.json"],
+      "confidence": "HIGH",
+      "limitations": "The fixture proves a local registered-step recovery path; it does not establish distributed ownership or exactly-once external effects."
+    },
+    {
+      "id": "P5-ENDURANCE",
+      "description": "The endurance harness supports explicit 1h, 4h, 8h, and 24h wall-clock targets, deterministic concurrent local workloads, faults, restarts, sampling, slopes, replay, orphan checks, cleanup, and honest short-run classification.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["scripts/quality/phase5-endurance.ts", "scripts/quality/phase5-endurance.spec.ts", "artifacts/engineering/phase5/endurance.json"],
+      "confidence": "HIGH",
+      "limitations": "The current evidence is a short mechanism run; no long-duration qualification was claimed."
+    },
+    {
+      "id": "P5-DATA",
+      "description": "The local data-security path exercises authenticated encrypted archive writing, validation, tamper and wrong-key refusal, dry-run validation, and non-destructive atomic restore with an explicit in-memory key resolver.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["scripts/engineering/phase5-data-security.ts", "scripts/engineering/phase5-data-security.spec.ts", "artifacts/engineering/phase5/data-security.json"],
+      "confidence": "HIGH",
+      "limitations": "Key custody, rotation, revocation, off-host restore, and retention policy remain outside the local authority."
+    },
+    {
+      "id": "P5-PERF",
+      "description": "The local web-performance path measures a real tsdown watcher startup and repeated file-edit-to-bundle rebuilds with resource observations and current-checkout identity.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["scripts/quality/phase5-web-performance.ts", "scripts/quality/phase5-web-performance.spec.ts", "artifacts/engineering/phase5/web-performance.json"],
+      "confidence": "HIGH",
+      "limitations": "Browser SSE, DOM paint, all-package HMR, and cross-machine performance remain unmeasured."
+    },
+    {
+      "id": "P5-READY",
+      "description": "The readiness checker validates schema and artifact contents, binds references to file hashes, requires the canonical Linux and universal dimension sets, rejects stale or injected promotion evidence, and exposes a read-only CLI projection.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["scripts/engineering/phase5-readiness.ts", "scripts/engineering/phase5-readiness.spec.ts", "apps/cli/src/readiness.ts", "artifacts/engineering/phase5/readiness.json", "docs/engineering/phase5/final-audit.md"],
+      "confidence": "HIGH",
+      "limitations": "The resulting Linux and universal scopes remain MVP because required dimensions are partial or deferred."
+    },
+    {
+      "id": "P5-REG",
+      "description": "Focused tests, host typecheck, evidence producers, readiness validation, translation pairing, Agent Note format, archived-note checks, and document budgets cover the changed local acceptance paths and their limitations.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": [".agents/notes/implemented/architecture/2026-08-29-phase5-linux-evidence.md", "docs/engineering/phase5/final-audit.md"],
+      "confidence": "HIGH",
+      "limitations": "Repository-wide exhaustive tests and external qualifications remain outside this targeted local gate."
+    }
+  ],
+  "evidence": [
+    ".agent/authority.jsonl#AUTH-P5-001-LOCAL",
+    ".agent/plans/phase5-linux-production-completion.md",
+    ".gauntlet/phase5-state.md",
+    ".agent/gates/P5-001-verified.json",
+    "docs/engineering/phase5/baseline.md",
+    "docs/engineering/phase5/final-audit.md",
+    "artifacts/engineering/phase5/baseline.json",
+    "artifacts/engineering/phase5/isolation.json",
+    "artifacts/engineering/phase5/recovery/restart.json",
+    "artifacts/engineering/phase5/endurance.json",
+    "artifacts/engineering/phase5/data-security.json",
+    "artifacts/engineering/phase5/web-performance.json",
+    "artifacts/engineering/phase5/readiness.json"
+  ],
+  "confidence": "HIGH",
+  "gaps": [
+    "enforceable CPU and memory limits for hostile extensions",
+    "process-tree RSS sampling and an owned worker-thread registry",
+    "real 1h, 4h, 8h, and 24h endurance qualification",
+    "credentialed provider traffic and all-package/browser performance",
+    "native Windows and macOS qualification",
+    "approved key custody, rotation, revocation, off-host restore, and retention policy",
+    "release signing, attestation, publication, deployment, and production approval",
+    "missing tail of section 52 leak criteria in the supplied brief"
+  ],
+  "conditions": [
+    "Keep Linux and universal readiness at MVP until each required partial or deferred dimension has current approved evidence.",
+    "Regenerate ignored evidence after any non-ignored source, documentation, or control-plane change.",
+    "Do not infer external authority or production approval from this local gate."
+  ],
+  "authority": {
+    "required": true,
+    "state": "CONFIRMED",
+    "actor": "requesting user",
+    "scope": "Local Phase 5 Linux production implementation and verification",
+    "decision": "Authorize repository-local Linux source changes, tests, documentation, Agent Notes, generated evidence, and non-destructive diagnostics only",
+    "evidence_ref": ".agent/authority.jsonl#AUTH-P5-001-LOCAL",
+    "expires_or_revalidates": "2026-09-29T13:06:23-03:00 or before any external or production action"
+  },
+  "residual_risk": "HIGH",
+  "decision": "PASS",
+  "next_action": "Open separately authorized provider, native-platform, signing, data-policy, publication, deployment, and long-duration qualification lanes before any higher readiness classification",
+  "revalidation_triggers": [
+    "Any non-ignored source, documentation, control-plane, or artifact change",
+    "Any request for provider traffic, native platform execution, external publication, signing, retention policy, or production release"
+  ],
+  "supersedes": "P4-001-VERIFIED"
+}

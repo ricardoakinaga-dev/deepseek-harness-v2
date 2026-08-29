@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-`@deepseek-ai/dsh-extension-security` 在解析 security envelope 时拒绝 `untrusted` 与 `in-process` 的组合。不受信任的 instruction data 可以使用 `data-only`；不受信任的可执行代码必须等到有强制执行的 process 或操作系统 provider。现有的 user in-process 路径仍作为明确的协作式信任决定保留，并且在具有真正强制执行声明的实现前，loader 继续拒绝 `process`。
+`@deepseek-ai/dsh-extension-security` 在解析 security envelope 时拒绝 `untrusted` 与 `in-process` 的组合。不受信任的 instruction data 可以使用 `data-only`；不受信任的可执行代码必须使用强制执行的 process 或 operating-system provider。现有的 user in-process 路径仍作为明确的协作式信任决定保留，direct Linux host-runner consumer 提供一个 process path，而 profile loader 继续拒绝 `process`，直到 profile provider 负责该路径；见 [Phase 5 Linux evidence note](2026-08-29-phase5-linux-evidence.zh.md)。
 
 ## Alternatives considered
 

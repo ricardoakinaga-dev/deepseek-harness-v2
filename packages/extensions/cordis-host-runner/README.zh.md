@@ -48,11 +48,11 @@ vm 沙箱是纵深防御措施，不是操作系统安全边界。它禁用了�
 
 服务包：默认导出 `DynamicCordisRunnerService`（服务键 `dynamicCordisRunner`），`./types` 则承载 `dynamicCordisRunner` remote namespace 与其消费方共享的载荷形状。`define`／`undefine` 的形状留在包内部，因为它们从不跨 wire。
 
-## OS-process substrate
+## OS-process extension consumer
 
-`@deepseek-ai/dsh-cordis-host-runner/process` subpath 为未来的执行 consumer 提供真实 child-process supervisor。它使用不经 shell 解释的显式 argv，清理 ambient 中疑似凭据和 `DSH_*` 的 environment name，执行带版本的有界 JSON protocol handshake，关联 request id，支持 request cancellation 和 wall-clock limit，并负责 process-tree teardown。Protocol 和 diagnostic failure 使用 typed error；diagnostic 只保留有界且已清理的 stderr 尾部。
+`@deepseek-ai/dsh-cordis-host-runner/process` subpath 提供真实 child-process supervisor 与 Linux executable-extension consumer。`DynamicCordisRunnerService.executeUntrustedExtension` 将严格 security envelope、admission、功能性 bwrap probe、明确的只读／可写 root、禁用网络、带版本且有界的 JSONL IPC、result 和 process-tree terminal cleanup 组成一条路径。它使用不经 shell 解释的直接 argv，只向 child 传入显式 environment entry，支持 request cancellation 与 wall-clock limit，保留有界的 redacted diagnostic，并拒绝不受限 fallback。
 
-此 substrate 目前还不是 dynamic Cordis runner 的执行路径。当前 runner 仍是协作式的 `node:vm` host implementation，profile loader 仍会拒绝 `isolation: process`，直到 provider 能把 extension capability 映射到真实 OS policy，例如文件系统、网络和 resource restriction。因此，此 subpath 是本地 process boundary 的实现证据，不是 assembled product 已隔离 hostile extension 的证明。
+现有的 model-mounted source path 仍是协作式的 `node:vm` implementation。profile loader 仍会拒绝 bundle layer 的 `isolation: process`；在任意已安装 bundle 能选择该 consumer 之前，loader 仍需要独立的 profile provider。CPU 与 memory limit 会报告为 unavailable，需要任一限制的请求会被拒绝，因此 effective diagnostic 不会把仅有 process isolation 描述成完整 sandbox。
 
 ## 模型体验
 

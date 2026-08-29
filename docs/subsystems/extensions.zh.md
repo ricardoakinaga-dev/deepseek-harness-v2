@@ -72,6 +72,19 @@ Dynamic Plugin registry and Host-half lifecycle.
 
 ```ts cordis-catalog
 /**
+ * Execute one request through the assembled hostile-extension path.
+ * Dynamic VM packages do not use this method: callers that have an
+ * executable extension provide its security envelope, explicit roots, and
+ * process bounds, and the method performs admission, Linux isolation, JSONL
+ * IPC, result delivery, and terminal cleanup as one operation.
+ *
+ * @param options - executable extension manifest, roots, and process limits.
+ * @param request - bounded JSONL request delivered after the handshake.
+ * @returns the result, effective isolation decision, and redacted cleanup diagnostic.
+ */
+async executeUntrustedExtension( options: UntrustedExtensionProcessOptions, request: ProcessCall, ): Promise<DynamicCordisProcessExtensionResult>
+
+/**
  * Define a new Plugin's first Package or append a Package to an existing Plugin.
  * @param request - Session ownership, Plugin selection, metadata, and source code.
  * @returns Host-minted Plugin and Package identities with declared-half metadata.

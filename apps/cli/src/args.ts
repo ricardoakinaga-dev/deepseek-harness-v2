@@ -120,6 +120,17 @@ interface VersionInvocation {
   json: boolean
 }
 
+/** Inspect the boot-free, target-scoped Phase 5 readiness record. */
+interface ReadinessInvocation {
+  mode: 'readiness'
+  /** Emit the validated summaries as JSON. */
+  json: boolean
+  /** Scope to render; both is the default. */
+  scope: 'linux' | 'universal' | 'both'
+  /** Optional repository-relative readiness artifact. */
+  artifact?: string
+}
+
 /** Read-only local skill catalog operation. */
 interface SkillListInvocation {
   mode: 'skill-list'
@@ -429,7 +440,7 @@ interface AgentRemoveInvocation {
 /** The resolved `dsh` invocation. Help, version, and errors exit inside {@link parseDshArgs}. */
 export type DshInvocation = ProfileInvocation | DumpConfigInvocation | PluginInvocation | PluginListInvocation
   | PluginInspectInvocation | PluginValidateInvocation | PluginUnsupportedInvocation | DoctorInvocation
-  | StatusInvocation | VersionInvocation | ProfileListInvocation | ProfileInspectInvocation
+  | StatusInvocation | VersionInvocation | ReadinessInvocation | ProfileListInvocation | ProfileInspectInvocation
   | SkillListInvocation | SkillInspectInvocation | SkillValidateInvocation | SkillCreateInvocation
   | SkillUnsupportedInvocation
   | SessionListInvocation | SessionInspectInvocation | SessionDeleteInvocation | SessionExportInvocation
@@ -466,6 +477,7 @@ Examples:
   dsh doctor                                 check the local runtime without booting a profile
   dsh status --json                           inspect the local runtime without booting a profile
   dsh version --json                          print the installed CLI version as JSON
+  dsh readiness --json                        inspect Linux and universal readiness evidence
   dsh profile list                            discover local profiles without booting
   dsh profile inspect web                     diagnose one profile without booting
   dsh skill list --json                       list local skills without a model request
@@ -662,6 +674,26 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
     .action((options: { json?: boolean }) => {
       rejectParentOptions('version')
       resolved = { mode: 'version', json: options.json === true }
+    })
+
+  program.command('readiness')
+    .description('inspect the target-scoped Phase 5 readiness record without booting a profile')
+    .option('--json', 'print a stable machine-readable report')
+    .option('--scope <scope>', 'render linux, universal, or both', 'both')
+    .option('--artifact <path>', 'read a repository-relative readiness artifact')
+    .action((options: { json?: boolean; scope?: string; artifact?: string }) => {
+      rejectParentOptions('readiness')
+      const scope = options.scope ?? 'both'
+      if (scope !== 'linux' && scope !== 'universal' && scope !== 'both') {
+        program.error(`error: readiness --scope must be linux, universal, or both, got ${JSON.stringify(scope)}`)
+      }
+      if (options.artifact === '') program.error('error: readiness --artifact needs a path')
+      resolved = {
+        mode: 'readiness',
+        json: options.json === true,
+        scope,
+        ...(options.artifact === undefined ? {} : { artifact: options.artifact }),
+      }
     })
 
   const skillCommand = program.command('skill').description('inspect local skills or create a local scaffold without remote installation')
@@ -1055,7 +1087,7 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
         ...(options.session === undefined ? {} : { session: options.session }),
         ...(options.reason === undefined ? {} : { reason: options.reason }),
         json: options.json === true,
-      } as DshInvocation
+      }
     })
   }
   workflowCommand

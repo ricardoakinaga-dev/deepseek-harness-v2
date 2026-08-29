@@ -34,6 +34,28 @@ export {
   isWorkflowControlError,
   requestWorkflowCancellation,
 } from './control.ts'
+export {
+  WORKFLOW_RECOVERY_CHECKPOINT_VERSION,
+  WORKFLOW_RECOVERY_KIND,
+  WORKFLOW_RECOVERY_SETTLEMENT_VERSION,
+  WORKFLOW_RECOVERY_VERSION,
+  WorkflowRecovery,
+  WorkflowRecoveryError,
+  WorkflowRecoveryStepRegistry,
+  WorkflowRecoverySession,
+  WorkflowCapabilityRef,
+  WorkflowParentRef,
+  WorkflowProviderRef,
+  WorkflowSessionRef,
+  createWorkflowRecoveryCheckpoint,
+  createWorkflowRecoveryEnvelope,
+  createWorkflowRecoveryOperation,
+  createWorkflowRecoverySettlement,
+  decodeWorkflowRecoveryEnvelope,
+  decodeWorkflowRecoveryRecord,
+  isWorkflowRecoveryError,
+  serializeWorkflowRecoveryEnvelope,
+} from './recovery.ts'
 export type {
   WorkflowAgentEndInfo,
   WorkflowAgentInfo,
@@ -64,6 +86,32 @@ export type {
   WorkflowSettleSideEffect,
   WorkflowSideEffectRecord,
 } from './control.ts'
+export type {
+  WorkflowRecoveryCheckpoint,
+  WorkflowRecoveryCheckpointInput,
+  WorkflowRecoveryDuplicate,
+  WorkflowRecoveryEnvelope,
+  WorkflowRecoveryEnvelopeInput,
+  WorkflowRecoveryErrorCode,
+  WorkflowRecoveryExecutionResult,
+  WorkflowRecoveryIdentity,
+  WorkflowRecoveryInspection,
+  WorkflowRecoveryOperation,
+  WorkflowRecoveryOperationInput,
+  WorkflowRecoveryOperationSettlement,
+  WorkflowRecoveryOptions,
+  WorkflowRecoveryRecord,
+  WorkflowRecoveryRefusal,
+  WorkflowRecoveryReattachResult,
+  WorkflowRecoveryReferenceResolver,
+  WorkflowRecoverySettlement,
+  WorkflowRecoverySettlementInput,
+  WorkflowRecoverySettlementState,
+  WorkflowRecoveryStepContext,
+  WorkflowRecoveryStepDefinition,
+  WorkflowRecoveryStepOutcome,
+  WorkflowRecoveryState,
+} from './recovery.ts'
 export type { WorkflowRun, WorkflowStartRequest } from './runtime-types.ts'
 
 declare module '@deepseek-ai/cordis' {

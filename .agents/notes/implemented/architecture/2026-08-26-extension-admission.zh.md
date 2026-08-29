@@ -10,7 +10,7 @@ Profile bundle 和本地 skill 没有共同的信任、能力、完整性、隔�
 
 ## Decision
 
-`@deepseek-ai/dsh-extension-security` 负责封闭 schema、策略解析器、确定性的 SHA-256 目录摘要、路径包含检查和外部 pin 比较。Workspace bundle 声明 `dsh.bundle.security`；静态 config gate 和 profile loader 都必须要求它。安装所有者的 bundle 必须声明 `system` 信任并使用受支持的 `in-process` 隔离。Profile-local bundle 声明 `user` 信任，并要求策略 allow-list 与精确的包摘要 pin。在真正的执行运行时存在前，声明 process 隔离会被拒绝。
+`@deepseek-ai/dsh-extension-security` 负责封闭 schema、策略解析器、确定性的 SHA-256 目录摘要、路径包含检查和外部 pin 比较。Workspace bundle 声明 `dsh.bundle.security`；静态 config gate 和 profile loader 都必须要求它。安装所有者的 bundle 必须声明 `system` 信任并使用受支持的 `in-process` 隔离。Profile-local bundle 声明 `user` 信任，并要求策略 allow-list 与精确的包摘要 pin。Profile loader 仍拒绝声明的 process 隔离，因为它没有 profile process provider；direct Linux host-runner consumer 记录在[Phase 5 Linux evidence note](2026-08-29-phase5-linux-evidence.zh.md)中。
 
 文件系统 skill 使用相同的 schema 词汇，并声明 `skill-directory` 完整性、`data-only` 隔离、仅有 `instructions` 能力和无宿主权限。Bundled skill 声明 `system` 信任，并在加载前再次校验目录摘要。本地 skill 默认是不可信且仅供用户调用；必须显式设置 frontmatter 才能向模型暴露。
 
