@@ -12,7 +12,7 @@ Three parameters: `meta` (required identity data: `name`, `description`, and opt
 
 Collection is synchronous (like [`dsh-tool-subagent`](../../subagent/tool-subagent/README.md)): `execute` starts a run and awaits `run.result` inside a `try/finally` that always disposes the run, so the script and its children reach quiescence on every path. `exec.signal` is bridged to `run.cancel()` (including the already-aborted-before-start case). A non-`completed` stop reason maps to an `isError` result reporting the reason—never partial output as success; a parse/meta failure thrown synchronously by `start()` becomes an `isError` the model can correct from. Completion returns canonical `{ runId, agentsStarted, result }`; the Native renderer preserves the meta name, agent count, and JSON value, truncating only that projection at `maxResultChars`.
 
-For a root transport execution (`exec.parent` absent), the tool also projects the run into the calling Agent's Session: run-start after `start()` returns, matching member starts and endings filtered by `run.id`, then run-end only after `run.result` is available and `dispose()` has reached quiescence. Nested transport calls execute normally but write no workflow record. The first failed Session append disables later recording for that run, emits one warning, and leaves either no record or a legal continuous prefix without changing the tool result or cleanup.
+For a root transport execution (`exec.parent` absent), the tool also projects the run into the calling Agent's Session: run-start after `start()` returns, matching member starts and endings filtered by `run.id`, then run-end only after `run.result` is available and `dispose()` has reached quiescence. When `ctx.workflowControlRegistry` is present, the root call additionally opens a stable control record keyed by the parent session and tool call, passes its host-assigned run id to the engine, renews the owner lease, observes durable cancellation, and settles the record after cleanup. An interrupted record, including an active record whose lease expires during admission, is rejected before engine start because this consumer cannot reconstruct the script and worker state for cold replay. Nested transport calls execute normally but write no workflow record or control record. The first failed Session append disables later recording for that run, emits one warning, and leaves either no record or a legal continuous prefix without changing the tool result or cleanup.
 
 The browser-safe `@deepseek-ai/dsh-tool-workflow/types` subpath owns these four log-only event payloads and their `SessionEventMap` declaration. The package invariant rejects duplicate starts, unpaired members, terminal events with open members, and updates after run-end on both cold load and live append while accepting missing terminal suffixes.
 
@@ -26,6 +26,9 @@ Decided up front (per the [render-intent Agent Note](../../../.agents/notes/impl
 |---|---|---|
 | `toolName` | `workflow` | The model-facing tool name to register. |
 | `maxResultChars` | `50000` | Rendered-result ceiling; longer JSON is truncated with a notice. |
+| `leaseDurationMs` | `30000` | Durable owner lease duration for root calls. |
+| `heartbeatIntervalMs` | `10000` | Durable owner heartbeat interval; it must be less than `leaseDurationMs`. |
+| `maxAttempts` | `3` | Maximum admitted durable control attempts for one call. |
 
 ## Model Experience
 
@@ -82,4 +85,4 @@ Append-only; newly visible content follows the reusable request prefix and does 
 - **The parent turn blocks until the whole workflow settles** — there is no background start/poll API, and cancellation discards partial output as an error.
 - **`args` must be an object and Native result text is bounded** — callers wrap top-level arrays/scalars in a field; the canonical workflow result remains complete, while JSON beyond `maxResultChars` is truncated in the model-facing projection rather than stored behind a retrieval handle.
 - **Workflow policy is fixed per tool registration** — provider selection, caps, and tool name are deployment config, not model-call arguments.
-- **Durable records are top-level and observational** — nested Code Mode dispatches are not recorded, and a recording failure intentionally degrades to an incomplete prefix rather than changing execution.
+- **Durable records are top-level and local** — nested Code Mode dispatches are not recorded, and a recording failure intentionally degrades to an incomplete prefix rather than changing execution. The file provider and session projection support live lease/cancellation observation, but the tool does not serialize script state, rehydrate a parent Agent, or resume after host restart.

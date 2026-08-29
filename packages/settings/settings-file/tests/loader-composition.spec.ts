@@ -6,7 +6,7 @@
  * the documented optional-inject fallback.
  */
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile as fsWriteFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -30,6 +30,10 @@ const ThemeSchema: z<ThemeConfig> = z.object({
 
 let root: string | undefined
 let context: Context | undefined
+
+function writeFile(path: string, text: string): Promise<void> {
+  return fsWriteFile(path, text, { mode: 0o600 })
+}
 
 afterEach(async () => {
   await context?.fiber.dispose()

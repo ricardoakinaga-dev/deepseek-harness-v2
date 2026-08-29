@@ -1,0 +1,92 @@
+{
+  "record_id": "P4-001-VERIFIED",
+  "timestamp": "2026-08-29T10:21:43-03:00",
+  "gate_id": "VERIFIED",
+  "scope": "Phase 4 local production-candidate foundations and evidence gate",
+  "scope_ref": "P4-001",
+  "version": 1,
+  "criteria": [
+    {
+      "id": "P4-BASELINE",
+      "description": "The Phase 4 baseline and readiness companion validate against the final commit, non-ignored worktree identity, host, toolchain, configuration, and evidence files.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["artifacts/engineering/phase4/baseline.json", "artifacts/engineering/phase4/readiness.json", "docs/engineering/phase4/final-audit.md"],
+      "confidence": "HIGH",
+      "limitations": "The checker validates local integrity and freshness; it does not establish evidence authenticity or external qualification."
+    },
+    {
+      "id": "P4-LOCAL-BOUNDARIES",
+      "description": "The locally authorized process, workflow-control, data-evidence, qualification-validation, and candidate-check paths have focused negative and integration coverage (including zero-byte proof rejection), with lease-expiry and engine-start cleanup fencing plus consumer cancellation recovery covered by the final focused matrix; the source/artifact/docs gates pass.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["artifacts/engineering/phase4/evidence/process-supervisor.log", "artifacts/engineering/phase4/evidence/workflow-control.log", "artifacts/engineering/phase4/evidence/backup-restore.log", "artifacts/engineering/phase4/evidence/candidate-check.log", "packages/extensions/cordis-host-runner/src/process", "packages/workflow/workflow/src/control.ts"],
+      "confidence": "HIGH",
+      "limitations": "The process substrate is not an OS sandbox and the workflow controller is not a distributed durable provider."
+    },
+    {
+      "id": "P4-LIMITS",
+      "description": "Provider, non-Linux native, hostile-process policy, endurance, signing, attestation, encrypted backup, off-host restore, publication, and destructive-retention limits remain explicit.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": [".agent/authority.jsonl#AUTH-P4-001-LOCAL", "docs/engineering/phase4/00-gap-matrix.md", "docs/engineering/phase4/final-audit.md"],
+      "confidence": "HIGH",
+      "limitations": "The missing lanes require explicit external authority or capacity and are not represented as simulated success."
+    },
+    {
+      "id": "P4-REG",
+      "description": "The final workflow-consumer correction is covered by the focused 67-test matrix, full build, targeted typechecks, hygiene, documentation, diff checks, qualification validation, and a fresh valid candidate pair; earlier coverage, security, static, artifact, snapshot, e2e, duplication, and quality results remain recorded with their actual outcomes.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["docs/engineering/phase4/final-audit.md", "artifacts/engineering/performance/latest.json"],
+      "confidence": "HIGH",
+      "limitations": "Default concurrent snapshot replay had two timeout failures; the constrained serial replay passed and the audit records both results."
+    }
+  ],
+  "evidence": [
+    ".agent/authority.jsonl#AUTH-P4-001-LOCAL",
+    ".agent/plans/phase4-production-candidate.md",
+    "docs/engineering/phase4/00-gap-matrix.md",
+    "docs/engineering/phase4/final-audit.md",
+    "artifacts/engineering/phase4/baseline.json",
+    "artifacts/engineering/phase4/readiness.json",
+    "artifacts/engineering/phase4/qualifications/deepseek.json",
+    "artifacts/engineering/phase4/qualifications/linux-x64.json",
+    "artifacts/engineering/phase4/qualifications/windows-x64.json",
+    "artifacts/engineering/phase4/qualifications/macos-arm64.json",
+    "artifacts/engineering/phase4/qualifications/macos-x64.json"
+  ],
+  "confidence": "HIGH",
+  "gaps": [
+    "OS-level hostile-code isolation and native adversarial evidence",
+    "real DeepSeek provider qualification",
+    "native Windows and macOS qualification",
+    "durable multi-host workflow/session provider",
+    "4h, 8h, and 24h endurance and crash recovery",
+    "complete memory and performance baselines",
+    "encrypted backup, keystore, off-host restore, and retention policy",
+    "release signing, attestation, and publication evidence"
+  ],
+  "conditions": [
+    "Keep the Phase 4 classification at MVP",
+    "Regenerate evidence after any non-ignored source, documentation, control-plane, or artifact change",
+    "Do not infer external authority from this local gate"
+  ],
+  "authority": {
+    "required": true,
+    "state": "CONFIRMED",
+    "actor": "requesting user",
+    "scope": "Local Phase 4 production-candidate implementation and verification",
+    "decision": "Authorize repository-local source changes, tests, documentation, Agent Notes, generated evidence, and non-destructive diagnostics only",
+    "evidence_ref": ".agent/authority.jsonl#AUTH-P4-001-LOCAL",
+    "expires_or_revalidates": "2026-09-28T12:07:00-03:00 or before any external or production action"
+  },
+  "residual_risk": "HIGH",
+  "decision": "PASS",
+  "next_action": "Open separately authorized provider, native, isolation-policy, endurance, data-security, and release-attestation lanes before any higher readiness classification",
+  "revalidation_triggers": [
+    "Any non-ignored source, documentation, control-plane, or artifact change",
+    "Any request for provider traffic, native platform execution, external publication, signing, retention policy, or production release"
+  ],
+  "supersedes": "SAT-002-VERIFIED"
+}

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/extensions/cordis-host-runner/README.md
-README.md: 120c5f39ce48cee2d969729c7c6aac52ed96a90f
-README.zh.md: d07d7abff86114224ee8162485c362800229b86f
+README.md: 525bb004ffcb615dc54c694c1d92ac9f6fa02057
+README.zh.md: 3dadbcb2e5de94b06e55c1e84ad6e756c6f40328

@@ -113,6 +113,11 @@ export async function watchClientPlugins(
   const bundles = await build({
     cwd: root,
     workspace: [...pluginDirs],
+    // Node 22.19 exposes native TypeScript, but its synchronous loader-hook
+    // path returns an invalid result through import-without-cache. The
+    // repository supports Node 22, so keep tsdown on its tsx config loader
+    // until the native loader bug is unavailable on the supported range.
+    configLoader: 'tsx',
     watch: true,
     hooks: {
       'build:done': ({ options }) => {

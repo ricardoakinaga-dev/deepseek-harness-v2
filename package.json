@@ -152,6 +152,8 @@
     "quality:agent-loop-soak": "tsx scripts/quality/agent-loop-soak.ts",
     "quality:web-assets": "tsx scripts/quality/web-asset-budget.ts",
     "production-boundary:check": "tsx scripts/engineering/production-boundary-check.ts",
+    "production-candidate:check": "tsx scripts/engineering/phase4-production-candidate-check.ts",
+    "production-candidate:package-smoke": "tsx scripts/engineering/package-artifact-smoke.ts",
     "knowledge:notes": "tsx scripts/knowledge/agent-note-query.ts",
     "state-of-the-art:check": "tsx scripts/engineering/state-of-the-art-check.ts",
     "dsh": "node --import tsx/esm apps/cli/src/bin.ts",

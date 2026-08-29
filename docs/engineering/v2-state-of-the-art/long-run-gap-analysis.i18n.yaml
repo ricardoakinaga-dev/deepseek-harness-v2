@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/engineering/v2-state-of-the-art/long-run-gap-analysis.md
-long-run-gap-analysis.md: 15e98e4c5fe31b30757179054fbfe517eb3110f5
-long-run-gap-analysis.zh.md: 35a6865a7138aa18a34e16fb61ca069d76e91d99
+long-run-gap-analysis.md: f55d7d35d83abe172b5c7ff2e1bb47f974b7208e
+long-run-gap-analysis.zh.md: e10c76e406826f3b54bc56f39f46b5645c6c3e14

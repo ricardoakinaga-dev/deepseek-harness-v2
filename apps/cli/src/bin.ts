@@ -238,6 +238,16 @@ switch (invocation.mode) {
     process.exitCode = await runWorkflowValidate(invocation)
     break
   }
+  case 'workflow-status': {
+    const { runWorkflowStatus } = await import('./operational.ts')
+    process.exitCode = await runWorkflowStatus(invocation)
+    break
+  }
+  case 'workflow-cancel': {
+    const { runWorkflowCancel } = await import('./operational.ts')
+    process.exitCode = await runWorkflowCancel(invocation)
+    break
+  }
   case 'workflow-run': {
     const { runWorkflowRun } = await import('./operational.ts')
     process.exitCode = runWorkflowRun(invocation)

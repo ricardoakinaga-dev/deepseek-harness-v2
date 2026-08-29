@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { chmod, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, utimes, writeFile as fsWriteFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { settingsNamespace } from '@deepseek-ai/dsh-settings'
@@ -15,6 +15,10 @@ const AlphaSchema: z<{ value: number }> = z.object({ value: z.number().default(0
 const BetaSchema: z<{ value: number }> = z.object({ value: z.number().default(0) })
 
 const cleanups: Array<() => Promise<void>> = []
+
+function writeFile(path: string, text: string): Promise<void> {
+  return fsWriteFile(path, text, { mode: 0o600 })
+}
 
 afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()!()

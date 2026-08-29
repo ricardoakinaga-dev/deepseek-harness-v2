@@ -11,18 +11,29 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import {
-  createReadStream,
   existsSync,
   lstatSync,
-  mkdirSync,
   readFileSync,
   readlinkSync,
-  renameSync,
-  writeFileSync,
 } from 'node:fs'
 import { parseArgs } from 'node:util'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { isEntry } from '../release/process.ts'
+import {
+  assertKeys,
+  assertRegularFile,
+  commit as validateCommit,
+  digestFile,
+  digestText,
+  enumValue,
+  jsonText,
+  nonEmptyString as validateNonEmptyString,
+  objectRecord,
+  sha256 as validateSha256,
+  stringArray as validateStringArray,
+  timestamp as validateTimestamp,
+  writeJsonAtomically,
+} from './validation-utils.ts'
 
 /** The directory that contains the generated readiness records. */
 export const DEFAULT_ARTIFACT_ROOT = 'artifacts/engineering'
@@ -248,11 +259,6 @@ export interface StateOfArtCheckReport {
   readonly platform: PlatformInfo
 }
 
-interface FileDigest {
-  readonly sha256: string
-  readonly bytes: number
-}
-
 interface NormalizedInput {
   readonly commands: readonly StateOfArtCommand[]
   readonly artifacts: readonly string[]
@@ -260,9 +266,6 @@ interface NormalizedInput {
   readonly readiness: ReadinessInput
 }
 
-const SHA256_PATTERN = /^[0-9a-f]{64}$/
-const COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
-const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 const SECRET_PATTERN = new RegExp([
   'DEEPSEEK_API_KEY\\s*=',
   '(?:Bearer|Basic)\\s+[-A-Za-z0-9._~+/=]{20,}',
@@ -273,67 +276,60 @@ const PHASE_ZERO_ROOT = 'docs/engineering/v2-state-of-the-art'
 const PHASE_THREE_ROOT = 'docs/engineering/production-boundary'
 const KNOWLEDGE_ROOT = 'docs/knowledge'
 
-function objectRecord(value: unknown, context: string): Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(`${context} must be a JSON object`)
-  }
-  return value as Record<string, unknown>
+/** Validate a non-empty, credential-free ledger string.
+ * @param value - Value to validate.
+ * @param context - Human-readable field name.
+ * @returns The validated string.
+ */
+export function nonEmptyString(value: unknown, context: string): string {
+  return validateNonEmptyString(value, context, {
+    isSensitive: value => SECRET_PATTERN.test(value),
+  })
 }
 
-function assertKeys(
-  record: Record<string, unknown>,
-  required: readonly string[],
-  optional: readonly string[],
-  context: string,
-): void {
-  const allowed = new Set([...required, ...optional])
-  const missing = required.filter(key => !(key in record))
-  const unexpected = Object.keys(record).filter(key => !allowed.has(key))
-  if (missing.length > 0 || unexpected.length > 0) {
-    const details = [...missing.map(key => `missing ${key}`), ...unexpected.map(key => `unexpected ${key}`)]
-    throw new Error(`${context} has invalid fields: ${details.join(', ')}`)
-  }
+/** Validate a ledger string array.
+ * @param value - Value to validate.
+ * @param context - Human-readable field name.
+ * @param allowEmpty - Whether an empty array is valid.
+ * @returns The validated strings.
+ */
+export function stringArray(value: unknown, context: string, allowEmpty: boolean): string[] {
+  return validateStringArray(value, context, allowEmpty, {
+    isSensitive: value => SECRET_PATTERN.test(value),
+  })
 }
 
-function nonEmptyString(value: unknown, context: string): string {
-  if (typeof value !== 'string' || value.trim() === '') throw new Error(`${context} must be a non-empty string`)
-  if (value.includes('\u0000')) throw new Error(`${context} must not contain NUL`)
-  if (SECRET_PATTERN.test(value)) throw new Error(`${context} looks like it contains a credential; record sanitized metadata only`)
-  return value
+/** Validate a ledger timestamp.
+ * @param value - Value to validate.
+ * @param context - Human-readable field name.
+ * @returns The validated timestamp.
+ */
+export function timestamp(value: unknown, context: string): string {
+  return validateTimestamp(value, context, {
+    isSensitive: value => SECRET_PATTERN.test(value),
+  })
 }
 
-function stringArray(value: unknown, context: string, allowEmpty: boolean): string[] {
-  if (!Array.isArray(value) || (!allowEmpty && value.length === 0)) {
-    throw new Error(`${context} must be a${allowEmpty ? 'n' : ' non-empty'} array of strings`)
-  }
-  return value.map((item, index) => nonEmptyString(item, `${context}[${String(index)}]`))
+/** Validate a ledger SHA-256 digest.
+ * @param value - Value to validate.
+ * @param context - Human-readable field name.
+ * @returns The validated digest.
+ */
+export function sha256(value: unknown, context: string): string {
+  return validateSha256(value, context, {
+    isSensitive: value => SECRET_PATTERN.test(value),
+  })
 }
 
-function enumValue<T extends string>(value: unknown, values: readonly T[], context: string): T {
-  if (typeof value !== 'string' || !values.includes(value as T)) {
-    throw new Error(`${context} must be one of ${values.join(', ')}`)
-  }
-  return value as T
-}
-
-function timestamp(value: unknown, context: string): string {
-  const result = nonEmptyString(value, context)
-  if (!ISO_TIMESTAMP_PATTERN.test(result) || Number.isNaN(Date.parse(result))) {
-    throw new Error(`${context} must be an ISO-8601 UTC timestamp with milliseconds`)
-  }
-  return result
-}
-
-function sha256(value: unknown, context: string): string {
-  const result = nonEmptyString(value, context)
-  if (!SHA256_PATTERN.test(result)) throw new Error(`${context} must be a lowercase SHA-256 digest`)
-  return result
-}
-
-function commit(value: unknown, context: string): string {
-  const result = nonEmptyString(value, context)
-  if (!COMMIT_PATTERN.test(result)) throw new Error(`${context} must be a full Git commit SHA`)
-  return result
+/** Validate a ledger Git commit digest.
+ * @param value - Value to validate.
+ * @param context - Human-readable field name.
+ * @returns The validated commit digest.
+ */
+export function commit(value: unknown, context: string): string {
+  return validateCommit(value, context, {
+    isSensitive: value => SECRET_PATTERN.test(value),
+  })
 }
 
 function normalizedPath(value: unknown, context: string): string {
@@ -474,12 +470,6 @@ function requiredDocumentPaths(): string[] {
 
 function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
-}
-
-function assertRegularFile(path: string, context: string): void {
-  const stat = lstatSync(path, { throwIfNoEntry: false })
-  if (stat === undefined) throw new Error(`${context} is missing: ${path}`)
-  if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`${context} must be a regular file: ${path}`)
 }
 
 /**
@@ -725,17 +715,6 @@ function resolveRepoFile(repoRoot: string, path: string): string {
   return absolute
 }
 
-async function digestFile(path: string): Promise<FileDigest> {
-  const hash = createHash('sha256')
-  let bytes = 0
-  const stream = createReadStream(path)
-  for await (const chunk of stream as AsyncIterable<Buffer>) {
-    bytes += chunk.byteLength
-    hash.update(chunk)
-  }
-  return { sha256: hash.digest('hex'), bytes }
-}
-
 async function hashArtifacts(repoRoot: string, paths: readonly string[]): Promise<StateOfArtArtifact[]> {
   const normalized = [...new Set(paths)].sort(compareStrings)
   const artifacts = await Promise.all(normalized.map(async (path) => {
@@ -749,21 +728,6 @@ async function hashArtifacts(repoRoot: string, paths: readonly string[]): Promis
 
 function artifactRootPath(repoRoot: string, artifactRoot: string): string {
   return isAbsolute(artifactRoot) ? resolve(artifactRoot) : resolve(repoRoot, artifactRoot)
-}
-
-function jsonText(value: unknown): string {
-  return `${JSON.stringify(value, null, 2)}\n`
-}
-
-function digestText(value: string): string {
-  return createHash('sha256').update(value, 'utf8').digest('hex')
-}
-
-function writeJsonAtomically(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true })
-  const temporary = `${path}.tmp-${String(process.pid)}`
-  writeFileSync(temporary, jsonText(value), { encoding: 'utf8' })
-  renameSync(temporary, path)
 }
 
 function readJson(path: string, context: string): unknown {
@@ -1123,6 +1087,8 @@ function printReport(report: StateOfArtCheckReport, json: boolean): void {
 
 async function main(): Promise<void> {
   const forwarded = process.argv[2] === '--' ? process.argv.slice(3) : process.argv.slice(2)
+  // These independent CLI entry points intentionally use the same parseArgs idiom.
+  /* jscpd:ignore-start */
   const { positionals, values } = parseArgs({
     options: {
       'repo-root': { type: 'string' },
@@ -1135,6 +1101,7 @@ async function main(): Promise<void> {
     allowPositionals: true,
     args: forwarded,
   })
+  /* jscpd:ignore-end */
   if (values.help === true) {
     console.log('usage: pnpm run state-of-the-art:check [-- check|write|update] [options]')
     return

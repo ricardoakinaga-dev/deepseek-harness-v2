@@ -32,13 +32,26 @@
       "title": "Complete the Phase 3 production-boundary foundation and local acceptance slices",
       "stage": "BUILD",
       "priority": "critical",
-      "status": "IN_PROGRESS",
+      "status": "DONE",
       "origin": "user-program:pasted-text-1.txt",
       "dependencies": ["SAT-001"],
       "owner": "lead",
       "acceptance_summary": "Create the six-workstream Phase 3 baseline and paired references, bind the program to current evidence, implement locally provable safety/lifecycle/release slices, and preserve explicit unavailable provider, native, signing, publication, retention, and production limits.",
-      "evidence_refs": [".agent/plans/phase3-production-boundary.md", ".agent/authority.jsonl#AUTH-SAT-002-LOCAL", "scripts/engineering/production-boundary-check.ts"],
-      "next_action": "Generate a current baseline after the non-ignored worktree stabilizes, then run independent criticism and implement the highest-risk local slice"
+      "evidence_refs": [".agent/plans/phase3-production-boundary.md", ".agent/authority.jsonl#AUTH-SAT-002-LOCAL", ".agent/verification.jsonl#VER-SAT-002-FINAL", ".agent/gates/SAT-002-verified.json", "artifacts/engineering/production-boundary/baseline.json", "scripts/engineering/production-boundary-check.ts"],
+      "next_action": "Continue through the new Phase 4 task for OS isolation, durable live control, and external qualification lanes"
+    },
+    {
+      "id": "P4-001",
+      "title": "Advance the Phase 4 production candidate through local boundaries and fresh evidence",
+      "stage": "BUILD",
+      "priority": "critical",
+      "status": "DONE",
+      "origin": "user-program:pasted-text-1.txt",
+      "dependencies": ["SAT-002"],
+      "owner": "lead",
+      "acceptance_summary": "Create a current Phase 4 gap matrix and evidence gate; implement and test the locally provable OS-process substrate, durable workflow-control seam, backup/data validators, qualification records, and conservative candidate check; preserve explicit UNAVAILABLE or PARTIAL status for credentials, native non-Linux hosts, signing identity, publication, and destructive retention.",
+      "evidence_refs": [".agent/plans/phase4-production-candidate.md", ".agent/authority.jsonl#AUTH-P4-001-LOCAL", ".agent/gates/P4-001-verified.json", ".agent/verification.jsonl#VER-P4-001-FINAL-RECONCILE", ".agent/verification.jsonl#VER-P4-001-START-FENCE-VERIFY", ".agent/verification.jsonl#VER-P4-001-FINAL-START-FENCE-RECONCILE", "docs/engineering/phase4/final-audit.md", "artifacts/engineering/phase4/baseline.json", "artifacts/engineering/phase4/readiness.json"],
+      "next_action": "Open separately authorized provider, native, isolation-policy, endurance, data-security, and release-attestation lanes; keep this candidate at MVP"
     }
   ]
 }

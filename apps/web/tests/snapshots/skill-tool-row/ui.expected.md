@@ -1,8 +1,6 @@
 - banner:
   - navigation "Session hierarchy":
     - button "Load the editing-cordis-compositions ski" [disabled]
-  - img
-  - text: Creator mode
   - button "Session log":
     - text: Session log
     - img

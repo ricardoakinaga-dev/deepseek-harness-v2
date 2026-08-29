@@ -46,6 +46,12 @@ A run request waits for a person, so the round trip has no deadline of its own. 
 
 Service package: default-exports `DynamicCordisRunnerService` (service key `dynamicCordisRunner`), with `./types` carrying the payload shapes the `dynamicCordisRunner` remote namespace and its consumers share. The `define` / `undefine` shapes stay inside the package, because they never cross the wire.
 
+## OS-process substrate
+
+The `@deepseek-ai/dsh-cordis-host-runner/process` subpath provides a real child-process supervisor for a future execution consumer. It uses explicit argv with no shell, scrubs ambient credential-shaped and `DSH_*` environment names, performs a versioned bounded JSON protocol handshake, correlates request ids, supports request cancellation and wall-clock limits, and owns process-tree teardown. Protocol and diagnostic failures are typed and diagnostics retain only a bounded redacted stderr tail.
+
+This substrate is not the dynamic Cordis runner's execution path yet. The current runner remains a cooperative `node:vm` host implementation, and the profile loader still rejects `isolation: process` until a provider maps extension capabilities to a real OS policy such as filesystem, network, and resource restrictions. Therefore this subpath is implementation evidence for the local process boundary, not proof that hostile extensions are isolated in the assembled product.
+
 ## Model Experience
 
 ### Refusals and teaching errors relayed by the cordis tools

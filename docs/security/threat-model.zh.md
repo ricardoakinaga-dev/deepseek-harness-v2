@@ -26,4 +26,6 @@
 
 当前最强的声明是已执行测试在 Linux 主机上的正确性、默认网络和 telemetry 控制、有界的进程内生命周期操作、绑定 commit 的 artifact/SBOM/provenance record，以及在安全实现不可用时的明确拒绝。剩余风险阻止生产声明：协作式 VM 隔离、同源页面在审批 owner 上的竞争、未加密持久化数据、跨平台执行、带凭据 provider 行为和未签名供应链证据。
 
+Phase 4 增加了经过测试的真实 process supervisor，具有显式 argv、environment 清理、有界 JSON IPC、cancellation、timeout 和 process-tree cleanup。它还不是 dynamic extension consumer，也不强制文件系统、网络或内存 policy，因此 hostile extension 隔离仍为 `PARTIAL`。Workflow control seam 现在建模 lease、generation fencing、checkpoint、有界 retry 和 unsafe-resume 拒绝，但在声称支持多进程 ownership 前，其 persistence adapter 必须提供原子条件替换。Data-evidence utility 会验证不含 secret 的 archive、完整性、staged restore 和 report-only retention；它不提供 encryption、key storage 或删除 authority。
+
 [State-of-the-Art final audit](../engineering/state-of-the-art-final-audit.zh.md) 记录命令结果、跳过类别和 readiness 分类。控制或证据状态变化时必须同时更新这两个文档。

@@ -2,11 +2,12 @@
 
 English | [中文](README.zh.md)
 
-This family runs model-authored orchestration workflows over subagents and exposes general and fixed-policy tools to the model.
+This family runs model-authored orchestration workflows over subagents and exposes general and fixed-policy tools to the model. The base composition adds local durable owner control for top-level workflow tool calls; it does not add cold worker rehydration or generic resume.
 
 | Package | Role | ctx key |
 |---|---|---|
 | [`workflow/`](workflow/README.md) | Defines workflow execution and lifecycle events | `ctx.workflowEngine` |
+| [`workflow-control-file/`](workflow-control-file/README.md) | Provides local JSON persistence and a registry for durable workflow-control records | `ctx.workflowControlRegistry` |
 | [`workflow-worker-thread/`](workflow-worker-thread/README.md) | Runs workflow scripts in worker threads | registers on `ctx.workflowEngine` |
 | [`tool-workflow/`](tool-workflow/README.md) | Exposes general workflow execution to the model | registers on `ctx.tools` |
 | [`tool-ralph/`](tool-ralph/README.md) | Exposes the fixed fresh-agent Ralph workflow | registers on `ctx.tools` |

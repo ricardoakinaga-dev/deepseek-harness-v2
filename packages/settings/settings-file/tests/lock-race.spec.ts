@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm, writeFile as fsWriteFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { settingsNamespace } from '@deepseek-ai/dsh-settings'
@@ -43,6 +43,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 const AlphaSchema: z<{ value: number }> = z.object({ value: z.number().default(0) })
 
 const cleanups: Array<() => Promise<void>> = []
+
+function writeFile(path: string, text: string): Promise<void> {
+  return fsWriteFile(path, text, { mode: 0o600 })
+}
 
 afterEach(async () => {
   state.failTempWrite = false

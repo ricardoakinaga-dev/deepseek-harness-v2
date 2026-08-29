@@ -296,6 +296,28 @@ interface WorkflowValidateInvocation {
   json: boolean
 }
 
+/** Inspect one workflow's live durable-control state alongside its session projection. */
+interface WorkflowStatusInvocation {
+  mode: 'workflow-status'
+  profile: string
+  run: string
+  session?: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Request cancellation of one workflow through its durable owner-control record. */
+interface WorkflowCancelInvocation {
+  mode: 'workflow-cancel'
+  profile: string
+  run: string
+  session?: string
+  /** Optional operator-visible reason stored by the live owner. */
+  reason?: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
 /** Refuse a standalone workflow run without a live parent agent and model. */
 interface WorkflowRunInvocation {
   mode: 'workflow-run'
@@ -412,7 +434,8 @@ export type DshInvocation = ProfileInvocation | DumpConfigInvocation | PluginInv
   | SkillUnsupportedInvocation
   | SessionListInvocation | SessionInspectInvocation | SessionDeleteInvocation | SessionExportInvocation
   | SessionVerifyInvocation | SessionTimelineInvocation | SessionForkInvocation | SessionResumeInvocation
-  | WorkflowListInvocation | WorkflowInspectInvocation | WorkflowValidateInvocation | WorkflowRunInvocation
+  | WorkflowListInvocation | WorkflowInspectInvocation | WorkflowValidateInvocation
+  | WorkflowStatusInvocation | WorkflowCancelInvocation | WorkflowRunInvocation
   | AgentListInvocation | AgentInspectInvocation
   | AgentValidateInvocation | AgentCreateInvocation | AgentCloneInvocation | AgentEditInvocation
   | AgentRunInvocation | AgentResumeInvocation | AgentRemoveInvocation
@@ -1012,25 +1035,28 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
       if (options.profile === '') program.error('error: workflow list --profile needs a name')
       resolved = { mode: 'workflow-list', profile: options.profile, json: options.json === true }
     })
-  for (const operation of ['inspect', 'validate'] as const) {
-    workflowCommand
+  for (const operation of ['inspect', 'validate', 'status', 'cancel'] as const) {
+    const command = workflowCommand
       .command(`${operation} <runId>`)
       .requiredOption('--profile <name>', 'the existing profile whose session persistence service owns workflow records')
       .option('--session <id>', 'inspect only this durable session')
       .option('--json', 'print a stable machine-readable report')
-      .action((runId: string, options: { profile: string; session?: string; json?: boolean }) => {
-        rejectParentOptions(`workflow ${operation}`)
-        if (runId === '') program.error(`error: workflow ${operation} needs a run id`)
-        if (options.profile === '') program.error(`error: workflow ${operation} --profile needs a name`)
-        if (options.session === '') program.error(`error: workflow ${operation} --session needs an id`)
-        resolved = {
-          mode: `workflow-${operation}`,
-          profile: options.profile,
-          run: runId,
-          ...(options.session === undefined ? {} : { session: options.session }),
-          json: options.json === true,
-        }
-      })
+    if (operation === 'cancel') command.option('--reason <text>', 'durable operator cancellation reason')
+    command.action((runId: string, options: { profile: string; session?: string; reason?: string; json?: boolean }) => {
+      rejectParentOptions(`workflow ${operation}`)
+      if (runId === '') program.error(`error: workflow ${operation} needs a run id`)
+      if (options.profile === '') program.error(`error: workflow ${operation} --profile needs a name`)
+      if (options.session === '') program.error(`error: workflow ${operation} --session needs an id`)
+      if (options.reason === '') program.error('error: workflow cancel --reason needs text')
+      resolved = {
+        mode: `workflow-${operation}`,
+        profile: options.profile,
+        run: runId,
+        ...(options.session === undefined ? {} : { session: options.session }),
+        ...(options.reason === undefined ? {} : { reason: options.reason }),
+        json: options.json === true,
+      } as DshInvocation
+    })
   }
   workflowCommand
     .command('run')

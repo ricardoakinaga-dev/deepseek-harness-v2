@@ -1,0 +1,46 @@
+{
+  "record_id": "SAT-002-VERIFIED",
+  "timestamp": "2026-08-28T19:58:08-03:00",
+  "gate_id": "VERIFIED",
+  "scope": "Phase 3 production-boundary foundation and local acceptance slices",
+  "scope_ref": "SAT-002",
+  "version": 1,
+  "criteria": [
+    {
+      "id": "P3-BASELINE",
+      "description": "The current Phase 3 baseline and readiness companion validate against the current commit, worktree identity, host, and six-workstream schema.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": [".agent/verification.jsonl#VER-SAT-002-FINAL", "artifacts/engineering/production-boundary/baseline.json", "artifacts/engineering/production-boundary/production-readiness.json"],
+      "confidence": "HIGH",
+      "limitations": "The checker validates local records and does not make unavailable external lanes pass."
+    },
+    {
+      "id": "P3-LIMITS",
+      "description": "Unavailable provider, native, signing, publication, retention, generic live-control, and production lanes remain explicit.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": [".agent/authority.jsonl#AUTH-SAT-002-LOCAL", ".agent/verification.jsonl#VER-SAT-002-FINAL", "docs/engineering/production-boundary/final-audit.md"],
+      "confidence": "HIGH",
+      "limitations": "Phase 4 requires a new authority scope and fresh evidence."
+    }
+  ],
+  "evidence": [".agent/verification.jsonl#VER-SAT-002-FINAL", ".agent/authority.jsonl#AUTH-SAT-002-LOCAL", "artifacts/engineering/production-boundary/baseline.json"],
+  "confidence": "HIGH",
+  "gaps": ["OS-level hostile-code isolation", "real provider qualification", "native Windows/macOS qualification", "durable generic live workflow control", "long-duration endurance", "backup/restore policy", "release signing and attestation"],
+  "conditions": ["Keep the Phase 3 classification at MVP", "Regenerate all evidence after Phase 4 source or control-plane edits", "Do not infer external authority from this local gate"],
+  "authority": {
+    "required": true,
+    "state": "CONFIRMED",
+    "actor": "requesting user",
+    "scope": "Local Phase 3 production-boundary implementation and verification",
+    "decision": "Authorize repository-local source changes, tests, documentation, Agent Notes, generated evidence, and non-destructive diagnostics only",
+    "evidence_ref": ".agent/authority.jsonl#AUTH-SAT-002-LOCAL",
+    "expires_or_revalidates": "2026-09-28T12:07:00-03:00 or before any external or production action"
+  },
+  "residual_risk": "HIGH",
+  "decision": "PASS",
+  "next_action": "Start P4-001 with a fresh Phase 4 baseline and gap matrix",
+  "revalidation_triggers": ["Any non-ignored source, documentation, control-plane, or artifact change", "Any request for provider traffic, native platform execution, external publication, signing, retention policy, or production release"],
+  "supersedes": "SAT-001-VERIFIED"
+}

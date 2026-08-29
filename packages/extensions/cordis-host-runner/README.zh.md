@@ -48,6 +48,12 @@ vm 沙箱是纵深防御措施，不是操作系统安全边界。它禁用了�
 
 服务包：默认导出 `DynamicCordisRunnerService`（服务键 `dynamicCordisRunner`），`./types` 则承载 `dynamicCordisRunner` remote namespace 与其消费方共享的载荷形状。`define`／`undefine` 的形状留在包内部，因为它们从不跨 wire。
 
+## OS-process substrate
+
+`@deepseek-ai/dsh-cordis-host-runner/process` subpath 为未来的执行 consumer 提供真实 child-process supervisor。它使用不经 shell 解释的显式 argv，清理 ambient 中疑似凭据和 `DSH_*` 的 environment name，执行带版本的有界 JSON protocol handshake，关联 request id，支持 request cancellation 和 wall-clock limit，并负责 process-tree teardown。Protocol 和 diagnostic failure 使用 typed error；diagnostic 只保留有界且已清理的 stderr 尾部。
+
+此 substrate 目前还不是 dynamic Cordis runner 的执行路径。当前 runner 仍是协作式的 `node:vm` host implementation，profile loader 仍会拒绝 `isolation: process`，直到 provider 能把 extension capability 映射到真实 OS policy，例如文件系统、网络和 resource restriction。因此，此 subpath 是本地 process boundary 的实现证据，不是 assembled product 已隔离 hostile extension 的证明。
+
 ## 模型体验
 
 ### 经 cordis 工具转达的拒绝与教学式错误

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "node": "v22.23.2",
+  "node": "v22.19.0",
   "platform": "linux",
   "arch": "x64",
-  "generatedAt": "2026-08-27T03:27:07.405Z",
+  "generatedAt": "2026-08-29T04:57:42.920Z",
   "budgets": {
     "redaction.json-object-text": {
       "minimumOperationsPerSecond": 40000
@@ -18,19 +18,19 @@
   "budgetChecks": [
     {
       "name": "redaction.json-object-text",
-      "measuredOperationsPerSecond": 181097,
+      "measuredOperationsPerSecond": 51704,
       "minimumOperationsPerSecond": 40000,
       "passed": true
     },
     {
       "name": "web.egress-public-url",
-      "measuredOperationsPerSecond": 690367,
+      "measuredOperationsPerSecond": 164816,
       "minimumOperationsPerSecond": 100000,
       "passed": true
     },
     {
       "name": "extension.security-manifest",
-      "measuredOperationsPerSecond": 1021980,
+      "measuredOperationsPerSecond": 193230,
       "minimumOperationsPerSecond": 100000,
       "passed": true
     }
@@ -40,20 +40,20 @@
     {
       "name": "redaction.json-object-text",
       "iterations": 20000,
-      "elapsedMs": 110.44,
-      "operationsPerSecond": 181097
+      "elapsedMs": 386.81,
+      "operationsPerSecond": 51704
     },
     {
       "name": "web.egress-public-url",
       "iterations": 20000,
-      "elapsedMs": 28.97,
-      "operationsPerSecond": 690367
+      "elapsedMs": 121.35,
+      "operationsPerSecond": 164816
     },
     {
       "name": "extension.security-manifest",
       "iterations": 20000,
-      "elapsedMs": 19.57,
-      "operationsPerSecond": 1021980
+      "elapsedMs": 103.5,
+      "operationsPerSecond": 193230
     }
   ]
 }

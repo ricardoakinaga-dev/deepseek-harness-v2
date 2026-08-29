@@ -6,6 +6,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import type { WorkflowControlRegistry } from './control.ts'
 import type {
   WorkflowAgentEndInfo,
   WorkflowAgentInfo,
@@ -15,6 +16,24 @@ import type {
 import type { WorkflowRun, WorkflowStartRequest } from './runtime-types.ts'
 
 export { WorkflowRunId } from './types.ts'
+export {
+  DEFAULT_WORKFLOW_LEASE_DURATION_MS,
+  DEFAULT_WORKFLOW_MAX_ATTEMPTS,
+  WORKFLOW_CONTROL_VERSION,
+  WorkflowControl,
+  WorkflowControlError,
+  WorkflowControlId,
+  WorkflowController,
+  WorkflowIdempotencyKey,
+  WorkflowLeaseId,
+  WorkflowOperationId,
+  WorkflowControlRegistry,
+  WorkflowOwnerId,
+  WorkflowStepId,
+  decodeWorkflowControlRecord,
+  isWorkflowControlError,
+  requestWorkflowCancellation,
+} from './control.ts'
 export type {
   WorkflowAgentEndInfo,
   WorkflowAgentInfo,
@@ -26,11 +45,32 @@ export type {
   WorkflowRunInfo,
   WorkflowStopReason,
 } from './types.ts'
+export type {
+  WorkflowBeginSideEffect,
+  WorkflowCheckpoint,
+  WorkflowCheckpointRequest,
+  WorkflowControlErrorCode,
+  WorkflowControlPersistence,
+  WorkflowControlPersistenceTransaction,
+  WorkflowControlRecord,
+  WorkflowControlState,
+  WorkflowControlToken,
+  WorkflowControllerConfig,
+  WorkflowControllerOptions,
+  WorkflowJsonValue,
+  WorkflowRetryDecision,
+  WorkflowRetryRefusal,
+  WorkflowRetryRequest,
+  WorkflowSettleSideEffect,
+  WorkflowSideEffectRecord,
+} from './control.ts'
 export type { WorkflowRun, WorkflowStartRequest } from './runtime-types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
     workflowEngine: WorkflowEngine
+    /** Optional host-side registry for durable workflow-control records. */
+    workflowControlRegistry: WorkflowControlRegistry
   }
 
   interface Events {

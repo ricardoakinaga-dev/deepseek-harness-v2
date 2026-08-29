@@ -742,6 +742,8 @@ function toolExecutionForSandbox(exec: unknown, protector: SandboxValueProtector
  * services. `on`/`once` observe events, `provide` exposes a service to other packages, and the
  * timer helpers schedule work — each a fiber effect that unwinds when the package stops.
  */
+// Browser and host facades intentionally keep these policy lists identical.
+/* jscpd:ignore-start */
 const CTX_VERBS = new Set(['effect', 'on', 'once', 'provide', 'timeout', 'interval', 'setTimeout', 'setInterval', 'throttle', 'debounce'])
 const TIMER_VERBS = new Set(['timeout', 'interval', 'setTimeout', 'setInterval', 'throttle', 'debounce'])
 
@@ -750,6 +752,7 @@ const PROTECTED_SERVICES = new Set([
   'credentials', 'session', 'sessions', 'fs', 'web', 'shell', 'bash', 'pwsh', 'subprocess',
   'terminal', 'llm', 'agent', 'agents', 'subagent', 'workflow', 'dynamicCordisRunner',
 ])
+/* jscpd:ignore-end */
 
 /**
  * The tool-registry façade: `register` (marker-guarded) plus READ-ONLY

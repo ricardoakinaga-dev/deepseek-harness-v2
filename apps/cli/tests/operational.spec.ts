@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -27,6 +27,8 @@ import {
   projectWorkflowSession,
   runWorkflowInspect,
   runWorkflowList,
+  runWorkflowCancel,
+  runWorkflowStatus,
   runWorkflowValidate,
   runWorkflowRun,
 } from '../src/operational.ts'
@@ -97,6 +99,56 @@ function seedIncompleteWorkflowSession(homeDir: string, id: string): void {
     ...events.map(event => JSON.stringify(event)),
     '',
   ].join('\n'))
+}
+
+/** Seed the session/control pair produced by the assembled durable tool path. */
+function seedControlledWorkflow(homeDir: string, sessionId: string, controlId: string): void {
+  const sessionDir = join(homeDir, 'sessions', '_no-cwd', sessionId)
+  mkdirSync(sessionDir, { recursive: true })
+  const events = [
+    { type: 'turn/start', seq: 0, time: 3000, data: { turn: 1 } },
+    {
+      type: 'tool-workflow/run-start',
+      seq: 1,
+      time: 3001,
+      data: { runId: 'run-controlled', name: 'batch', controlId },
+    },
+    {
+      type: 'tool-workflow/agent-start',
+      seq: 2,
+      time: 3002,
+      data: { runId: 'run-controlled', seq: 1, label: 'one', childId: 'child-1' },
+    },
+  ]
+  writeFileSync(join(sessionDir, 'session.jsonl'), [
+    JSON.stringify({ type: 'session', version: 0, id: sessionId, createdAt: 3000, delegationDepth: 0 }),
+    ...events.map(event => JSON.stringify(event)),
+    '',
+  ].join('\n'))
+
+  const controlsDir = join(homeDir, 'workflow-controls')
+  mkdirSync(controlsDir, { recursive: true, mode: 0o700 })
+  const now = Date.now()
+  writeFileSync(join(controlsDir, `${encodeURIComponent(controlId)}.json`), `${JSON.stringify({
+    kind: 'workflow-control',
+    version: 2,
+    id: controlId,
+    requestFingerprint: 'a'.repeat(64),
+    state: 'running',
+    ownerId: 'owner-1',
+    leaseId: 'lease-1',
+    generation: 1,
+    acquiredAt: now,
+    expiresAt: now + 60_000,
+    heartbeatAt: now,
+    nextStep: null,
+    checkpoint: null,
+    attempts: 1,
+    maxAttempts: 3,
+    cancellationReason: null,
+    sideEffect: null,
+    result: null,
+  }, undefined, 2)}\n`, { mode: 0o600 })
 }
 
 describe('workflow projection', () => {
@@ -582,6 +634,51 @@ describe('session operational commands', () => {
     expect(JSON.parse(output.join(''))).toMatchObject({
       workflow: { id: 'run-incomplete', status: 'interrupted', agentsOpen: 1 },
     })
+  })
+
+  it('joins the session projection to durable control status and writes operator cancellation intent', async () => {
+    const homeDir = home()
+    const profileDir = profile(homeDir, 'storage', JSON.stringify({
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
+    }))
+    writeFileSync(join(profileDir, 'cordis.patch.yml'), [
+      '- id: session-persistence-jsonl',
+      '  config:',
+      "    root: !!js dshHomePath('sessions')",
+      '    compression: none',
+      '',
+    ].join('\n'))
+    seedControlledWorkflow(homeDir, 'session-controlled', 'control-1')
+    const output: string[] = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      output.push(String(chunk))
+      return true
+    })
+
+    expect(await runWorkflowStatus({
+      mode: 'workflow-status', profile: 'storage', run: 'run-controlled', json: true,
+    })).toBe(0)
+    expect(JSON.parse(output.join(''))).toMatchObject({
+      operation: 'status',
+      workflow: { id: 'run-controlled', controlId: 'control-1', status: 'interrupted' },
+      control: { id: 'control-1', available: true, state: 'running', generation: 1, attempts: 1, maxAttempts: 3 },
+    })
+
+    output.length = 0
+    expect(await runWorkflowCancel({
+      mode: 'workflow-cancel', profile: 'storage', run: 'run-controlled', reason: 'operator stop', json: true,
+    })).toBe(0)
+    expect(JSON.parse(output.join(''))).toMatchObject({
+      operation: 'cancel',
+      session: 'session-controlled',
+      run: 'run-controlled',
+      controlId: 'control-1',
+      state: 'cancelling',
+      requested: true,
+      reason: 'operator stop',
+    })
+    const saved = JSON.parse(readFileSync(join(homeDir, 'workflow-controls', 'control-1.json'), 'utf8')) as { state: string; cancellationReason: string }
+    expect(saved).toMatchObject({ state: 'cancelling', cancellationReason: 'operator stop' })
   })
 
   it('lists durable workflows from existing session records and fails clearly for unknown runs', async () => {

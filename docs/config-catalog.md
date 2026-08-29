@@ -1992,7 +1992,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/settings/settings-file/src/index.ts:21`](../packages/settings/settings-file/src/index.ts)
+Source: [`packages/settings/settings-file/src/index.ts:22`](../packages/settings/settings-file/src/index.ts)
 
 <a id="deepseek-aidsh-shell-env"></a>
 
@@ -2967,10 +2967,16 @@ export interface Config {
   toolName?: string
   /** Rendered-result ceiling, in characters: a longer JSON value is truncated with a notice (default 50000). */
   maxResultChars?: number
+  /** Durable owner lease duration in milliseconds (default 30000). */
+  leaseDurationMs?: number
+  /** Interval between durable owner heartbeats in milliseconds (default 10000). */
+  heartbeatIntervalMs?: number
+  /** Maximum admitted controller attempts for one run (default 3). */
+  maxAttempts?: number
 }
 ```
 
-Source: [`packages/workflow/tool-workflow/src/index.ts:33`](../packages/workflow/tool-workflow/src/index.ts)
+Source: [`packages/workflow/tool-workflow/src/index.ts:43`](../packages/workflow/tool-workflow/src/index.ts)
 
 <a id="deepseek-aidsh-tools"></a>
 
@@ -3222,6 +3228,22 @@ export interface Config {
 ```
 
 Source: [`packages/web/web-search-perplexity/src/index.ts:32`](../packages/web/web-search-perplexity/src/index.ts)
+
+<a id="deepseek-aidsh-workflow-control-file"></a>
+
+## `@deepseek-ai/dsh-workflow-control-file`
+
+```ts config-catalog
+/** Configuration for the registry-backed local control provider. */
+export interface Config {
+  /** Root directory containing one private JSON record per workflow control id. */
+  root: string
+  /** Maximum wait for one record's cross-process writer lock. */
+  lockWaitMs?: number
+}
+```
+
+Source: [`packages/workflow/workflow-control-file/src/index.ts:34`](../packages/workflow/workflow-control-file/src/index.ts)
 
 <a id="deepseek-aidsh-workflow-worker-thread"></a>
 

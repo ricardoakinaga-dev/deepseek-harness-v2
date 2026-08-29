@@ -113,6 +113,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   userQuestions: 'user-questions.md',
   web: 'web.md',
   workflowEngine: 'workflow.md',
+  workflowControlRegistry: 'workflow.md',
   workspaceRegistry: 'workspace.md',
 }
 
@@ -502,6 +503,9 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   WebSearchResult: 'web.md',
   WebTransportRequest: 'web.md',
   WorkflowRun: 'workflow.md',
+  WorkflowControlId: 'workflow.md',
+  WorkflowControlPersistence: 'workflow.md',
+  WorkflowControlRecord: 'workflow.md',
   PresetOption: 'permission-presets.md',
   PresetSpec: 'permission-presets.md',
   InvariantInstaller: 'invariants.md',

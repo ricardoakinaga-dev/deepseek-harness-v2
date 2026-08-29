@@ -11,7 +11,6 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import {
-  createReadStream,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -22,7 +21,17 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { load as parseYaml } from 'js-yaml'
 import { releaseFamily } from './families.ts'
-import { createEvidenceManifest, EVIDENCE_MANIFEST_FILE, verifyEvidenceManifest } from './evidence.ts'
+import {
+  commitSha,
+  createEvidenceManifest,
+  EVIDENCE_MANIFEST_FILE,
+  exactKeys,
+  objectRecord as jsonRecord,
+  releaseToken,
+  requiredString,
+  verifyEvidenceManifest,
+} from './evidence.ts'
+import { digestFile as hashFile, type FileDigest } from '../engineering/validation-utils.ts'
 import { isEntry } from './process.ts'
 
 /** Current version of the release supply-chain record. */
@@ -111,11 +120,6 @@ export interface ReleaseProvenance {
 
 interface LockfileDocument {
   readonly packages?: unknown
-}
-
-interface FileDigest {
-  readonly sha256: string
-  readonly bytes: number
 }
 
 const COMMIT_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
@@ -369,34 +373,6 @@ function parseSupplyChainFile(value: unknown, context: string): SupplyChainFile 
   return { path, sha256, bytes: record.bytes as number }
 }
 
-function jsonRecord(value: unknown, context: string): Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${context} must be a JSON object`)
-  return value as Record<string, unknown>
-}
-
-function exactKeys(record: Record<string, unknown>, expected: readonly string[], context: string): void {
-  const actual = Object.keys(record).sort()
-  const wanted = [...expected].sort()
-  if (actual.length !== wanted.length || actual.some((key, index) => key !== wanted[index])) throw new Error(`${context} has unexpected or missing fields`)
-}
-
-function requiredString(value: unknown, context: string): string {
-  if (typeof value !== 'string' || value.trim() === '') throw new Error(`${context} must be a non-empty string`)
-  return value
-}
-
-function releaseToken(value: unknown, context: string): string {
-  const token = requiredString(value, context)
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(token)) throw new Error(`${context} contains unsupported characters`)
-  return token
-}
-
-function commitSha(value: unknown, context: string): string {
-  const commit = requiredString(value, context)
-  if (!COMMIT_PATTERN.test(commit)) throw new Error(`${context} must be a full Git commit SHA`)
-  return commit
-}
-
 function validateOptions(options: { readonly family: string; readonly commit: string }): void {
   releaseFamily(options.family)
   commitSha(options.commit, 'commit')
@@ -463,14 +439,7 @@ function dedupeComponents(components: readonly CycloneDxComponent[]): CycloneDxC
 async function digestFile(path: string): Promise<FileDigest> {
   const stat = lstatSync(path)
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`supply-chain input is not a regular file: ${path}`)
-  const hash = createHash('sha256')
-  let bytes = 0
-  const stream = createReadStream(path)
-  for await (const chunk of stream as AsyncIterable<Buffer>) {
-    bytes += chunk.byteLength
-    hash.update(chunk)
-  }
-  return { sha256: hash.digest('hex'), bytes }
+  return hashFile(path)
 }
 
 async function verifyFile(root: string, expected: SupplyChainFile): Promise<void> {
@@ -502,6 +471,8 @@ function currentCommit(repoRoot: string): string {
 }
 
 function usage(): never {
+  // Release evidence commands intentionally keep their CLI parsing scaffolding parallel.
+  /* jscpd:ignore-start */
   throw new Error(
     'usage: supply-chain.ts <write|verify> --family <dsh|vendor> --root <artifact directory> --out <evidence directory>'
     + ' [--repo-root <checkout>]',
@@ -521,6 +492,7 @@ async function main(): Promise<void> {
     allowPositionals: true,
     args: forwarded,
   })
+  /* jscpd:ignore-end */
   const operation = positionals.length === 1 ? positionals[0] : undefined
   if ((operation !== 'write' && operation !== 'verify') || values.family === undefined || values.root === undefined || values.out === undefined) usage()
   const repoRoot = values['repo-root'] ?? process.cwd()

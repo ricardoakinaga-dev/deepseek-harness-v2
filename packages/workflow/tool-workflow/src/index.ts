@@ -10,6 +10,7 @@
  * @module @deepseek-ai/dsh-tool-workflow
  */
 
+import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -17,7 +18,16 @@ import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue, Session, SessionEventMap } from '@deepseek-ai/dsh-session'
 import type {
-  WorkflowResult, WorkflowRun, WorkflowRunId, WorkflowStopReason,
+  WorkflowResult, WorkflowRun, WorkflowStopReason,
+  WorkflowControlRecord, WorkflowControlRegistry, WorkflowControlToken,
+} from '@deepseek-ai/dsh-workflow'
+import {
+  WorkflowControlId,
+  WorkflowControlError,
+  WorkflowController,
+  WorkflowOwnerId,
+  WorkflowRunId,
+  isWorkflowControlError,
 } from '@deepseek-ai/dsh-workflow'
 import type {
   ToolWorkflowAgentEndData, ToolWorkflowAgentStartData,
@@ -35,17 +45,53 @@ export interface Config {
   toolName?: string
   /** Rendered-result ceiling, in characters: a longer JSON value is truncated with a notice (default 50000). */
   maxResultChars?: number
+  /** Durable owner lease duration in milliseconds (default 30000). */
+  leaseDurationMs?: number
+  /** Interval between durable owner heartbeats in milliseconds (default 10000). */
+  heartbeatIntervalMs?: number
+  /** Maximum admitted controller attempts for one run (default 3). */
+  maxAttempts?: number
 }
 
 export const Config: z<Config> = z.object({
   toolName: z.string().default('workflow'),
   maxResultChars: z.natural().min(1).default(50_000),
+  leaseDurationMs: z.number().step(1).min(1).default(30_000),
+  heartbeatIntervalMs: z.number().step(1).min(1).default(10_000),
+  maxAttempts: z.natural().min(1).default(3),
 })
 
 type ResolvedConfig = Required<Config>
 
+/** Build the stable control-record identity for one top-level tool call. */
+function workflowControlId(sessionId: string, callId: string): ReturnType<typeof WorkflowControlId> {
+  const digest = createHash('sha256')
+    .update('dsh-tool-workflow/control/v1\0', 'utf8')
+    .update(sessionId, 'utf8')
+    .update('\0', 'utf8')
+    .update(callId, 'utf8')
+    .digest('hex')
+  return WorkflowControlId(`tool-workflow-${digest}`)
+}
+
+/** Validate the heartbeat interval against the lease selected by configuration. */
+function assertControlTiming(config: ResolvedConfig): void {
+  if (config.heartbeatIntervalMs >= config.leaseDurationMs) {
+    throw new Error('tool-workflow heartbeatIntervalMs must be less than leaseDurationMs')
+  }
+}
+
+/** Render an operational controller failure without trusting its thrown value. */
+function renderControlError(error: unknown): string {
+  try {
+    return String(error)
+  } catch {
+    return '[unrenderable workflow-control failure]'
+  }
+}
+
 interface WorkflowRecorder {
-  start(session: Session, run: WorkflowRun): void
+  start(session: Session, run: WorkflowRun, controlId?: ReturnType<typeof WorkflowControlId>): void
   finish(runId: WorkflowRunId, stopReason: WorkflowStopReason): void
   abandon(runId: WorkflowRunId): void
 }
@@ -116,8 +162,12 @@ function createWorkflowRecorder(ctx: Context): WorkflowRecorder {
   })
 
   return {
-    start(session, run) {
-      if (append(session, 'tool-workflow/run-start', { runId: run.id, name: run.meta.name })) {
+    start(session, run, controlId) {
+      if (append(session, 'tool-workflow/run-start', {
+        runId: run.id,
+        name: run.meta.name,
+        ...controlId === undefined ? {} : { controlId },
+      })) {
         active.set(run.id, session)
       }
     },
@@ -205,7 +255,9 @@ function renderResult(name: string, agentsStarted: number, value: JsonValue, max
 export function apply(ctx: Context, config: Config): void {
   // schemastery (the exported Config schema) has already filled the defaulted
   // fields; the assertion records that resolution, not a hidden fallback.
-  const { toolName, maxResultChars } = config as ResolvedConfig
+  const resolvedConfig = config as ResolvedConfig
+  const { toolName, maxResultChars } = resolvedConfig
+  assertControlTiming(resolvedConfig)
   const recorder = createWorkflowRecorder(ctx)
   // Usage policy ships with the tool (the master convention: tool guidance
   // lives in tool plugins as prompt sections, not in the deployment persona).
@@ -278,30 +330,172 @@ export function apply(ctx: Context, config: Config): void {
         throw new Error('workflow tool requires a calling agent (exec.agent was undefined)')
       }
 
-      // Meta/body validation failures (META_INVALID/SCRIPT_PARSE) throw
-      // synchronously here and become isError results via the registry — the
-      // model sees the violation list and can correct the call.
-      const run = ctx.workflowEngine.start({
+      const recordsRun = exec.parent === undefined
+      const registry = recordsRun
+        ? ctx.get('workflowControlRegistry') as WorkflowControlRegistry | undefined
+        : undefined
+      const controlId = registry === undefined
+        ? undefined
+        : workflowControlId(String(parent.session.id), String(exec.callId))
+      const controlledRunId = registry === undefined ? undefined : WorkflowRunId(randomUUID())
+      const request = {
         script: args.script,
         meta: args.meta,
         ...args.args !== undefined ? { args: args.args } : {},
+        ...controlledRunId === undefined ? {} : { runId: controlledRunId },
         parent,
         signal: exec.signal,
-      })
-      const recordsRun = exec.parent === undefined
+      }
+
+      // Meta/body validation failures (META_INVALID/SCRIPT_PARSE) throw
+      // synchronously here and become isError results via the registry — the
+      // model sees the violation list and can correct the call.
+      let controller: WorkflowController | undefined
+      let token: WorkflowControlToken | undefined
+      let run: WorkflowRun
+      if (registry !== undefined && controlId !== undefined) {
+        controller = await WorkflowController.open(ctx.workflowEngine, registry.open(controlId), request, {
+          id: controlId,
+          leaseDurationMs: resolvedConfig.leaseDurationMs,
+          maxAttempts: resolvedConfig.maxAttempts,
+          resumePolicy: 'refuse',
+        })
+        const persisted = await controller.snapshot()
+        if (persisted.state === 'interrupted' || persisted.state === 'unsafe-resume') {
+          throw new WorkflowControlError(
+            'workflow tool cannot replay an interrupted run without a cold recovery provider',
+            'WORKFLOW_UNSAFE_RESUME',
+          )
+        }
+        token = await controller.acquire(WorkflowOwnerId(`tool-workflow-owner-${randomUUID()}`))
+        run = await controller.start(token)
+      } else {
+        run = ctx.workflowEngine.start(request)
+      }
+
       // The shipped worker-thread engine publishes member events from later
       // worker messages, after start() returns and this run record is active.
-      if (recordsRun) recorder.start(parent.session, run)
+      if (recordsRun) recorder.start(parent.session, run, controlId)
+
+      let heartbeatTimer: ReturnType<typeof setInterval> | undefined
+      let heartbeatInFlight: Promise<void> | undefined
+      let cancelPromise: Promise<void> | undefined
+      let controlFailure: unknown
+
+      const recordControlFailure = (error: unknown): void => {
+        controlFailure ??= error
+        ctx.logger.warn(`tool-workflow: durable control lost for ${run.id}: ${renderControlError(error)}`)
+      }
+
+      const requestDurableCancellation = async (reason: string): Promise<WorkflowControlRecord | undefined> => {
+        if (controller !== undefined && token !== undefined) {
+          try {
+            return await controller.requestCancel(token, reason)
+          } catch (error: unknown) {
+            recordControlFailure(error)
+          }
+        }
+        if (registry !== undefined && controlId !== undefined) {
+          try {
+            return await registry.requestCancel(controlId, reason)
+          } catch (error: unknown) {
+            recordControlFailure(error)
+          }
+        }
+        return undefined
+      }
+
+      const settleCancellation = async (reason: string): Promise<void> => {
+        const requested = await requestDurableCancellation(reason)
+        if (requested?.state === 'settled') return
+        if (controller !== undefined && token !== undefined) {
+          try {
+            await controller.settle(token)
+            return
+          } catch (error: unknown) {
+            recordControlFailure(error)
+          }
+          // A cleanup or durable save can fail after cancellation intent is
+          // recorded. Drain once more, then retry the no-result settlement;
+          // do not publish a session terminal event while either step fails.
+          try {
+            await run.dispose()
+          } catch (error: unknown) {
+            recordControlFailure(error)
+            throw error
+          }
+          try {
+            await controller.settle(token)
+            return
+          } catch (error: unknown) {
+            recordControlFailure(error)
+            throw error
+          }
+        }
+        await run.dispose()
+      }
+
+      const requestRunCancel = (reason: string): void => {
+        run.cancel(reason)
+        if (controller === undefined || token === undefined || cancelPromise !== undefined) return
+        cancelPromise = controller.requestCancel(token, reason).then(
+          () => undefined,
+          (error: unknown) => { recordControlFailure(error) },
+        )
+      }
+
+      const heartbeat = (): Promise<void> => {
+        if (controller === undefined || token === undefined) return Promise.resolve()
+        if (heartbeatInFlight !== undefined) return heartbeatInFlight
+        const current = controller.heartbeat(token).then((record) => {
+          if (record.state === 'cancelling') {
+            requestRunCancel(record.cancellationReason ?? 'workflow cancelled')
+          }
+        }).catch(async (error: unknown) => {
+          // An operator cancellation may win the provider lock between the
+          // heartbeat read and conditional save. Re-read that authoritative
+          // state before treating the fence as lease loss.
+          if (isWorkflowControlError(error) && error.code === 'WORKFLOW_FENCED') {
+            try {
+              const currentRecord = await controller.snapshot()
+              if (currentRecord.state === 'cancelling') {
+                requestRunCancel(currentRecord.cancellationReason ?? 'workflow cancelled')
+                return
+              }
+            } catch (recoveryError: unknown) {
+              recordControlFailure(recoveryError)
+            }
+          }
+          recordControlFailure(error)
+          run.cancel('workflow lease heartbeat failed')
+        })
+        const tracked = current.finally(() => {
+          if (heartbeatInFlight === tracked) heartbeatInFlight = undefined
+        })
+        heartbeatInFlight = tracked
+        return tracked
+      }
+
+      if (controller !== undefined && token !== undefined) {
+        heartbeatTimer = setInterval(() => { void heartbeat() }, resolvedConfig.heartbeatIntervalMs)
+        // Heartbeats are subordinate to the live run and must not keep an
+        // otherwise quiescent host process alive during teardown.
+        heartbeatTimer.unref()
+      }
 
       // Bridge the tool's abort signal to the run: if the parent step is aborted while the
       // script is in flight, cancel the whole run. The signal also enters the engine directly, but
       // this local bridge preserves the tool contract even if an implementation ignores it.
-      const onAbort = (): void => { run.cancel('parent step aborted') }
+      const onAbort = (): void => { requestRunCancel('parent step aborted') }
       exec.signal.addEventListener('abort', onAbort, { once: true })
+      if (exec.signal.aborted) onAbort()
 
       let result: WorkflowResult | undefined
       try {
         result = await run.result
+        if (controlFailure !== undefined) {
+          throw new Error('workflow durable control heartbeat failed', { cause: controlFailure })
+        }
         const error = stopReasonError(result)
         if (error !== undefined) {
           // Map a non-clean finish to an isError result (the registry turns a
@@ -316,9 +510,43 @@ export function apply(ctx: Context, config: Config): void {
       } finally {
         exec.signal.removeEventListener('abort', onAbort)
         try {
-          // Keep member listeners alive through disposal: an engine may
-          // synthesize cancelled member endings while reaching quiescence.
-          await run.dispose()
+          if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer)
+          if (heartbeatInFlight !== undefined) await heartbeatInFlight
+          if (cancelPromise !== undefined) await cancelPromise
+          if (controller !== undefined && token !== undefined && controlFailure === undefined) {
+            if (result === undefined) {
+              controlFailure = new Error('workflow run settled without a result')
+              await settleCancellation('workflow result did not settle')
+            } else {
+              // WorkflowController owns disposal on the controlled path. This
+              // keeps run-end recording after all worker/member cleanup.
+              try {
+                await controller.settle(
+                  token,
+                  result.stopReason === 'completed' ? result.value as JsonValue : undefined,
+                )
+              } catch (error: unknown) {
+                if (isWorkflowControlError(error) && error.code === 'WORKFLOW_INVALID_TRANSITION') {
+                  // An operator can publish cancellation after the engine has
+                  // resolved but before this owner saves its result. Close
+                  // that cancellation without persisting the late success.
+                  await settleCancellation('workflow cancellation won the settlement race')
+                } else {
+                  recordControlFailure(error)
+                  await settleCancellation('workflow durable control settlement failed')
+                  throw error
+                }
+              }
+            }
+          } else if (controller !== undefined && token !== undefined) {
+            // Keep member listeners alive through disposal: an engine may
+            // synthesize cancelled member endings while reaching quiescence.
+            await settleCancellation('workflow durable control failed')
+          } else {
+            // An uncontrolled run has no durable fallback; cleanup failure
+            // must reach the tool runtime and must not produce run-end.
+            await run.dispose()
+          }
           if (recordsRun) {
             /* v8 ignore next -- WorkflowRun.result never rejects by contract, so result is assigned before finally. */
             if (result === undefined) throw new Error('workflow run settled without a result')

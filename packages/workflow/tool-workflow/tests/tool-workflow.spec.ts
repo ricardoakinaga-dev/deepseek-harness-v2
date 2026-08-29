@@ -1,18 +1,24 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED_BEFORE_DISPATCH } from '@deepseek-ai/dsh-tools'
 import type { ToolExecutionResult, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { WorkflowRunId, WorkflowEngine } from '@deepseek-ai/dsh-workflow'
+import { WorkflowEngine, WorkflowLeaseId, WorkflowOwnerId, WorkflowRunId } from '@deepseek-ai/dsh-workflow'
 import type {
-  WorkflowAgentEndInfo, WorkflowAgentInfo, WorkflowResult, WorkflowRun,
+  WorkflowAgentEndInfo, WorkflowAgentInfo, WorkflowControlPersistence,
+  WorkflowControlPersistenceTransaction, WorkflowResult, WorkflowRun,
   WorkflowRunId as WorkflowRunIdType, WorkflowStartRequest,
 } from '@deepseek-ai/dsh-workflow'
+import { decodeWorkflowControlRecord } from '@deepseek-ai/dsh-workflow'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import WorkerThreadWorkflowEngine from '@deepseek-ai/dsh-workflow-worker-thread'
+import { FileWorkflowControlRegistry } from '@deepseek-ai/dsh-workflow-control-file'
 import * as toolWorkflow from '../src/index.ts'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 
@@ -23,6 +29,7 @@ class StubEngine extends WorkflowEngine {
   requests: WorkflowStartRequest[] = []
   cancels: string[] = []
   disposed = 0
+  disposeErrors: Error[] = []
   disposeBarrier: Promise<void> | undefined
   settle!: (result: WorkflowResult) => void
   readonly settlements = new Map<WorkflowRunIdType, (result: WorkflowResult) => void>()
@@ -31,7 +38,7 @@ class StubEngine extends WorkflowEngine {
   start(request: WorkflowStartRequest): WorkflowRun {
     if (this.startError) throw this.startError
     this.requests.push(request)
-    const id = WorkflowRunId(`run-${this.requests.length}`)
+    const id = request.runId ?? WorkflowRunId(`run-${this.requests.length}`)
     const result = new Promise<WorkflowResult>((resolve) => { this.settle = resolve })
     this.settlements.set(id, this.settle)
     request.signal?.addEventListener('abort', () => {
@@ -47,6 +54,8 @@ class StubEngine extends WorkflowEngine {
       },
       dispose: async () => {
         this.disposed += 1
+        const disposeError = this.disposeErrors.shift()
+        if (disposeError !== undefined) throw disposeError
         await this.disposeBarrier
         this.settlements.delete(id)
       },
@@ -90,19 +99,84 @@ const SCRIPT = 'return 1'
 const META = { name: 'audit', description: 'd' }
 
 function execute(ctx: Context, args: unknown, extra?: {
+  callId?: string
   agent?: Agent
   signal?: AbortSignal
   parent?: ToolExecutionToken
 }): Promise<ToolExecutionResult> {
   return ctx.tools.execute({
     signal: testToolSignal,
-    callId: CallId('call-1'),
+    callId: CallId(extra?.callId ?? 'call-1'),
     name: 'workflow',
     arguments: args,
     ...extra?.agent ? { agent: extra.agent } : {},
     ...extra?.signal ? { signal: extra.signal } : {},
     ...extra?.parent ? { parent: extra.parent } : {},
   })
+}
+
+const controlledRoots: string[] = []
+
+/** Test provider hooks for lifecycle races that are otherwise timing-sensitive. */
+class LifecycleProbeRegistry extends FileWorkflowControlRegistry {
+  static override Config = FileWorkflowControlRegistry.Config
+
+  failNextTransaction = false
+  cancelBeforeNextTransaction = false
+
+  override open(id: import('@deepseek-ai/dsh-workflow').WorkflowControlId): WorkflowControlPersistence {
+    const persistence = super.open(id)
+    return {
+      load: () => persistence.load(),
+      save: (record, expected) => persistence.save(record, expected),
+      withExclusive: async <T>(operation: (transaction: WorkflowControlPersistenceTransaction) => Promise<T>) => {
+        if (this.failNextTransaction) {
+          this.failNextTransaction = false
+          throw new Error('injected workflow-control transaction failure')
+        }
+        return persistence.withExclusive(async (transaction) => {
+          if (this.cancelBeforeNextTransaction) {
+            const loaded = await transaction.load()
+            if (loaded !== null && loaded !== undefined) {
+              const current = decodeWorkflowControlRecord(loaded)
+              if (current.state === 'running') {
+                this.cancelBeforeNextTransaction = false
+                await transaction.save({
+                  ...current,
+                  state: 'cancelling',
+                  cancellationReason: 'operator stop',
+                }, current)
+              }
+            }
+          }
+          return operation(transaction)
+        })
+      },
+    }
+  }
+}
+
+afterEach(async () => {
+  await Promise.all(controlledRoots.splice(0).map(root => rm(root, { recursive: true, force: true })))
+})
+
+async function setupControlled(
+  config?: { leaseDurationMs?: number; heartbeatIntervalMs?: number; maxAttempts?: number },
+  Registry: typeof FileWorkflowControlRegistry = FileWorkflowControlRegistry,
+) {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-tool-workflow-control-'))
+  controlledRoots.push(root)
+  const ctx = new Context()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(StubEngine)
+  await ctx.plugin(Registry, { root })
+  await ctx.plugin(toolWorkflow, config ?? {})
+  const engine = ctx.workflowEngine as StubEngine
+  const registry = ctx.get('workflowControlRegistry') as InstanceType<typeof Registry>
+  const session = Session.create(SessionId('controlled-caller'))
+  const parent = { id: session.id, options: {}, session } as unknown as Agent
+  return { ctx, engine, parent, session, registry, root }
 }
 
 describe('dsh-tool-workflow', () => {
@@ -363,6 +437,213 @@ describe('dsh-tool-workflow', () => {
     const rendered = (result.content[0] as { text: string }).text
     expect(rendered).toContain('[truncated:')
     expect(rendered.length).toBeLessThan(400)
+  })
+
+  it('uses the durable controller when a registry provider is composed', async () => {
+    const { ctx, engine, parent, session, registry, root } = await setupControlled({
+      leaseDurationMs: 200,
+      heartbeatIntervalMs: 20,
+    })
+    const pending = execute(ctx, { script: SCRIPT, meta: META }, { agent: parent, callId: 'durable-run' })
+    await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
+
+    const running = await vi.waitFor(async () => {
+      const records = await registry.list()
+      expect(records).toHaveLength(1)
+      return records[0]!
+    })
+    expect(running.state).toBe('running')
+    const runId = engine.requests[0]!.runId
+    expect(runId).toBeTypeOf('string')
+    expect(session.events[0]?.data).toMatchObject({
+      runId,
+      name: 'audit',
+      controlId: running.id,
+    })
+
+    if (runId === undefined) throw new Error('controlled tool call must pass a run id')
+    engine.settleRun(runId, { value: { durable: true }, stopReason: 'completed', agentsStarted: 0 })
+    expect((await pending).isError).toBe(false)
+    const settled = (await registry.list())[0]
+    expect(settled?.state).toBe('settled')
+    expect(settled?.result).toEqual({ durable: true })
+    expect((await readdir(root)).filter(name => name.endsWith('.json'))).toHaveLength(1)
+  })
+
+  it('observes an operator cancellation from the durable record heartbeat', async () => {
+    const { ctx, engine, parent, registry } = await setupControlled({
+      leaseDurationMs: 200,
+      heartbeatIntervalMs: 10,
+    })
+    const pending = execute(ctx, { script: SCRIPT, meta: META }, { agent: parent, callId: 'cancelled-run' })
+    await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
+    const running = await vi.waitFor(async () => {
+      const records = await registry.list()
+      expect(records).toHaveLength(1)
+      expect(records[0]?.state).toBe('running')
+      return records[0]!
+    })
+
+    await registry.requestCancel(running.id, 'operator stop')
+    await vi.waitFor(() => { expect(engine.cancels).toContain('operator stop') })
+    const result = await pending
+    expect(result.isError).toBe(true)
+    expect((await registry.list())[0]?.state).toBe('settled')
+  })
+
+  it('settles cancellation when it wins the result-save race', async () => {
+    const { ctx, engine, parent, registry } = await setupControlled({
+      leaseDurationMs: 2_000,
+      heartbeatIntervalMs: 1_000,
+    }, LifecycleProbeRegistry)
+    const pending = execute(ctx, { script: SCRIPT, meta: META }, { agent: parent, callId: 'late-cancel' })
+    await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
+    const probe = registry as LifecycleProbeRegistry
+    const running = (await probe.list())[0]
+    if (running === undefined) throw new Error('expected the controlled record to be persisted')
+    probe.cancelBeforeNextTransaction = true
+    const runId = engine.requests[0]!.runId
+    if (runId === undefined) throw new Error('controlled tool call must pass a run id')
+    engine.settleRun(runId, { value: { late: true }, stopReason: 'completed', agentsStarted: 0 })
+
+    expect((await pending).isError).toBe(false)
+    expect((await probe.list())[0]).toMatchObject({ state: 'settled', result: null })
+  })
+
+  it('settles cancellation after a durable heartbeat failure disposes the live run', async () => {
+    const { ctx, engine, parent, registry } = await setupControlled({
+      leaseDurationMs: 200,
+      heartbeatIntervalMs: 10,
+    }, LifecycleProbeRegistry)
+    const pending = execute(ctx, { script: SCRIPT, meta: META }, { agent: parent, callId: 'heartbeat-failure' })
+    await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
+    const probe = registry as LifecycleProbeRegistry
+    probe.failNextTransaction = true
+
+    const result = await pending
+    expect(result.isError).toBe(true)
+    expect((await probe.list())[0]).toMatchObject({ state: 'settled', result: null })
+    expect(engine.disposed).toBe(1)
+  })
+
+  it('retries durable cancellation after a transient controlled cleanup failure', async () => {
+    const { ctx, engine, parent, registry } = await setupControlled({
+      leaseDurationMs: 200,
+      heartbeatIntervalMs: 20,
+    })
+    engine.disposeErrors.push(new Error('transient cleanup failure'))
+    const pending = execute(ctx, { script: SCRIPT, meta: META }, { agent: parent, callId: 'cleanup-retry' })
+    await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
+    const runId = engine.requests[0]!.runId
+    if (runId === undefined) throw new Error('controlled tool call must pass a run id')
+    engine.settleRun(runId, { value: { late: true }, stopReason: 'completed', agentsStarted: 0 })
+
+    const result = await pending
+    expect(result.isError).toBe(true)
+    expect((await registry.list())[0]).toMatchObject({ state: 'settled', result: null })
+    expect(engine.disposed).toBe(2)
+  })
+
+  it('does not publish run-end when an uncontrolled run cannot be disposed', async () => {
+    const { ctx, engine, parent, session } = await setup()
+    engine.disposeErrors.push(new Error('uncontrolled cleanup failure'))
+    const pending = execute(ctx, { script: SCRIPT, meta: META }, { agent: parent })
+    await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
+    engine.settleRun(WorkflowRunId('run-1'), { value: 1, stopReason: 'completed', agentsStarted: 0 })
+
+    const result = await pending
+    expect(result.isError).toBe(true)
+    expect(session.events.map(event => event.type)).toEqual(['tool-workflow/run-start'])
+  })
+
+  it('does not execute a repeated durable tool call after settlement', async () => {
+    const { ctx, engine, parent } = await setupControlled({
+      leaseDurationMs: 200,
+      heartbeatIntervalMs: 20,
+    })
+    const first = execute(ctx, { script: SCRIPT, meta: META }, { agent: parent, callId: 'same-call' })
+    await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
+    const runId = engine.requests[0]!.runId
+    if (runId === undefined) throw new Error('controlled tool call must pass a run id')
+    engine.settleRun(runId, { value: 1, stopReason: 'completed', agentsStarted: 0 })
+    expect((await first).isError).toBe(false)
+
+    const repeated = await execute(ctx, { script: SCRIPT, meta: META }, { agent: parent, callId: 'same-call' })
+    expect(repeated.isError).toBe(true)
+    expect((repeated.content[0] as { text: string }).text).toContain('settled workflow cannot be acquired')
+    expect(engine.requests).toHaveLength(1)
+  })
+
+  it('refuses to replay an interrupted durable call without cold recovery', async () => {
+    const { ctx, engine, parent, registry } = await setupControlled({
+      leaseDurationMs: 200,
+      heartbeatIntervalMs: 20,
+    })
+    const first = execute(ctx, { script: SCRIPT, meta: META }, { agent: parent, callId: 'interrupted-call' })
+    await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
+    const runId = engine.requests[0]!.runId
+    if (runId === undefined) throw new Error('controlled tool call must pass a run id')
+    engine.settleRun(runId, { value: 1, stopReason: 'completed', agentsStarted: 0 })
+    expect((await first).isError).toBe(false)
+
+    const settled = (await registry.list())[0]
+    if (settled === undefined) throw new Error('expected the controlled record to be persisted')
+    const interrupted = {
+      ...settled,
+      state: 'interrupted' as const,
+      ownerId: null,
+      leaseId: null,
+      acquiredAt: null,
+      expiresAt: null,
+      heartbeatAt: null,
+      result: null,
+    }
+    await registry.open(settled.id).save(interrupted, settled)
+
+    const repeated = await execute(ctx, { script: SCRIPT, meta: META }, {
+      agent: parent,
+      callId: 'interrupted-call',
+    })
+    expect(repeated.isError).toBe(true)
+    expect((repeated.content[0] as { text: string }).text).toContain('cold recovery provider')
+    expect(engine.requests).toHaveLength(1)
+  })
+
+  it('refuses to replay an expired active durable call without cold recovery', async () => {
+    const { ctx, engine, parent, registry } = await setupControlled({
+      leaseDurationMs: 200,
+      heartbeatIntervalMs: 20,
+    })
+    const first = execute(ctx, { script: SCRIPT, meta: META }, { agent: parent, callId: 'expired-call' })
+    await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
+    const runId = engine.requests[0]!.runId
+    if (runId === undefined) throw new Error('controlled tool call must pass a run id')
+    engine.settleRun(runId, { value: 1, stopReason: 'completed', agentsStarted: 0 })
+    expect((await first).isError).toBe(false)
+
+    const settled = (await registry.list())[0]
+    if (settled === undefined) throw new Error('expected the controlled record to be persisted')
+    const expired = {
+      ...settled,
+      state: 'running' as const,
+      ownerId: WorkflowOwnerId('expired-owner'),
+      leaseId: WorkflowLeaseId('expired-lease'),
+      generation: settled.generation + 1,
+      acquiredAt: 0,
+      expiresAt: 1,
+      heartbeatAt: 0,
+      result: null,
+    }
+    await registry.open(settled.id).save(expired, settled)
+
+    const repeated = await execute(ctx, { script: SCRIPT, meta: META }, {
+      agent: parent,
+      callId: 'expired-call',
+    })
+    expect(repeated.isError).toBe(true)
+    expect((repeated.content[0] as { text: string }).text).toContain('cold recovery provider')
+    expect((await registry.list())[0]?.state).toBe('interrupted')
+    expect(engine.requests).toHaveLength(1)
   })
 
   it('registers under a configured toolName and unregisters on fiber dispose (HMR safety)', async () => {

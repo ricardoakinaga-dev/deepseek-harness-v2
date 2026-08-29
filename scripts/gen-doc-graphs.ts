@@ -566,6 +566,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'One engine per context, as in bash, with no named-provider registry; the general workflow and fixed Ralph consumers start runs whose agent() calls fan out through ctx.subagents.',
   },
   {
+    key: 'workflowControlRegistry',
+    pkg: 'workflow',
+    title: 'Durable workflow-control registry',
+    mode: 'seam',
+    implementations: ['workflow-control-file'],
+    consumers: ['tool-workflow'],
+    note: 'The host-only registry exposes per-record persistence to the top-level workflow consumer; the CLI reads and cancels through the same provider, while neither surface reconstructs a cold worker or parent Agent.',
+  },
+  {
     key: 'lsp',
     pkg: 'lsp',
     title: 'Language-server navigation seam',

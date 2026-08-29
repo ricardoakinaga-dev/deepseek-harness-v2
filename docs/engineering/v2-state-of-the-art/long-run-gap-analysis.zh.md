@@ -8,7 +8,7 @@
 
 Jobs 在 [`packages/jobs/jobs-local`](../../../packages/jobs/jobs-local/README.zh.md) 中跟踪归属、限制活跃工作并尝试清理。Workflow worker 在 [`packages/workflow/workflow-worker-thread`](../../../packages/workflow/workflow-worker-thread/README.zh.md) 中限制终止时间、清理环境并回收子资源。Subagent 释放、agent-loop 取消、ACP 进程终止和 session write-behind 都有针对性测试。
 
-CLI shutdown controller 在 [`apps/cli/src/process-shutdown.ts`](../../../apps/cli/src/process-shutdown.ts) 中合并信号，并在重复中断时升级。Session persistence 有显式 flush barrier、跨进程 mutation fence、有界删除，SQLite 测试覆盖大型 event batch。[`scripts/quality/agent-soak.ts`](../../../scripts/quality/agent-soak.ts) 运行 100 session × 500 turn，追加 100,000 event，加载每个 session，删除每个 artifact，并检查 RSS、event-loop delay、active resources 和剩余 session。[`scripts/quality/agent-loop-soak.ts`](../../../scripts/quality/agent-loop-soak.ts) 创建并恢复真实 agent，通过确定性 adapter 驱动 AgentLoop，检查持久化事件，释放两个 handle 并删除每个 transcript。这些控制很有价值，但不能证明数小时的资源斜率，也不覆盖实时 subagent/workflow owner。
+CLI shutdown controller 在 [`apps/cli/src/process-shutdown.ts`](../../../apps/cli/src/process-shutdown.ts) 中合并信号，并在重复中断时升级。Session persistence 有显式 flush barrier、跨进程 mutation fence、有界删除，SQLite 测试覆盖大型 event batch。[`scripts/quality/agent-soak.ts`](../../../scripts/quality/agent-soak.ts) 运行 100 session × 500 turn，追加 100,000 event，加载每个 session，删除每个 artifact，并检查 RSS、event-loop delay、active resources、剩余 session、100 ms memory sample 和 endpoint slope。[`scripts/quality/agent-loop-soak.ts`](../../../scripts/quality/agent-loop-soak.ts) 创建并恢复真实 agent，通过确定性 adapter 驱动 AgentLoop，检查持久化事件，释放两个 handle，删除每个 transcript，并记录同样的短时 memory series。这些控制很有价值，但不能证明要求时长内的资源行为，也不覆盖实时 subagent/workflow owner。
 
 ## 保留与 teardown 缺口
 

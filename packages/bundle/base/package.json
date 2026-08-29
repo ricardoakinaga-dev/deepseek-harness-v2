@@ -125,6 +125,7 @@
     "@deepseek-ai/dsh-web-fetch-http": "workspace:^",
     "@deepseek-ai/dsh-web-search-deepseek": "workspace:^",
     "@deepseek-ai/dsh-workflow-worker-thread": "workspace:^",
+    "@deepseek-ai/dsh-workflow-control-file": "workspace:^",
     "@deepseek-ai/dsh-agent-instructions": "workspace:^"
   },
   "peerDependencies": {

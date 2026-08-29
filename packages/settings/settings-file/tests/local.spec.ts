@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile as fsWriteFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { FileSettingsProvider, resolveSpec } from '../src/index.ts'
@@ -19,6 +21,11 @@ const ThemeSchema: z<ThemeConfig> = z.object({
 })
 
 const cleanups: Array<() => Promise<void>> = []
+const execFileAsync = promisify(execFile)
+
+function writeFile(path: string, text: string, options?: { mode?: number }): Promise<void> {
+  return fsWriteFile(path, text, { ...options, mode: options?.mode ?? 0o600 })
+}
 
 afterEach(async () => {
   while (cleanups.length > 0) await cleanups.pop()!()
@@ -128,6 +135,13 @@ describe('boot and reads', () => {
     expect(scope.get()).toEqual({ theme: 'dark', fontSize: 14 })
   })
 
+  it.skipIf(process.platform === 'win32')('fails loud at boot when the document is readable beyond its owner', async () => {
+    const dir = await tempDir()
+    const path = join(dir, 'settings.yaml')
+    await writeFile(path, 'ui-theme:\n  theme: light\n', { mode: 0o644 })
+    await expect(boot({ path, watch: false })).rejects.toThrow(/readable beyond its owner \(mode 644\)/)
+  })
+
   it.skipIf(process.platform === 'win32')('fails loud at boot when the document exists but is unreadable', async () => {
     const dir = await tempDir()
     const path = join(dir, 'settings.yaml')
@@ -137,11 +151,27 @@ describe('boot and reads', () => {
     await expect(boot({ path, watch: false })).rejects.toThrow(/EACCES|permission/i)
   })
 
+  it('does not read a settings document through a planted symlink', async () => {
+    const dir = await tempDir()
+    const path = join(dir, 'settings.yaml')
+    const victim = join(dir, 'victim.yaml')
+    await writeFile(victim, 'ui-theme:\n  theme: light\n')
+    await symlink(victim, path)
+    await expect(boot({ path, watch: false })).rejects.toThrow(/regular file|symbolic link|ELOOP/i)
+  })
+
   it('fails loud when the document path names a directory', async () => {
     const dir = await tempDir()
     const path = join(dir, 'settings.yaml')
     await mkdir(path)
-    await expect(boot({ path, watch: false })).rejects.toThrow(/EISDIR|directory/i)
+    await expect(boot({ path, watch: false })).rejects.toThrow(/EISDIR|directory|regular file/i)
+  })
+
+  it.skipIf(process.platform === 'win32')('fails loud when the document path names a FIFO', async () => {
+    const dir = await tempDir()
+    const path = join(dir, 'settings.yaml')
+    await execFileAsync('mkfifo', [path])
+    await expect(boot({ path, watch: false })).rejects.toThrow(/regular file/i)
   })
 
   it('fails loud on an unsupported extension', async () => {

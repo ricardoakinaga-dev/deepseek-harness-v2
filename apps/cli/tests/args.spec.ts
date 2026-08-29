@@ -107,6 +107,10 @@ describe('parseDshArgs', () => {
       .toEqual({ mode: 'workflow-inspect', profile: 'web', run: 'run-1', session: 'session-1', json: true })
     expect(parse(['workflow', 'validate', 'run-1', '--profile', 'web']))
       .toEqual({ mode: 'workflow-validate', profile: 'web', run: 'run-1', json: false })
+    expect(parse(['workflow', 'status', 'run-1', '--profile', 'web', '--session', 'session-1', '--json']))
+      .toEqual({ mode: 'workflow-status', profile: 'web', run: 'run-1', session: 'session-1', json: true })
+    expect(parse(['workflow', 'cancel', 'run-1', '--profile', 'web', '--reason', 'operator stop']))
+      .toEqual({ mode: 'workflow-cancel', profile: 'web', run: 'run-1', reason: 'operator stop', json: false })
     expect(parse(['workflow', 'run', '--profile', 'web', '--json', 'script.js']))
       .toEqual({ mode: 'workflow-run', profile: 'web', args: ['script.js'], json: true })
     expect(parse(['session', 'delete', 'session-1', '--profile', 'web', '--yes', '--json']))
@@ -211,6 +215,9 @@ describe('parseDshArgs', () => {
     expect(exitCode(['workflow', 'list'])).toBe(CLI_EXIT_CODES.usage)
     expect(exitCode(['workflow', 'inspect', ''])).toBe(CLI_EXIT_CODES.usage)
     expect(exitCode(['workflow', 'validate', 'run-1', '--profile', ''])).toBe(CLI_EXIT_CODES.usage)
+    expect(exitCode(['workflow', 'status', 'run-1', '--profile', ''])).toBe(CLI_EXIT_CODES.usage)
+    expect(exitCode(['workflow', 'cancel', 'run-1', '--profile', '', '--reason', 'stop'])).toBe(CLI_EXIT_CODES.usage)
+    expect(exitCode(['workflow', 'cancel', 'run-1', '--profile', 'web', '--reason', ''])).toBe(CLI_EXIT_CODES.usage)
     // A dump never runs app command-line providers, so it cannot show what
     // those flags would decide; printing a tree that differs from the same
     // invocation's boot would mislead.

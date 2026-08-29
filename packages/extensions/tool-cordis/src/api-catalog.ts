@@ -2326,6 +2326,31 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'workflowControlRegistry',
+    summary: 'Host-side registry for durable workflow-control records.',
+    description: 'Host-side registry for durable workflow-control records. Providers expose one per-record persistence adapter and enumerate records for operational readers; the registry never owns a live engine run.',
+    methods: [
+      {
+        signature: 'abstract open(id: WorkflowControlId): WorkflowControlPersistence',
+        description: 'Open the provider-owned persistence adapter for one opaque control id.',
+        parameters: [{ name: 'id', description: 'durable workflow-control identity.' }],
+        returns: 'a per-record persistence adapter.',
+      },
+      {
+        signature: 'abstract list(): Promise<readonly WorkflowControlRecord[]>',
+        description: 'List validated durable records currently visible to the provider.',
+        parameters: [],
+        returns: 'records in provider-defined deterministic order.',
+      },
+      {
+        signature: 'abstract requestCancel(id: WorkflowControlId, reason?: string): Promise<WorkflowControlRecord>',
+        description: 'Request cancellation without claiming the live owner\'s lease.',
+        parameters: [{ name: 'id', description: 'durable workflow-control identity.' }, { name: 'reason', description: 'optional operator-visible cancellation reason.' }],
+        returns: 'the resulting durable record.',
+      },
+    ],
+  },
+  {
     key: 'workflowEngine',
     summary: 'Workflow Service Definition contract.',
     description: 'Workflow Service Definition contract. Invalid requests throw before publication; a live run is holder-owned, its result never rejects, cancellation and disposal are bounded, and disposal waits for child cleanup within that bound. Lifecycle listener failures are contained, and `workflow/end` fires exactly once as the result settles.',
@@ -3610,10 +3635,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'JsonSchemaType',
     declaration: 'export type JsonSchemaType = \'object\' | \'array\' | \'string\' | \'number\' | \'integer\' | \'boolean\' | \'null\';',
-  },
-  {
-    name: 'JsonValue',
-    declaration: 'export type JsonValue = null | boolean | number | string | JsonValue[] | {\n    [key: string]: JsonValue;\n};',
   },
   {
     name: 'KnobState',
@@ -5076,8 +5097,52 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type WorkflowAgentOutcome = \'completed\' | \'failed\' | \'cancelled\';',
   },
   {
+    name: 'WorkflowCheckpoint',
+    declaration: 'export interface WorkflowCheckpoint {\n    readonly nextStep: WorkflowJsonValue;\n    readonly operationId: WorkflowOperationId;\n    readonly idempotencyKey: WorkflowIdempotencyKey | null;\n    readonly value: WorkflowJsonValue | null;\n}',
+  },
+  {
+    name: 'WorkflowControlId',
+    declaration: 'export type WorkflowControlId = Branded<\'WorkflowControlId\'>;',
+  },
+  {
+    name: 'WorkflowControlPersistence',
+    declaration: 'export interface WorkflowControlPersistence {\n    load(): Promise<unknown>;\n    save(record: WorkflowControlRecord, expected: WorkflowControlRecord | null): Promise<void>;\n    withExclusive<T>(operation: (transaction: WorkflowControlPersistenceTransaction) => Promise<T>): Promise<T>;\n}',
+  },
+  {
+    name: 'WorkflowControlPersistenceTransaction',
+    declaration: 'export interface WorkflowControlPersistenceTransaction {\n    load(): Promise<unknown>;\n    save(record: WorkflowControlRecord, expected: WorkflowControlRecord | null): Promise<void>;\n}',
+  },
+  {
+    name: 'WorkflowControlRecord',
+    declaration: 'export interface WorkflowControlRecord {\n    readonly kind: \'workflow-control\';\n    readonly version: typeof WORKFLOW_CONTROL_VERSION;\n    readonly id: WorkflowControlId;\n    readonly requestFingerprint: string;\n    readonly state: WorkflowControlState;\n    readonly ownerId: WorkflowOwnerId | null;\n    readonly leaseId: WorkflowLeaseId | null;\n    readonly generation: number;\n    readonly acquiredAt: number | null;\n    readonly expiresAt: number | null;\n    readonly heartbeatAt: number | null;\n    readonly nextStep: WorkflowJsonValue | null;\n    readonly checkpoint: WorkflowCheckpoint | null;\n    readonly attempts: number;\n    readonly maxAttempts: number;\n    readonly cancellationReason: string | null;\n    readonly sideEffect: WorkflowSideEffectRecord | null;\n    readonly result: WorkflowJsonValue | null;\n}',
+  },
+  {
+    name: 'WorkflowControlState',
+    declaration: 'export type WorkflowControlState = \'queued\' | \'admitted\' | \'running\' | \'cancelling\' | \'settled\' | \'interrupted\' | \'unsafe-resume\';',
+  },
+  {
+    name: 'WorkflowIdempotencyKey',
+    declaration: 'export type WorkflowIdempotencyKey = Branded<\'WorkflowIdempotencyKey\'>;',
+  },
+  {
+    name: 'WorkflowJsonValue',
+    declaration: 'export type WorkflowJsonValue = null | boolean | number | string | readonly WorkflowJsonValue[] | {\n    readonly [key: string]: WorkflowJsonValue;\n};',
+  },
+  {
+    name: 'WorkflowLeaseId',
+    declaration: 'export type WorkflowLeaseId = Branded<\'WorkflowLeaseId\'>;',
+  },
+  {
     name: 'WorkflowMeta',
     declaration: 'export interface WorkflowMeta {\n    name: string;\n    description: string;\n    whenToUse?: string;\n    phases?: WorkflowPhase[];\n}',
+  },
+  {
+    name: 'WorkflowOperationId',
+    declaration: 'export type WorkflowOperationId = Branded<\'WorkflowOperationId\'>;',
+  },
+  {
+    name: 'WorkflowOwnerId',
+    declaration: 'export type WorkflowOwnerId = Branded<\'WorkflowOwnerId\'>;',
   },
   {
     name: 'WorkflowPhase',
@@ -5104,8 +5169,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkflowRunInfo {\n    id: WorkflowRunId;\n    meta: WorkflowMeta;\n}',
   },
   {
+    name: 'WorkflowSideEffectRecord',
+    declaration: 'export interface WorkflowSideEffectRecord {\n    readonly operationId: WorkflowOperationId;\n    readonly idempotencyKey: WorkflowIdempotencyKey | null;\n    readonly idempotent: boolean;\n    readonly settled: boolean;\n    readonly value: WorkflowJsonValue | null;\n}',
+  },
+  {
     name: 'WorkflowStartRequest',
-    declaration: 'export interface WorkflowStartRequest {\n    script: string;\n    meta: WorkflowMeta;\n    args?: unknown;\n    subagentProvider?: string;\n    maxTotalAgents?: number;\n    parent: Agent;\n    signal?: AbortSignal;\n}',
+    declaration: 'export interface WorkflowStartRequest {\n    script: string;\n    meta: WorkflowMeta;\n    args?: unknown;\n    subagentProvider?: string;\n    maxTotalAgents?: number;\n    runId?: WorkflowRunId;\n    parent: Agent;\n    signal?: AbortSignal;\n}',
   },
   {
     name: 'WorkflowStopReason',

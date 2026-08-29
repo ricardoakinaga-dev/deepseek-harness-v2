@@ -22,6 +22,14 @@
 
 基线写入器通过 `pnpm run production-boundary:check -- write --input <results.json>` 接受明确且已清理的 JSON 输入。每条结果记录命令、时间戳、持续时间、退出码、峰值 RSS、测试或 gate assertion 计数、跳过项、警告、文本证据引用、带 checksum 的 evidence file 和已清理的环境元数据。`passed` 结果至少需要一个成功 assertion，以及位于 `artifacts/engineering/production-boundary/` 下、包含自身 command marker 的 generated `test-log` 或 `report`；现有 source file 不能被重新标记为 proof。`write` 会把 baseline 与 readiness companion 作为一个可恢复的 pair 暂存，`--json` 会输出结构化的成功和失败结果。在 provider、原生平台、签名、生产环境以及其他需要外部授权的证据不可用时，`MVP` 是本地能诚实声明的最高分类。
 
+## Phase 4 production-candidate 证据
+
+运行 `pnpm run production-candidate:check`，验证 `artifacts/engineering/phase4/baseline.json` 和 `readiness.json`。该检查是只读的：它验证 Phase 4 类别矩阵、commit 和 worktree fingerprint、configuration fingerprint、主机／toolchain identity、配对记录 checksum 以及每个带 checksum 的 evidence file。它不会重新运行 endurance、provider、native、signing 或 release command。
+
+使用 `pnpm run production-candidate:check -- write --input <results.json>` 时，只能提供明确且已清理的 category matrix。每个类别必须恰好出现一次。`PROVEN` 要求当前 Phase 4 的相应类型执行证据；`PARTIAL`、`UNAVAILABLE`、`FAILED`、`STALE` 和 `NOT_RUN` 都要求 reason。已有记录绝不会被覆盖。Writer 会校验提交的 evidence 和 binding，但不会独立重新运行 provider、native host、signer 或 release service；在接入可信的 signed release receipt 前，promotion 硬性限制为 `MVP`。`scripts/engineering/phase4-qualification-evidence.ts` 会验证 provider 与 native qualification record，而不保存 credential value；`scripts/engineering/phase4-data-evidence.ts` 提供非破坏性的 backup、restore、完整性和 retention report-only 证据。
+
+主机构建完成后运行 `pnpm run production-candidate:package-smoke`，通过 Node 的 package export map 导入公开的 `@deepseek-ai/dsh-workflow/control` 子路径和 `@deepseek-ai/dsh-workflow-control-file` provider。这是 artifact plane 检查；它不替代 source plane 测试，也不证明 registry 中已发布的 package。
+
 ## Active Agent Note 查询
 
 运行 `pnpm run knowledge:notes`，对 active Agent Note 执行只读、临时查询。使用 `--query <text>`、`--lifecycle`、`--class` 和 `--limit` 缩小结果；`--json` 输出带仓库相对路径的有限元数据记录，不包含 note 正文。命令直接读取生命周期／类别目录树，排除冻结的 archive，绝不会写入索引或修改 note。

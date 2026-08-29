@@ -9,11 +9,14 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
   WorkflowAgentOutcome, WorkflowRunId, WorkflowStopReason,
 } from '@deepseek-ai/dsh-workflow/types'
+import type { WorkflowControlId } from '@deepseek-ai/dsh-workflow/control'
 
 /** Opens one durable top-level workflow run record. */
 export interface ToolWorkflowRunStartData {
   readonly runId: WorkflowRunId
   readonly name: string
+  /** Host-only durable control identity, present when a registry provider is mounted. */
+  readonly controlId?: WorkflowControlId
 }
 
 /** Records one workflow member after its child Session is published. */

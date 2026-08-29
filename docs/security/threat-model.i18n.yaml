@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/security/threat-model.md
-threat-model.md: 67ef86c355744f37d755dfd6fcb44c74c899c85e
-threat-model.zh.md: c9c7a63c6179413ca61031975e848be4df51e837
+threat-model.md: 44aae755c71d451d125d8bcd28145e87d813cd11
+threat-model.zh.md: a969440879a69f335147b45af19736bc59ae7f95

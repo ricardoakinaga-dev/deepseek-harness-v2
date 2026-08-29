@@ -4,7 +4,7 @@ English | [中文](workflow.zh.md)
 
 The workflow seam lets an agent run a model-written orchestration SCRIPT that starts subagents. Like [subagent](subagent.md) it is **one optional capability**, not part of the agent loop, so its types and operations live here rather than in [core.md](core.md). Like bash, it permits ONE engine implementation per context to provide `ctx.workflowEngine`; there is no named-provider registry (a second engine replaces the first through plugin configuration rather than running beside it).
 
-Service Definition: [dsh-workflow](../../packages/workflow/workflow) (`ctx.workflowEngine` + the vocabulary below). The Service Provider is [dsh-workflow-worker-thread](../../packages/workflow/workflow-worker-thread) (a `node:worker_threads` engine — one worker per run, the script's vm context inside it); the model-facing Consumer is [dsh-tool-workflow](../../packages/workflow/tool-workflow). The proposal and rationale: [the dynamic-workflows Agent Note](../../.agents/notes/implemented/feature/2026-07-05-dynamic-workflows.md).
+Service Definition: [dsh-workflow](../../packages/workflow/workflow) (`ctx.workflowEngine` + the vocabulary below). The live Service Provider is [dsh-workflow-worker-thread](../../packages/workflow/workflow-worker-thread) (a `node:worker_threads` engine — one worker per run, the script's vm context inside it); [dsh-workflow-control-file](../../packages/workflow/workflow-control-file) provides the optional host-side `ctx.workflowControlRegistry`; the model-facing Consumer is [dsh-tool-workflow](../../packages/workflow/tool-workflow). The proposal and rationale: [the dynamic-workflows Agent Note](../../.agents/notes/implemented/feature/2026-07-05-dynamic-workflows.md).
 
 Sources: browser-safe vocabulary in [`packages/workflow/workflow/src/types.ts`](../../packages/workflow/workflow/src/types.ts), Host request and live-run handles in [`runtime-types.ts`](../../packages/workflow/workflow/src/runtime-types.ts).
 
@@ -29,6 +29,8 @@ interface WorkflowStartRequest {
   subagentProvider?: string
   /** Optional per-run total-child ceiling. */
   maxTotalAgents?: number
+  /** Optional host-assigned run identity used by durable workflow control. */
+  runId?: WorkflowRunId
   /** The agent on whose behalf the run executes (parent of every child). */
   parent: Agent
   /** Cancels the run when aborted. */
@@ -119,9 +121,17 @@ Hook misuse inside a script — bad arguments, unknown/deferred `agent()` option
 
 The `workflow/*` events (`workflow/start`, `workflow/phase`, `workflow/log`, `workflow/agent-start`, `workflow/agent-end`, `workflow/end` — see the [events catalog](#cordis-surface)) are **observe-only** emits carrying DATA SNAPSHOTS: every payload starts with `WorkflowRunInfo` (id + meta), never the live `WorkflowRun`, so a subscriber cannot gain `cancel`/`dispose`, and `workflow/end` deliberately omits the result value (a listener observing outcomes must not receive a mutable alias of the caller's result). Every emit is per-listener contained — a throwing subscriber is logged, never propagated, and cannot starve the listeners registered after it — and every listener receives its own payload clone, so mutating it corrupts neither the engine nor other listeners; the containment mirrors `subagent/start`/`subagent/end`.
 
+## Durable control persistence
+
+`WorkflowControlPersistence.save(record, expected)` is the write contract for the host-side controller. `expected` is `null` when the record must be absent; otherwise it is the validated record observed immediately before the mutation. A durable provider must compare that value and reject a stale replacement atomically. The controller's process-local queue protects one adapter instance only; it does not substitute for provider-level conditional storage.
+
+`WorkflowControlPersistence.withExclusive(operation)` is the provider-owned transaction for lifecycle steps that must remain serialized across processes. Every controller mutation uses its transaction, and `WorkflowController.start()` additionally publishes `running` and calls the synchronous engine start while the provider lock is held. A provider that cannot keep its conditional-write lock through that callback cannot claim cross-process mutation or start fencing. A cancellation request wins over a later successful settlement; only a cancellation settlement without a result can close a `cancelling` record.
+
+`@deepseek-ai/dsh-workflow-control-file` supplies the local JSON provider and `ctx.workflowControlRegistry`: it locks and re-reads before each replacement, writes with `0600` permissions and atomic rename, enumerates canonical records, and accepts owner-independent cancellation requests. Its tests cover reopen, same-file stale-writer races, registry discovery, and cancellation. When lease or engine-start cleanup fails, the controller fences the record as `unsafe-resume` before propagating the failure. It remains a local provider; session-event correlation is supplied by the top-level workflow consumer, while cold live-run recovery, encryption, and cross-host coordination are still required for production use.
+
 ## Durable Chat records
 
-The top-level `dsh-tool-workflow` consumer projects display facts into its calling parent Session without changing execution ownership. It writes `tool-workflow/run-start` after a run is accepted, pairs member start and end by `runId + seq`, and writes `tool-workflow/run-end` only after the result is known and disposal reaches quiescence. Nested transport calls write no record. The first append failure disables later writes for that run, so the log remains empty or a legal continuous prefix and the tool result is unchanged.
+The top-level `dsh-tool-workflow` consumer projects display facts into its calling parent Session without changing execution ownership. When the control registry is present, it derives a stable control id from the parent session and tool call, passes a host-assigned run id to the engine, and includes that control id in `tool-workflow/run-start`; the owner heartbeat observes cancellation and the controller settles the control record after run cleanup. Without the registry, the existing foreground path remains available. Nested transport calls write no workflow or control record. An interrupted record, including an active record whose lease expires during admission, is refused by this consumer because the script and worker state cannot be reconstructed for cold replay; a future recovery provider must own that reconstruction before resumption is enabled. The first append failure disables later writes for that run, so the log remains empty or a legal continuous prefix and the tool result is unchanged.
 
 `dsh-tool-workflow/invariant` validates the same protocol before live commit and when a Session is loaded: one start per run, positive unique member sequences, paired member endings, no run ending with open members, and no updates after the run ending. A missing member ending or run ending at the log tail is valid interruption evidence rather than corruption.
 
@@ -134,6 +144,37 @@ The top-level `dsh-tool-workflow` consumer projects display facts into its calli
 ## Cordis API
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
+
+<a id="ctxworkflowcontrolregistry--workflowcontrolregistry-abstract-seam"></a>
+
+### `ctx.workflowControlRegistry` — `WorkflowControlRegistry` (abstract seam)
+
+Host-side registry for durable workflow-control records. Providers expose one per-record persistence adapter and enumerate records for operational readers; the registry never owns a live engine run.
+
+```ts cordis-catalog
+/**
+ * Open the provider-owned persistence adapter for one opaque control id.
+ * @param id - durable workflow-control identity.
+ * @returns a per-record persistence adapter.
+ */
+abstract open(id: WorkflowControlId): WorkflowControlPersistence
+
+/**
+ * List validated durable records currently visible to the provider.
+ * @returns records in provider-defined deterministic order.
+ */
+abstract list(): Promise<readonly WorkflowControlRecord[]>
+
+/**
+ * Request cancellation without claiming the live owner's lease.
+ * @param id - durable workflow-control identity.
+ * @param reason - optional operator-visible cancellation reason.
+ * @returns the resulting durable record.
+ */
+abstract requestCancel(id: WorkflowControlId, reason?: string): Promise<WorkflowControlRecord>
+```
+
+Source: [`packages/workflow/workflow/src/control.ts`](../../packages/workflow/workflow/src/control.ts)
 
 <a id="ctxworkflowengine--workflowengine-abstract-seam"></a>
 

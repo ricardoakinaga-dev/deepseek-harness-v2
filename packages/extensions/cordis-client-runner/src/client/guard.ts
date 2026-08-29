@@ -19,6 +19,8 @@ import type { SlotRegistry } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ThemeRuntime } from '@deepseek-ai/dsh-client-ui-theme/client'
 
 /** Facade verbs beyond declared services (host CTX_VERBS twin). */
+// Browser and host facades intentionally keep these policy lists identical.
+/* jscpd:ignore-start */
 const CTX_VERBS = new Set([
   'effect', 'on', 'once', 'provide', 'timeout', 'interval', 'setTimeout', 'setInterval', 'throttle', 'debounce',
 ])
@@ -29,6 +31,7 @@ const PROTECTED_SERVICES = new Set([
   'credentials', 'session', 'sessions', 'fs', 'web', 'shell', 'bash', 'pwsh', 'subprocess',
   'terminal', 'llm', 'agent', 'agents', 'subagent', 'workflow', 'dynamicCordisRunner',
 ])
+/* jscpd:ignore-end */
 
 /** One package's slot-registration ledger row (contribution projection source). */
 export interface DynamicCordisSlotLedgerRow {

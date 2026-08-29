@@ -10,7 +10,8 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { watch as chokidarWatch } from 'chokidar'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { lstat, mkdir, open, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve } from 'node:path'
 import { Document, parseDocument } from 'yaml'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -101,6 +102,74 @@ function isEEXIST(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === 'EEXIST'
 }
 
+/** Permission bits outside the owner; settings may contain personal values. */
+const GROUP_OTHER_BITS = 0o077
+
+/**
+ * Reject a settings document that other OS users can read on POSIX hosts.
+ * Creation and replacement request `0600`, but an external editor or restored
+ * copy can carry broader permissions; serving that document would violate the
+ * provider's owner-only storage promise. Windows ACLs are not represented by
+ * POSIX mode bits, so this check is skipped there.
+ * @param filename - absolute path of the settings document.
+ * @throws when an existing POSIX document has group or other permission bits.
+ */
+async function assertOwnerOnly(filename: string): Promise<void> {
+  const handle = await openOwnerOnly(filename)
+  await handle?.close()
+}
+
+/** Open a settings document without following its final symlink. */
+async function openOwnerOnly(filename: string): Promise<Awaited<ReturnType<typeof open>> | undefined> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined
+  try {
+    const noFollow = typeof constants.O_NOFOLLOW === 'number' ? constants.O_NOFOLLOW : 0
+    const noBlock = typeof constants.O_NONBLOCK === 'number' ? constants.O_NONBLOCK : 0
+    // Windows does not expose O_NOFOLLOW. The lstat is only a pre-open
+    // symlink check there; POSIX hosts retain the atomic descriptor flag.
+    if (noFollow === 0) {
+      const pathMetadata = await lstat(filename)
+      if (pathMetadata.isSymbolicLink()) throw new Error(`settings-file: ${filename} must be a regular file`)
+    }
+    handle = await open(filename, constants.O_RDONLY | noFollow | noBlock)
+    const metadata = await handle.stat()
+    if (!metadata.isFile()) {
+      throw new Error(`settings-file: ${filename} must be a regular file`)
+    }
+    const mode = metadata.mode
+    /* v8 ignore next 2 -- native Windows has no POSIX mode enforcement. */
+    if (process.platform !== 'win32' && (mode & GROUP_OTHER_BITS) !== 0) {
+      throw new Error(
+        `settings-file: ${filename} is readable beyond its owner (mode ${(mode & 0o777).toString(8)});`
+        + ` run "chmod 600 ${filename}" before starting again`,
+      )
+    }
+    return handle
+  } catch (error) {
+    /* v8 ignore next 3 -- the no-follow flag is unavailable on native Windows. */
+    if ((error as NodeJS.ErrnoException | null)?.code === 'ELOOP') {
+      throw new Error(`settings-file: ${filename} must be a regular file`)
+    }
+    if (isENOENT(error)) {
+      await handle?.close()
+      return
+    }
+    await handle?.close()
+    throw error
+  }
+}
+
+/** Read a settings document from the descriptor whose mode was just checked. */
+async function readOwnerOnlyFile(filename: string): Promise<string | undefined> {
+  const handle = await openOwnerOnly(filename)
+  if (handle === undefined) return undefined
+  try {
+    return await handle.readFile({ encoding: 'utf8' })
+  } finally {
+    await handle.close()
+  }
+}
+
 /** File-backed settings provider (`settings.yaml`/`.json`). */
 export class FileSettingsProvider extends SettingsProvider {
   static Config: z<Config> = z.object({
@@ -154,6 +223,7 @@ export class FileSettingsProvider extends SettingsProvider {
     return this.enqueue(async () => {
       await mkdir(dirname(this.spec.filename), { recursive: true, mode: 0o700 })
       await withFileLock(this.spec.filename, async () => {
+        await assertOwnerOnly(this.spec.filename)
         try {
           await writeFile(this.spec.filename, '', { flag: 'wx', mode: 0o600 })
         } catch (error) {
@@ -168,11 +238,8 @@ export class FileSettingsProvider extends SettingsProvider {
   }
 
   protected async load(): Promise<Record<string, unknown>> {
-    let text: string
-    try {
-      text = await readFile(this.spec.filename, 'utf8')
-    } catch (error) {
-      if (!isENOENT(error)) throw error
+    const text = await readOwnerOnlyFile(this.spec.filename)
+    if (text === undefined) {
       this.text = undefined
       return {}
     }
@@ -319,13 +386,7 @@ export class FileSettingsProvider extends SettingsProvider {
    * and keeps the last good document, a write fails loud.
    */
   private async reconcileFromDisk(): Promise<void> {
-    let text: string | undefined
-    try {
-      text = await readFile(this.spec.filename, 'utf8')
-    } catch (error) {
-      if (!isENOENT(error)) throw error
-      text = undefined
-    }
+    const text = await readOwnerOnlyFile(this.spec.filename)
     if (text === this.text || this.isClosed()) return
     if (text === undefined) {
       this.text = undefined

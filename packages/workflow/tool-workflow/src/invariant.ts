@@ -82,6 +82,7 @@ function applyEvent(trace: WorkflowTrace, event: SessionEvent, fail: InvariantFa
       if (typeof data.name !== 'string' || data.name.length === 0) {
         fail('tool-workflow/run-start name must be a non-empty string')
       }
+      if (data.controlId !== undefined) stringId(data.controlId, 'tool-workflow/run-start controlId', fail)
       if (trace.has(runId)) fail(`tool-workflow/run-start repeats run ${runId}`)
       trace.set(runId, { ended: false, members: new Map() })
       return

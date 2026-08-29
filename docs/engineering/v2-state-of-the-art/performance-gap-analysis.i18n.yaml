@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/engineering/v2-state-of-the-art/performance-gap-analysis.md
-performance-gap-analysis.md: 19227ff918ddfa7ea943326baf75776f70deeafe
-performance-gap-analysis.zh.md: 5faf6475c60de09d7589600106a17f40ccae8235
+performance-gap-analysis.md: ff9dfc8de77411dd8087bdb4129b9f31c89aadee
+performance-gap-analysis.zh.md: 10285be740934b4a3dd2a45be18393a1a924145d

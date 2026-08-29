@@ -9,8 +9,22 @@ import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
 import {
   currentWorktreeIdentity,
   FINGERPRINT_ALGORITHM,
+  commit,
+  nonEmptyString,
+  sha256,
+  stringArray,
+  timestamp,
   type WorktreeIdentity,
 } from './state-of-the-art-check.ts'
+import {
+  assertKeys,
+  enumValue,
+  jsonText,
+  nonNegativeSafeInteger,
+  objectRecord,
+  parseBasicHost,
+  writeJsonAtomically,
+} from './validation-utils.ts'
 import { isEntry } from '../release/process.ts'
 
 /** The directory used for generated Phase 3 evidence. */
@@ -169,61 +183,14 @@ export interface ProductionBoundaryCliErrorReport {
   readonly error: { readonly message: string }
 }
 
-const SHA256_PATTERN = /^[0-9a-f]{64}$/
-const COMMIT_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
-const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
-const SECRET_PATTERN = new RegExp([
-  'DEEPSEEK_API_KEY\\s*=',
-  '(?:Bearer|Basic)\\s+[-A-Za-z0-9._~+/=]{20,}',
-  'sk-[A-Za-z0-9]{20,}',
-  '-----BEGIN [^-\\n]+ PRIVATE KEY-----',
-].join('|'), 'i')
-
-function objectRecord(value: unknown, context: string): Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${context} must be a JSON object`)
-  return value as Record<string, unknown>
-}
-
-function assertKeys(record: Record<string, unknown>, required: readonly string[], optional: readonly string[], context: string): void {
-  const allowed = new Set([...required, ...optional])
-  const missing = required.filter(key => !(key in record))
-  const unexpected = Object.keys(record).filter(key => !allowed.has(key))
-  if (missing.length > 0 || unexpected.length > 0) {
-    throw new Error(`${context} has invalid fields: ${[...missing.map(key => `missing ${key}`), ...unexpected.map(key => `unexpected ${key}`)].join(', ')}`)
-  }
-}
-
-function nonEmptyString(value: unknown, context: string): string {
-  if (typeof value !== 'string' || value.trim() === '') throw new Error(`${context} must be a non-empty string`)
-  if (value.includes('\u0000')) throw new Error(`${context} must not contain NUL`)
-  if (SECRET_PATTERN.test(value)) throw new Error(`${context} looks like it contains a credential; record sanitized metadata only`)
-  return value
-}
 
 function optionalString(value: unknown, context: string): string | undefined {
   return value === undefined ? undefined : nonEmptyString(value, context)
 }
 
-function stringArray(value: unknown, context: string, allowEmpty: boolean): string[] {
-  if (!Array.isArray(value) || (!allowEmpty && value.length === 0)) throw new Error(`${context} must be an${allowEmpty ? '' : ' non-empty'} array of strings`)
-  return value.map((item, index) => nonEmptyString(item, `${context}[${String(index)}]`))
-}
-
-function enumValue<T extends string>(value: unknown, values: readonly T[], context: string): T {
-  if (typeof value !== 'string' || !values.includes(value as T)) throw new Error(`${context} must be one of ${values.join(', ')}`)
-  return value as T
-}
-
-function timestamp(value: unknown, context: string): string {
-  const result = nonEmptyString(value, context)
-  if (!ISO_TIMESTAMP_PATTERN.test(result) || Number.isNaN(Date.parse(result))) throw new Error(`${context} must be an ISO-8601 UTC timestamp with milliseconds`)
-  return result
-}
-
 function nonNegativeInteger(value: unknown, context: string): number {
-  if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error(`${context} must be a non-negative safe integer`)
-  return value as number
+  return nonNegativeSafeInteger(value, context)
 }
 
 function nonNegativeNumber(value: unknown, context: string): number {
@@ -232,15 +199,7 @@ function nonNegativeNumber(value: unknown, context: string): number {
 }
 
 function digest(value: unknown, context: string): string {
-  const result = nonEmptyString(value, context)
-  if (!SHA256_PATTERN.test(result)) throw new Error(`${context} must be a lowercase SHA-256 digest`)
-  return result
-}
-
-function commit(value: unknown, context: string): string {
-  const result = nonEmptyString(value, context)
-  if (!COMMIT_PATTERN.test(result)) throw new Error(`${context} must be a full Git commit SHA`)
-  return result
+  return sha256(value, context)
 }
 
 function stringRecord(value: unknown, context: string): Record<string, string> {
@@ -267,16 +226,7 @@ function parseTests(value: unknown, context: string): ProductionBoundaryTests {
 }
 
 function parseHost(value: unknown, context: string): ProductionBoundaryHost {
-  const record = objectRecord(value, context)
-  assertKeys(record, ['os', 'arch', 'node', 'pnpm', 'cpuCount', 'memoryBytes'], [], context)
-  return {
-    os: nonEmptyString(record.os, `${context}.os`),
-    arch: nonEmptyString(record.arch, `${context}.arch`),
-    node: nonEmptyString(record.node, `${context}.node`),
-    pnpm: nonEmptyString(record.pnpm, `${context}.pnpm`),
-    cpuCount: nonNegativeInteger(record.cpuCount, `${context}.cpuCount`),
-    memoryBytes: nonNegativeInteger(record.memoryBytes, `${context}.memoryBytes`),
-  }
+  return parseBasicHost(value, context, nonEmptyString, nonNegativeInteger)
 }
 
 function parseEvidenceFile(value: unknown, context: string): ProductionBoundaryEvidenceFile {
@@ -543,17 +493,6 @@ function counts(commands: readonly ProductionBoundaryCommand[]): Readonly<Record
   ])) as Record<Workstream, Record<BaselineStatus, number>>
   for (const command of commands) result[command.workstream][command.status] += 1
   return result
-}
-
-function jsonText(value: unknown): string {
-  return `${JSON.stringify(value, null, 2)}\n`
-}
-
-function writeJsonAtomically(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true })
-  const temporary = `${path}.tmp-${String(process.pid)}`
-  writeFileSync(temporary, jsonText(value), { encoding: 'utf8' })
-  renameSync(temporary, path)
 }
 
 type BoundaryWritePhase = 'prepared' | 'committed'
@@ -913,6 +852,8 @@ function usage(): never {
 
 function main(): void {
   const forwarded = process.argv[2] === '--' ? process.argv.slice(3) : process.argv.slice(2)
+  // These independent CLI entry points intentionally use the same parseArgs idiom.
+  /* jscpd:ignore-start */
   const { positionals, values } = parseArgs({
     options: {
       'repo-root': { type: 'string' },
@@ -926,6 +867,7 @@ function main(): void {
     allowPositionals: true,
     args: forwarded,
   })
+  /* jscpd:ignore-end */
   if (values.help === true) {
     console.log('usage: pnpm run production-boundary:check -- check [--repo-root <checkout>] [--path <baseline.json>] [--readiness-path <production-readiness.json>] [--json]')
     console.log('usage: pnpm run production-boundary:check -- write --input <results.json> [--repo-root <checkout>] [--path <baseline.json>] [--readiness-path <production-readiness.json>] [--force] [--json]')

@@ -197,6 +197,8 @@ flowchart LR
   svc_workflowEngine["ctx.workflowEngine<br/>Workflow script engine"]
   pkg_workflow_worker_thread["workflow-worker-thread"]
   pkg_tool_workflow["tool-workflow"]
+  svc_workflowControlRegistry["ctx.workflowControlRegistry<br/>Durable workflow-control registry"]
+  pkg_workflow_control_file["workflow-control-file"]
   pkg_lsp["lsp"]
   svc_lsp["ctx.lsp<br/>Language-server navigation seam"]
   pkg_lsp_local["lsp-local"]
@@ -309,7 +311,9 @@ flowchart LR
   pkg_web_search_perplexity --> svc_web
   pkg_web_transport --> svc_webTransport
   pkg_webserver --> svc_webServer
+  pkg_workflow --> svc_workflowControlRegistry
   pkg_workflow --> svc_workflowEngine
+  pkg_workflow_control_file --> svc_workflowControlRegistry
   pkg_workflow_worker_thread --> svc_workflowEngine
   pkg_workspace --> svc_workspaceRegistry
   svc_agentDefaultModel --> pkg_headless
@@ -426,6 +430,7 @@ flowchart LR
   svc_webTransport --> pkg_web_search_deepseek
   svc_webTransport --> pkg_web_search_exa
   svc_webTransport --> pkg_web_search_perplexity
+  svc_workflowControlRegistry --> pkg_tool_workflow
   svc_workflowEngine --> pkg_tool_ralph
   svc_workflowEngine --> pkg_tool_workflow
   svc_workspaceRegistry --> pkg_apiproxy
@@ -490,6 +495,7 @@ flowchart LR
 | `ctx.webTransport` | `seam` | [`web-transport`](../packages/web/web-transport) | [`web-fetch-http`](../packages/web/web-fetch-http) | [`web-search-deepseek`](../packages/web/web-search-deepseek), [`web-search-exa`](../packages/web/web-search-exa), [`web-search-perplexity`](../packages/web/web-search-perplexity) | - | 提供方无关的 transport 负责 DNS 校验、出站策略、对端检查、截止时间、拒绝重定向和响应上限；带凭据的搜索适配器负责 API 特有的请求头和 JSON 映射。 |
 | `ctx.clientModules` | `core` | `modules` | - | `hmr` | - | 通过增量 `dsh.client` 扫描组合 __DSH_BOOT__ 入口图，提供插件组合包，并通知重建／图变更订阅方。 |
 | `ctx.workflowEngine` | `seam` | [`workflow`](../packages/workflow/workflow) | [`workflow-worker-thread`](../packages/workflow/workflow-worker-thread) | [`tool-workflow`](../packages/workflow/tool-workflow), [`tool-ralph`](../packages/workflow/tool-ralph) | - | 每个上下文使用一个引擎，与 bash 相同，且没有具名提供方注册表；通用工作流与固定 Ralph 消费方启动运行，其中的 agent() 调用通过 ctx.subagents 扇出。 |
+| `ctx.workflowControlRegistry` | `seam` | [`workflow`](../packages/workflow/workflow) | [`workflow-control-file`](../packages/workflow/workflow-control-file) | [`tool-workflow`](../packages/workflow/tool-workflow) | - | Host-only registry 向顶层 workflow consumer 暴露逐条 record persistence；CLI 通过同一 provider 读取和取消，但两个界面都不会重建 cold worker 或 parent Agent。 |
 | `ctx.lsp` | `seam` | [`lsp`](../packages/lsp/lsp) | `lsp-local` | [`tool-lsp`](../packages/lsp/tool-lsp) | - | 提供方注册与选择，加上恰好四种操作的标准化查询执行；该 seam 不提供协议逃生口，后端必须转换为标准化请求和结果。 |
 | `ctx.apiProxy` | `core` | `apiproxy` | - | `connection` | - | 与传输无关的 Host 网关接口：它分派浏览器 API 调用，每条打开的 Host 流自行订阅转发事件，而不是由广播方法向其推送。 |
 | `ctx.dynamicCordisRunner` | `core` | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | - | [`tool-cordis`](../packages/extensions/tool-cordis) | - | 拥有内存定义注册表、Host 半的 vm 沙箱和 request-run 往返流程；浏览器页面通过其 Remote 命名空间在线访问同一服务。 |

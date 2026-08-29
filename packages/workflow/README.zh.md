@@ -2,11 +2,12 @@
 
 [English](README.md) | 中文
 
-本家族通过 subagent 运行由模型编写的编排工作流，并将通用工具与固定策略工具公开给模型。
+本家族通过 subagent 运行由模型编写的编排工作流，并将通用工具与固定策略工具公开给模型。Base composition 为顶层 workflow tool call 增加本地 durable owner control，但不增加 cold worker rehydration 或通用 resume。
 
 | 包 | 职责 | ctx 键 |
 |---|---|---|
 | [`workflow/`](workflow/README.zh.md) | 定义工作流执行和生命周期事件 | `ctx.workflowEngine` |
+| [`workflow-control-file/`](workflow-control-file/README.zh.md) | 为 durable workflow-control record 提供本地 JSON persistence 和 registry | `ctx.workflowControlRegistry` |
 | [`workflow-worker-thread/`](workflow-worker-thread/README.zh.md) | 在线程中运行工作流脚本 | 注册到 `ctx.workflowEngine` |
 | [`tool-workflow/`](tool-workflow/README.zh.md) | 向模型公开通用工作流执行 | 注册到 `ctx.tools` |
 | [`tool-ralph/`](tool-ralph/README.zh.md) | 公开使用全新 agent（智能体）的固定 Ralph 工作流 | 注册到 `ctx.tools` |

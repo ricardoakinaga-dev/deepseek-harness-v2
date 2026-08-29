@@ -436,6 +436,8 @@ interface WorkflowRunSummary {
   session: string
   /** Workflow display name from the run-start record. */
   name: string
+  /** Host-only durable control id, when the run was started under a registry. */
+  controlId?: string
   /** Timestamp of the run-start record. */
   startedAt: number
   /** Whether the run is live, interrupted, or explicitly settled. */
@@ -522,6 +524,72 @@ interface WorkflowValidateReport {
   issues?: readonly WorkflowSessionIssue[]
 }
 
+/** Stable machine-readable durable-control projection for `workflow status`. */
+interface WorkflowControlStatus {
+  /** Control id from the top-level tool record. */
+  id: string
+  /** Whether a configured control provider returned a record. */
+  available: boolean
+  /** Provider state when a record is available. */
+  state?: WorkflowControlStateLike
+  /** Lease generation, when a record is available. */
+  generation?: number
+  /** Current bounded attempt count, when a record is available. */
+  attempts?: number
+  /** Configured attempt ceiling, when a record is available. */
+  maxAttempts?: number
+  /** Current owner identity, when a record is available. */
+  ownerId?: string | null
+  /** Last heartbeat timestamp, when a record is available. */
+  heartbeatAt?: number | null
+  /** Lease expiry timestamp, when a record is available. */
+  expiresAt?: number | null
+  /** Durable cancellation reason, when one exists. */
+  cancellationReason?: string | null
+  /** Why the control record is unavailable, for pre-integration history. */
+  reason?: string
+}
+
+/** Stable machine-readable workflow control status. */
+interface WorkflowStatusReport {
+  /** Report format version. */
+  schemaVersion: typeof REPORT_VERSION
+  /** Operation name for consumers that combine reports. */
+  operation: 'status'
+  /** Profile whose persistence configuration was used. */
+  profile: string
+  /** Persistence provider used by the storage-only tree. */
+  backend: 'jsonl'
+  /** Session-log lifecycle projection. */
+  workflow: WorkflowRunSummary
+  /** Host-only control projection. */
+  control?: WorkflowControlStatus
+  /** Session-level projection issues, when present. */
+  issues?: readonly WorkflowSessionIssue[]
+}
+
+/** Stable machine-readable workflow cancellation request. */
+interface WorkflowCancelReport {
+  /** Report format version. */
+  schemaVersion: typeof REPORT_VERSION
+  /** Operation name for consumers that combine reports. */
+  operation: 'cancel'
+  /** Profile whose persistence configuration was used. */
+  profile: string
+  /** Parent durable session id. */
+  session: string
+  /** Workflow run id selected by the caller. */
+  run: string
+  /** Host-only control id selected from the run-start event. */
+  controlId: string
+  /** Resulting durable control state. */
+  state: WorkflowControlStateLike
+  /** Whether cancellation is durably pending after this request. */
+  requested: boolean
+  /** Durable reason stored on the record. */
+  reason: string | null
+}
+
 /** Stable machine-readable CLI version output. */
 interface VersionReport {
   /** Report format version. */
@@ -564,6 +632,38 @@ interface SessionPersistenceLike {
     readonly filename: string
     readonly content: string
   } | undefined>
+}
+
+/** Durable workflow-control states understood by the storage-only CLI. */
+type WorkflowControlStateLike =
+  | 'queued'
+  | 'admitted'
+  | 'running'
+  | 'cancelling'
+  | 'settled'
+  | 'interrupted'
+  | 'unsafe-resume'
+
+/** Minimal validated workflow-control record projected by the provider. */
+interface WorkflowControlRecordLike {
+  id: string
+  state: WorkflowControlStateLike
+  ownerId: string | null
+  leaseId: string | null
+  generation: number
+  acquiredAt: number | null
+  expiresAt: number | null
+  heartbeatAt: number | null
+  attempts: number
+  maxAttempts: number
+  cancellationReason: string | null
+  result: unknown
+}
+
+/** Storage-only registry face used by workflow status and cancellation. */
+interface WorkflowControlRegistryLike {
+  list(): Promise<readonly WorkflowControlRecordLike[]>
+  requestCancel(id: string, reason?: string): Promise<WorkflowControlRecordLike>
 }
 
 interface AgentPresetLike {
@@ -798,6 +898,14 @@ function isPersistenceEntry(entry: EntryOptions): boolean {
       || entry.name.includes('/dsh-session-persistence-'))
 }
 
+/** Whether a composed entry exposes the durable workflow-control registry. */
+function isWorkflowControlEntry(entry: EntryOptions): boolean {
+  return entry.disabled !== true
+    && (entry.id === 'workflow-control-file'
+      || entry.id === 'workflow-controls'
+      || entry.name === '@deepseek-ai/dsh-workflow-control-file')
+}
+
 /** Resolve one package or file entry to a file URL for the temporary tree. */
 function resolveEntryName(
   name: string,
@@ -861,7 +969,21 @@ function storageEntries(profile: ReadOnlyProfile): EntryOptions[] {
       + `profile ${JSON.stringify(profile.name)} selects ${JSON.stringify(provider.name)}`,
     )
   }
-  return [...typert, ...session, ...persistence].map(entry => ({
+  const workflowControls = profile.entries.filter(isWorkflowControlEntry)
+  if (workflowControls.length > 1) {
+    throw new Error(
+      `${NAME}: profile ${JSON.stringify(profile.name)} exposes more than one enabled workflow-control provider; `
+      + 'workflow commands refuse to guess which control records are authoritative',
+    )
+  }
+  const workflowControl = workflowControls[0]
+  if (workflowControl !== undefined && workflowControl.name !== '@deepseek-ai/dsh-workflow-control-file') {
+    throw new Error(
+      `${NAME}: workflow commands currently support only @deepseek-ai/dsh-workflow-control-file; `
+      + `profile ${JSON.stringify(profile.name)} selects ${JSON.stringify(workflowControl.name)}`,
+    )
+  }
+  return [...typert, ...session, ...persistence, ...workflowControl === undefined ? [] : [workflowControl]].map(entry => ({
     ...entry,
     name: resolveEntryName(entry.name, profile),
   }))
@@ -938,7 +1060,10 @@ async function cleanupTemporaryRoot(ctx: Context | undefined, dir: string): Prom
 }
 
 /** Run one operation against the profile's existing JSONL persistence service. */
-async function withPersistence<T>(profileName: string, operation: (persistence: SessionPersistenceLike) => Promise<T>): Promise<T> {
+async function withPersistence<T>(
+  profileName: string,
+  operation: (persistence: SessionPersistenceLike, controls?: WorkflowControlRegistryLike) => Promise<T>,
+): Promise<T> {
   const profile = readOnlyProfile(profileName)
   const root = createTemporaryRoot()
   let ctx: Context | undefined
@@ -951,7 +1076,8 @@ async function withPersistence<T>(profileName: string, operation: (persistence: 
     if (persistence === undefined) {
       throw new Error(`${NAME}: storage-only boot completed without ctx.sessionPersistence; refusing to report session state`)
     }
-    return await operation(persistence)
+    const controls = ctx.get('workflowControlRegistry') as WorkflowControlRegistryLike | undefined
+    return await operation(persistence, controls)
   } finally {
     await cleanupTemporaryRoot(ctx, root.dir)
   }
@@ -1300,6 +1426,7 @@ interface WorkflowRunState {
   id: string
   session: string
   name: string
+  controlId?: string
   startedAt: number
   ownerTurnOpen: boolean
   ownerStepOpen: boolean
@@ -1405,10 +1532,12 @@ function foldWorkflowSession(
         continue
       }
       const name = workflowString(data.name)
+      const controlId = data.controlId === undefined ? undefined : workflowString(data.controlId)
       const state: WorkflowRunState = {
         id: runId,
         session,
         name: name ?? '<invalid>',
+        ...(controlId === undefined ? {} : { controlId }),
         startedAt: event.time,
         ownerTurnOpen: turnOpen,
         ownerStepOpen: stepOpen,
@@ -1416,7 +1545,12 @@ function foldWorkflowSession(
         ended: false,
         members: new Map(),
         events: workflowEvent === undefined ? [] : [workflowEvent],
-        violations: name === undefined ? [`event ${event.seq}: workflow name must be a non-empty string`] : [],
+        violations: [
+          ...name === undefined ? [`event ${event.seq}: workflow name must be a non-empty string`] : [],
+          ...data.controlId !== undefined && controlId === undefined
+            ? [`event ${event.seq}: workflow controlId must be a non-empty string when present`]
+            : [],
+        ],
       }
       byId.set(runId, state)
       continue
@@ -1536,6 +1670,7 @@ function workflowSummary(state: WorkflowRunState): WorkflowRunSummary {
     id: state.id,
     session: state.session,
     name: state.name,
+    ...(state.controlId === undefined ? {} : { controlId: state.controlId }),
     startedAt: state.startedAt,
     status: workflowStatus(state),
     ...(state.endedAt === undefined ? {} : { endedAt: state.endedAt }),
@@ -1655,6 +1790,122 @@ export async function runWorkflowInspect(invocation: Extract<DshInvocation, { mo
     return 0
   } catch (error) {
     return operationalFailure('workflow inspect', error, 'runtime', invocation.json)
+  }
+}
+
+/** Resolve the host-only control record paired by a tool-workflow start event. */
+async function workflowControlStatus(
+  state: WorkflowRunState,
+  controls: WorkflowControlRegistryLike | undefined,
+): Promise<WorkflowControlStatus | undefined> {
+  const id = state.controlId
+  if (id === undefined) return undefined
+  if (controls === undefined) {
+    return {
+      id,
+      available: false,
+      reason: 'the selected profile has no durable workflow-control provider',
+    }
+  }
+  const record = (await controls.list()).find(candidate => candidate.id === id)
+  if (record === undefined) {
+    return {
+      id,
+      available: false,
+      reason: 'the control record is absent; the session event may have been copied without its host record',
+    }
+  }
+  return {
+    id,
+    available: true,
+    state: record.state,
+    generation: record.generation,
+    attempts: record.attempts,
+    maxAttempts: record.maxAttempts,
+    ownerId: record.ownerId,
+    heartbeatAt: record.heartbeatAt,
+    expiresAt: record.expiresAt,
+    cancellationReason: record.cancellationReason,
+  }
+}
+
+/** Inspect the session projection and durable owner-control state together. */
+export async function runWorkflowStatus(invocation: Extract<DshInvocation, { mode: 'workflow-status' }>): Promise<number> {
+  try {
+    const status = await withPersistence(invocation.profile, async (persistence, controls) => {
+      const match = await findWorkflow(persistence, invocation.run, invocation.session)
+      return {
+        workflow: workflowSummary(match.state),
+        control: await workflowControlStatus(match.state, controls),
+        issues: match.issues,
+      }
+    })
+    const report: WorkflowStatusReport = {
+      schemaVersion: REPORT_VERSION,
+      operation: 'status',
+      profile: invocation.profile,
+      backend: 'jsonl',
+      workflow: status.workflow,
+      ...(status.control === undefined ? {} : { control: status.control }),
+      ...(status.issues.length === 0 ? {} : { issues: status.issues }),
+    }
+    if (invocation.json) {
+      process.stdout.write(`${JSON.stringify(report)}\n`)
+    } else {
+      process.stdout.write(`dsh workflow status ${JSON.stringify(invocation.run)} — session ${status.workflow.session}\n`)
+      process.stdout.write(`workflow: ${status.workflow.status}; name: ${status.workflow.name}\n`)
+      if (status.control === undefined) {
+        process.stdout.write('control: unavailable (history predates durable workflow control)\n')
+      } else if (!status.control.available) {
+        process.stdout.write(`control: unavailable (${status.control.reason ?? 'record unavailable'})\n`)
+      } else {
+        process.stdout.write(`control: ${status.control.state}; generation=${status.control.generation}; heartbeat=${status.control.heartbeatAt ?? 'none'}\n`)
+      }
+    }
+    return status.issues.length === 0 ? CLI_EXIT_CODES.success : CLI_EXIT_CODES.validation
+  } catch (error) {
+    return operationalFailure('workflow status', error, 'runtime', invocation.json)
+  }
+}
+
+/** Request durable cancellation without starting a live engine or claiming its lease. */
+export async function runWorkflowCancel(invocation: Extract<DshInvocation, { mode: 'workflow-cancel' }>): Promise<number> {
+  try {
+    const cancellation = await withPersistence(invocation.profile, async (persistence, controls) => {
+      const match = await findWorkflow(persistence, invocation.run, invocation.session)
+      const controlId = match.state.controlId
+      if (controlId === undefined) {
+        throw new Error('the selected workflow has no durable control id; it was started before workflow control integration')
+      }
+      if (controls === undefined) {
+        throw new Error('the selected profile has no durable workflow-control provider')
+      }
+      const after = await controls.requestCancel(controlId, invocation.reason)
+      return { state: after, session: match.state.session, issues: match.issues }
+    })
+    const report: WorkflowCancelReport = {
+      schemaVersion: REPORT_VERSION,
+      operation: 'cancel',
+      profile: invocation.profile,
+      session: cancellation.session,
+      run: invocation.run,
+      controlId: cancellation.state.id,
+      state: cancellation.state.state,
+      requested: cancellation.state.state === 'cancelling',
+      reason: cancellation.state.cancellationReason,
+    }
+    if (invocation.json) {
+      process.stdout.write(`${JSON.stringify(report)}\n`)
+    } else {
+      process.stdout.write(`dsh workflow cancel ${JSON.stringify(invocation.run)} — ${report.state}\n`)
+      process.stdout.write(`control: ${report.controlId}; requested=${report.requested ? 'yes' : 'no'}; reason=${report.reason ?? 'none'}\n`)
+      if (cancellation.issues.length > 0) {
+        for (const issue of cancellation.issues) process.stdout.write(`issue: session=${issue.session} seq=${issue.seq} ${issue.detail}\n`)
+      }
+    }
+    return cancellation.issues.length === 0 ? CLI_EXIT_CODES.success : CLI_EXIT_CODES.validation
+  } catch (error) {
+    return operationalFailure('workflow cancel', error, 'runtime', invocation.json)
   }
 }
 
