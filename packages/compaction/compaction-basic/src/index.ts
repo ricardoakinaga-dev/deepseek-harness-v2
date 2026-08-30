@@ -10,7 +10,7 @@ import { CompactionEngine, ManualCompactionError } from '@deepseek-ai/dsh-compac
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import type { TokenMeter } from '@deepseek-ai/dsh-token-meter'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { CONTEXT_WINDOW_EXCEEDED_CODE, assertNever } from '@deepseek-ai/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, assertNever, LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
@@ -68,6 +68,13 @@ function conversationTarget(
   if (agent.options.provider === undefined || agent.options.provider.length === 0
     || agent.options.model === undefined || agent.options.model.length === 0) return undefined
   return { provider: agent.options.provider, model: agent.options.model }
+}
+
+/** Read a provider-neutral failure code from an auxiliary compaction error. */
+function errorCode(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined
+  const code = (error as Error & { readonly code?: unknown }).code
+  return typeof code === 'string' ? code : undefined
 }
 
 const thresholdRatioSchema = z.number()
@@ -158,6 +165,13 @@ export class BasicCompactionEngine extends CompactionEngine {
             this.warnedPressureConfigTargets.add(error.targetKey)
           }
           const message = error instanceof Error ? error.message : String(error)
+          if (errorCode(error) === CONTEXT_WINDOW_EXCEEDED_CODE) {
+            ctx.logger.warn(
+              `step compaction failed: ${message}; stopping before an over-context request`,
+            )
+            if (error instanceof LlmError) throw error
+            throw new LlmError(message, CONTEXT_WINDOW_EXCEEDED_CODE, { cause: error })
+          }
           ctx.logger.warn(`step compaction failed: ${message}; continuing the turn`)
         }
       }

@@ -16,6 +16,7 @@ import { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import * as LlmRetry from '@deepseek-ai/dsh-llm-retry'
 import { Session, SessionId, type SessionEvent, type SurfaceEvent } from '@deepseek-ai/dsh-session'
+import type { BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
 
 /**
  * CBR-001 regression through the real loop. A replacement checkpoint has a high
@@ -25,7 +26,16 @@ import { Session, SessionId, type SessionEvent, type SurfaceEvent } from '@deeps
  */
 
 class ReproCompactionEngine extends BasicCompactionEngine {
+  constructor(
+    ctx: Context,
+    config: BasicCompactionConfig,
+    private readonly summaryError?: LlmError,
+  ) {
+    super(ctx, config)
+  }
+
   override async summarize(): Promise<{ summary: ContentBlock[]; provider: string; model: string }> {
+    if (this.summaryError !== undefined) throw this.summaryError
     return {
       summary: [{ type: 'text', text: 'CHECKPOINT SUMMARY' }],
       provider: 'mock',
@@ -146,13 +156,17 @@ async function mountInvariants(ctx: Context): Promise<void> {
   await ctx.plugin(AgentLoopInvariant)
 }
 
-async function harness(toolSteps: number): Promise<{ ctx: Context; compact: ReproCompactionEngine }> {
+async function harness(
+  toolSteps: number,
+  summaryError?: LlmError,
+): Promise<{ ctx: Context; compact: ReproCompactionEngine; adapter: StepwiseToolAdapter }> {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
   await mountInvariants(ctx)
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(TokenMeter)
-  ctx.llm.registerAdapter(['mock'], new StepwiseToolAdapter(toolSteps))
+  const adapter = new StepwiseToolAdapter(toolSteps)
+  ctx.llm.registerAdapter(['mock'], adapter)
   ctx.tools.register(defineContentToolFixture({
     name: 'work',
     description: 'does work',
@@ -169,8 +183,8 @@ async function harness(toolSteps: number): Promise<{ ctx: Context; compact: Repr
     retainTokens: 50,
     maxTokens: 8192,
     compactionRetries: 1,
-  })
-  return { ctx, compact }
+  }, summaryError)
+  return { ctx, compact, adapter }
 }
 
 function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
@@ -266,6 +280,32 @@ describe('CBR-001: a real-loop checkpoint is a valid boundary on both sides', ()
       expect(precedingResult.seq).toBeLessThan(compactStart!.seq)
       expect(precedingStepEnd!.seq).toBeLessThan(compactStart!.seq)
       expect(compactStart!.seq).toBeLessThan(nextStepStart!.seq)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('ends the turn instead of issuing a request after pressure compaction overflows', async () => {
+    const { ctx, adapter } = await harness(8, new LlmError(
+      'summary request exceeded the model context window',
+      CONTEXT_WINDOW_EXCEEDED_CODE,
+    ))
+    try {
+      const agent = ctx.agentLoop.create(SessionId('pressure-overflow-fail-safe'), { provider: 'mock', model: 'mock' })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'do tool work' }], source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+
+      const events = [...agent.session.events]
+      const compactionEnd = events.findLast(event => event.type === 'compaction/end')
+      expect(compactionEnd).toBeDefined()
+      const lastStepStart = events.findLast(event => event.type === 'step/start')
+      expect(lastStepStart?.seq).toBeLessThan(compactionEnd!.seq)
+      expect(events.some(event => event.type === 'step/start' && event.seq > compactionEnd!.seq)).toBe(false)
+      expect(adapter.calls).toBeLessThan(8)
+      expect(events.at(-1)).toMatchObject({
+        type: 'turn/end',
+        data: { reason: { kind: 'error', error: { code: CONTEXT_WINDOW_EXCEEDED_CODE } } },
+      })
     } finally {
       await ctx.fiber.dispose()
     }
