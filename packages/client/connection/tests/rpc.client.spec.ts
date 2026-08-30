@@ -15,4 +15,16 @@ describe('createWebConnectionRpc', () => {
       .rejects.toThrow('Host-downlink transport unavailable')
     expect(sent).toBe(false)
   })
+
+  it('keeps authorization snapshots page-bound when no Host transport exists', async () => {
+    let sent = false
+    const rpc = createWebConnectionRpc(async () => {
+      sent = true
+      return Response.json({})
+    })
+
+    await expect(rpc.call('/api', 'authorization.list', {}))
+      .rejects.toThrow('Host-downlink transport unavailable')
+    expect(sent).toBe(false)
+  })
 })

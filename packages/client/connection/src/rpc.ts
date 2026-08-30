@@ -30,7 +30,13 @@ export type ConnectionRpcEndpointMatcher = (endpoint: string) => boolean
  * @returns `true` when HTTP and unbound transports must refuse the call.
  */
 export function requiresHostDownlinkRpc(channel: string, endpoint: string): boolean {
-  return channel === '/api' && endpoint.startsWith('dynamicCordisRunner/')
+  return channel === '/api' && (
+    endpoint.startsWith('dynamicCordisRunner/')
+    || endpoint === 'authorization.list'
+    || endpoint === 'authorization.start'
+    || endpoint === 'authorization.respond'
+    || endpoint === 'authorization.cancel'
+  )
 }
 
 /** Host registry for logical RPC channels carried by the current transport. */
@@ -62,6 +68,23 @@ export interface HostConnectionRpc {
     handler: ConnectionRpcHandler,
     options: ConnectionRpcHandlerOptions,
   ): () => Promise<void>
+
+  /**
+   * Intercept a Host-downlink-only endpoint independently from the ordinary
+   * shared-channel Gateway interceptor. These endpoints never become HTTP
+   * routes; the caller's socket capability is checked before the handler.
+   * @param channel - reserved shared channel; currently `/api`.
+   * @param matches - synchronous endpoint ownership test.
+   * @param handler - decoded endpoint handler returning the existing RPC result shape.
+   * @param options - trust policy for every endpoint claimed by this interceptor.
+   * @returns asynchronous disposer removing the interceptor.
+   */
+  interceptProtected(
+    channel: '/api',
+    matches: ConnectionRpcEndpointMatcher,
+    handler: ConnectionRpcHandler,
+    options: ConnectionRpcHandlerOptions,
+  ): () => Promise<void>
 }
 
 /** Host `ctx.connection` shape consumed by transport-independent adapters. */
@@ -75,7 +98,7 @@ export interface ClientConnectionRpc {
   /**
    * Call one endpoint through an already registered logical channel.
    * @param channel - absolute logical channel such as `/api`.
-   * @param endpoint - channel-relative endpoint such as `goals/create`.
+ * @param endpoint - channel-relative endpoint such as `goals/create`.
    * @param payload - channel-owned request payload.
    * @param signal - optional caller cancellation.
    * @returns the existing RPC success/error result; correlation stays inside Connection.

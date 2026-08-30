@@ -16,6 +16,8 @@ node 半侧在桥接或 upgrade 前守卫 `/api` 下的每个入口（`src/api-r
 
 对于模型驱动的动态运行，第一次有效的 `runHostHalf` 或直接拒绝会把审批 request id 绑定到调用方的 Host-socket lease。此后，即使另一页面提供自己的有效 capability 和已广播的 request id，它的 `runHostHalf` 与 `resolveRequestRun` 也会在 Remote handler 运行前被拒绝。成功结算或所有者 socket 关闭会释放该绑定。
 
+ChatGPT/Codex 授权使用同一条绑定页面的 Host socket。`authorization.list`、`authorization.start`、`authorization.respond` 与 `authorization.cancel` 从不回退到 HTTP；Host 按 socket 过滤 list，只让拥有该 socket 的页面看到尝试，在提供方开始执行之前绑定返回的 attempt id，并只发送该页面的脱敏 `host/authorization-updated` 帧。关闭 socket 会取消它所拥有的尝试。`authorization.logout` 仍是 loopback 配置调用，因为它只删除本地 grant 且不携带尝试状态；任何授权调用都不会进入通用 envelope observation stream。
+
 ## 模型体验
 
 无。协议消费层只在浏览器与主机之间搬运已经组合好的消息；这里没有任何内容进入模型请求。

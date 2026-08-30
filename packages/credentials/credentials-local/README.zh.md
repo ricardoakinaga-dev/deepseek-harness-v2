@@ -40,11 +40,13 @@ refs:
 records:
   llm-pi-ai/openai-codex:
     kind: grant
-    payload:                    # written verbatim; this provider does not interpret it
-      type: oauth
-      access: eyJhbGciOi…
-      refresh: rft_9f8e7d…
-      expires: 1786000000000
+    payload:
+      format: dsh-credentials-local/encrypted-grant
+      version: 1
+      algorithm: aes-256-gcm
+      iv: …
+      tag: …
+      ciphertext: …
   llm-pi-ai/amazon-bedrock:
     kind: api-key               # environment values, no key: this route uses an AWS profile
     env:
@@ -57,6 +59,8 @@ records:
 
 `grant` 的 payload 必须能经受 JSON 往返，读写两个方向都强制。YAML 能拼写出 JSON 没有的值——`.inf`、别名环——拥有者也可能递来 `Date` 或 `bigint`；无论哪种，存储都选择拒绝，而不是存下一个自己无法逐字读回的东西。
 
+Grant payload 在静止状态下使用 AES-256-GCM 加密。YAML 只保留带版本的认证信封，256 位密钥放在相邻的 `<path>.key` sidecar 中并设为 `0600`；凭据键作为附加认证数据，因此信封不能被搬到另一条记录。旧版明文 grant 会在启动时于写锁下迁移一次。`readRecord()` 与消费它的提供方仍收到原始 JSON payload，而缺失、格式错误、被篡改或密钥不匹配的 sidecar 会 fail closed，且不泄露 token 数据。
+
 发布前的旧布局是没有 `version` 的扁平 mapping。启动时若能精确识别它——可寻址名称对非空字符串标量、且没有文档指令——就在写锁下原地升级：原有各行逐字下沉到 `refs:` 之下，值、注释与拼写逐字节保留。其余任何扁平形态都会被指名拒绝，并给出条目数与唯一需要做的编辑（`version: 1`，条目下沉到 `refs:`）——绝不当作空存储读过去，否则它会以第一次请求认证失败的形式出现，而不是在加载时。热重载从不迁移：运行中被恢复出来的扁平文档只会保住上一份完好快照，直到下次启动。
 
 写入是对已解析文档打补丁而不是重建，因此注释与所有未触及条目的排版都会保留。直接位于某条目上方的注释属于该条目的注解，会随它一起删除。每次写入都先在 [`dsh-atomic-write`](../../util/atomic-write/README.zh.md) 的跨进程写锁下重读文档、把此前未观察到的一切发布出去，再在仅属主可访问（`0700`）的目录下以 `0600` 权限原子提交——因此并发写入者、或落在 watcher 防抖窗口内的外部编辑会被并入，而不是被覆盖。磁盘上已经无法解析的文档会让写入失败，而不是覆盖提供方读不懂的内容。
@@ -65,7 +69,7 @@ records:
 
 ## 权限
 
-提供方以 `0700` 创建目录，以 `0600` 创建或原子替换文档。它对*读取*同样守住这条界线：在 POSIX 上，只要文档带有任何 group 或 other 权限位，就会在解析其内容之前失败——启动时与每次 reload 都检查——并在错误里给出 `chmod 600` 的修复命令。Windows 没有可检查的 mode，因此在那里跳过该检查而不是伪造它。
+提供方以 `0700` 创建目录，以 `0600` 创建或原子替换文档；加密 grant 还使用仅属主可读的 `0600` `<path>.key` sidecar。它对*读取*同样守住这条界线：在 POSIX 上，只要文档或密钥带有任何 group 或 other 权限位，就会在解析内容之前失败——启动时与每次 reload 都检查——并在错误里给出 `chmod 600` 的修复命令。Windows 没有可检查的 mode，因此在那里跳过该检查而不是伪造它。
 
 ## 热重载
 
@@ -75,7 +79,7 @@ records:
 
 ## 安全边界
 
-文档在 `0700` 目录下以 `0600` 权限存放，这挡得住其他 OS 用户，**挡不住**模型。工具进程（bash、文件系统工具）以同一用户身份运行，而已交付的 `workspace-write` 文件策略限制的是修改而非读取，因此它们读这个文件与读该用户拥有的任何其他文件毫无二致；也没有任何沙箱模式会把它单独挑出来。harness 真正守住的更窄：它绝不把该文档的解析后路径交给模型，也绝不把它载入进程环境——这与用户的普通环境层 `$DSH_HOME/.env` 不同（见 [app-boot 的 Harness home 各层](../../boot/app-boot/README.zh.md#profiles)）——因此要拿到这个值，需要刻意去读一条并未交给 agent（智能体）的路径。
+文档及其加密 sidecar 在 `0700` 目录下以 `0600` 权限存放，这挡得住其他 OS 用户，**挡不住**模型。工具进程（bash、文件系统工具）以同一用户身份运行，而已交付的 `workspace-write` 文件策略限制的是修改而非读取，因此它们读这个文件与读该用户拥有的任何其他文件毫无二致；也没有任何沙箱模式会把它单独挑出来。加密保护的是被复制或单独暴露的 YAML，不是能够同时读取两个文件的同 UID 进程。harness 真正守住的更窄：它绝不把该文档的解析后路径交给模型，也绝不把它载入进程环境——这与用户的普通环境层 `$DSH_HOME/.env` 不同（见 [app-boot 的 Harness home 各层](../../boot/app-boot/README.zh.md#profiles)）——因此要拿到这个值，需要刻意去读一条并未交给 agent（智能体）的路径。
 
 这是审慎，不是边界。必须让提供方密钥远离自身 agent 的部署无法靠文件权限做到；OS 钥匙串提供方——一种模型运行所在进程根本无法读取的存储——才是延后的答案，它应当作为平级包与本提供方并列。
 
@@ -90,6 +94,7 @@ records:
 ## 已知限制与暂缓事项
 
 - **同一引用的并发写入是后写胜出**——写锁加读-改-写让并发写入者不会丢掉彼此的条目，但两个写入者编辑同一个引用时仍以较后的写入为准；没有修订检查。
+- **本地加密密钥是 sidecar，不是 OS 钥匙串机密**——任何能同时读取文档和 `<path>.key` 的进程都能解密 grant；备份时应保留两者，并对二者使用相同的仅属主权限。
 - **同 UID 进程可以读取该文档**——见[安全边界](#security-boundary)：文件效果沙箱模式不会拒绝读取，OS 钥匙串提供方仍是延后项。
 - **环境变化不可见**：快照在启动时冻结，因此启动之后 export 的变量既不会进入解析，也不会进入 `describe`；要更换来自环境的凭据需要重启。
 - **原子但不具备崩溃持久性**——继承自 `dsh-atomic-write`；存储在启动时重新读取。

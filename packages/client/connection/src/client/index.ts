@@ -30,6 +30,7 @@ export type {
   GoalsApi, GoalRef,
   SettingsApi, SettingsNamespaceView, SettingsPathOpView, SettingsSecretView,
   CredentialsApi, CredentialView, ConfigurableProviderView, DiscoveredModelView, LlmApi,
+  AuthorizationApi, AuthorizationAttemptView, AuthorizationFlowView, AuthorizationListView,
 } from './api.ts'
 export {
   RpcId,

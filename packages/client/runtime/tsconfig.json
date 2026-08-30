@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../credentials/authorization"
+    },
+    {
       "path": "../../attachment/attachment"
     },
     {

@@ -3037,6 +3037,29 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         return ok(request, {})
       },
     },
+    authorization: {
+      list: request => ok(request, { flows: [], attempts: [] }),
+      start: request => err(request, {
+        code: 'authorization-unavailable',
+        message: 'fixture does not run interactive authorization',
+        details: {},
+      }),
+      respond: request => err(request, {
+        code: 'authorization-unavailable',
+        message: 'fixture does not run interactive authorization',
+        details: {},
+      }),
+      cancel: request => err(request, {
+        code: 'authorization-unavailable',
+        message: 'fixture does not run interactive authorization',
+        details: {},
+      }),
+      logout: request => err(request, {
+        code: 'authorization-unavailable',
+        message: 'fixture does not run interactive authorization',
+        details: {},
+      }),
+    },
     llm: {
       providers: request => ok(request, {
         providers: [
@@ -3224,6 +3247,11 @@ export class FixtureApiClient extends AbstractApiClient {
       case 'credentials.describe': return this.api.credentials.describe(request)
       case 'credentials.set': return this.api.credentials.set(request)
       case 'credentials.unset': return this.api.credentials.unset(request)
+      case 'authorization.list': return this.api.authorization.list(request)
+      case 'authorization.start': return this.api.authorization.start(request)
+      case 'authorization.respond': return this.api.authorization.respond(request)
+      case 'authorization.cancel': return this.api.authorization.cancel(request)
+      case 'authorization.logout': return this.api.authorization.logout(request)
       case 'llm.providers': return this.api.llm.providers(request)
       case 'llm.models': return this.api.llm.models(request)
       case 'llm.discoverModels': return this.api.llm.discoverModels(request, signal)

@@ -25,6 +25,7 @@ import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messag
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
 import { catalogProvider } from './catalog.ts'
+import { refreshCodexOAuth } from './codex-oauth.ts'
 
 /**
  * Wire protocols a configured route may name, mapped to pi-ai's lazily loaded
@@ -130,8 +131,12 @@ export interface ProviderSpec {
  */
 function routeAuth(spec: ProviderSpec, catalog: Provider | undefined): Provider['auth'] {
   if (catalog === undefined) return { apiKey: harnessApiKeyAuth(spec.displayName) }
-  if (catalog.auth.apiKey !== undefined || !spec.namesCredential) return catalog.auth
-  return { ...catalog.auth, apiKey: harnessApiKeyAuth(spec.displayName) }
+  const auth = catalog.auth
+  const withCodexRefresh = spec.provider === 'openai-codex' && auth.oauth !== undefined
+    ? { ...auth, oauth: { ...auth.oauth, refresh: refreshCodexOAuth } }
+    : auth
+  if (withCodexRefresh.apiKey !== undefined || !spec.namesCredential) return withCodexRefresh
+  return { ...withCodexRefresh, apiKey: harnessApiKeyAuth(spec.displayName) }
 }
 
 /**

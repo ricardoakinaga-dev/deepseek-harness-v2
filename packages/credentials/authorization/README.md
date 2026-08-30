@@ -61,6 +61,8 @@ A notice is one-way and never carries a secret: a message, optionally the page t
 
 The vocabulary is deliberately smaller than any one provider's: it describes what a surface must render, so a surface that renders one flow renders all of them.
 
+The Host API adds a process-local coordinator for browser surfaces. `authorization.list` returns registered flow metadata and only the transient attempts owned by the current Host WebSocket; `authorization.start` returns a redacted `starting` snapshot immediately, while later notices and prompts arrive as private `host/authorization-updated` frames. `authorization.respond` and `authorization.cancel` accept only the attempt and prompt ids bound to that same socket, and socket close cancels its active attempts. `authorization.logout` deletes the provider-owned record without returning it. Attempt state is never a durable session event, and prompt answers never enter an event, generic envelope tap, or credential record.
+
 ## Model Experience
 
 None, as authorization is a configuration-time conversation with a human and no flow, notice, or prompt reaches a model request.

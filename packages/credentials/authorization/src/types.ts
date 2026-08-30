@@ -6,6 +6,36 @@
  */
 
 import type { CredentialKey } from '@deepseek-ai/dsh-credentials/types'
+import type { Branded } from '@deepseek-ai/dsh-brand'
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * One authorization attempt has finished and released its key. This
+     * event carries only the scoped key and terminal outcome, never a token,
+     * prompt answer, or provider response.
+     * @param key - the credential record the finished attempt was authorizing.
+     * @param settlement - how the attempt ended.
+     * @mode emit
+     */
+    'authorization/settled'(key: CredentialKey, settlement: AuthorizationSettlement): void
+
+    /**
+     * A host-facing authorization attempt changed state. The view is
+     * transient and redacted: it may contain an OAuth URL or a prompt, but
+     * never an access token, refresh token, or submitted answer.
+     * @param attempt - the current redacted attempt view.
+     * @mode emit
+     */
+    'authorization/updated'(attempt: AuthorizationAttemptView): void
+  }
+}
+
+/** Opaque id for one host-owned authorization attempt. */
+export type AuthorizationAttemptId = Branded<'authorization-attempt-id'>
+
+/** Opaque id for one prompt inside an authorization attempt. */
+export type AuthorizationPromptId = Branded<'authorization-prompt-id'>
 
 /** One way a flow can obtain its credential, named by the flow that offers it. */
 export interface AuthorizationMethod {
@@ -88,4 +118,43 @@ export interface AuthorizationEntry {
   methods: readonly AuthorizationMethod[]
   /** Whether an attempt for this key is running right now. */
   inFlight: boolean
+}
+
+/** Lifecycle state projected to a remote configuration surface. */
+export type AuthorizationAttemptState = 'starting' | 'waiting' | 'authorized' | 'cancelled' | 'failed'
+
+/** Prompt projection without the process-local cancellation signal. */
+export type AuthorizationPromptView = {
+  /** Correlates the answer with the prompt currently waiting in the host. */
+  id: AuthorizationPromptId
+} & ({
+  kind: 'text'
+  message: string
+  placeholder?: string
+} | {
+  kind: 'secret'
+  message: string
+  placeholder?: string
+} | {
+  kind: 'select'
+  message: string
+  options: readonly AuthorizationPromptOption[]
+})
+
+/** Redacted, transient view of one host-owned authorization attempt. */
+export interface AuthorizationAttemptView {
+  /** Host-local correlation id used by respond/cancel. */
+  attemptId: AuthorizationAttemptId
+  /** Credential record the flow owns. */
+  key: CredentialKey
+  /** Method selected when the attempt started. */
+  method: string
+  /** Current lifecycle state. */
+  state: AuthorizationAttemptState
+  /** Latest provider instruction; never contains access or refresh tokens. */
+  notice?: AuthorizationNotice
+  /** Prompt currently waiting for an answer, if any. */
+  prompt?: AuthorizationPromptView
+  /** Fixed user-safe failure text, present only in the `failed` state. */
+  error?: string
 }

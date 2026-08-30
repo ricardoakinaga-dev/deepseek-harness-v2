@@ -8,7 +8,7 @@
 import type { z } from 'zod'
 import type { ApiProxy, HostFrame, MuxFrame } from '../api/index.ts'
 import type { RequestPayload, ResponseValue, RpcMethodMap } from '../api/rpc-map.ts'
-import type { ClientRequest, ClientResponse, RpcMessage, RpcReceipt, RpcRequest, RpcResponse, ServerRequest } from '../api/rpc.ts'
+import type { ClientRequest, ClientResponse, RpcMessage, RpcReceipt, RpcRequest, RpcResponse, RpcResult, ServerRequest } from '../api/rpc.ts'
 import { RpcId } from '../api/rpc.ts'
 import type { Wire } from '../api/rpc.schema.ts'
 import { rpcReceiptSchema, serverRequestSchema, serverResponseSchema } from '../api/rpc.schema.ts'
@@ -60,6 +60,10 @@ import {
 import {
   credentialsDescribeValueSchema, credentialsSetValueSchema, credentialsUnsetValueSchema,
 } from '../api/credentials.schema.ts'
+import {
+  authorizationCancelValueSchema, authorizationListValueSchema, authorizationLogoutValueSchema,
+  authorizationRespondValueSchema, authorizationStartValueSchema,
+} from '../api/authorization.schema.ts'
 import { llmDiscoverModelsValueSchema, llmModelsValueSchema, llmProvidersValueSchema } from '../api/llm.schema.ts'
 import {
   subagentHistoryValueSchema,
@@ -156,6 +160,13 @@ export interface IApiClient {
     set(payload: RequestPayload<'credentials.set'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'credentials.set'>>>
     unset(payload: RequestPayload<'credentials.unset'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'credentials.unset'>>>
   }
+  authorization: {
+    list(payload: RequestPayload<'authorization.list'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'authorization.list'>>>
+    start(payload: RequestPayload<'authorization.start'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'authorization.start'>>>
+    respond(payload: RequestPayload<'authorization.respond'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'authorization.respond'>>>
+    cancel(payload: RequestPayload<'authorization.cancel'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'authorization.cancel'>>>
+    logout(payload: RequestPayload<'authorization.logout'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'authorization.logout'>>>
+  }
   llm: {
     providers(payload: RequestPayload<'llm.providers'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'llm.providers'>>>
     models(payload: RequestPayload<'llm.models'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'llm.models'>>>
@@ -219,6 +230,11 @@ const UNARY_VALUE_SCHEMAS: { [K in keyof RpcMethodMap]: z.ZodType<Wire<ResponseV
   'credentials.describe': credentialsDescribeValueSchema,
   'credentials.set': credentialsSetValueSchema,
   'credentials.unset': credentialsUnsetValueSchema,
+  'authorization.list': authorizationListValueSchema,
+  'authorization.start': authorizationStartValueSchema,
+  'authorization.respond': authorizationRespondValueSchema,
+  'authorization.cancel': authorizationCancelValueSchema,
+  'authorization.logout': authorizationLogoutValueSchema,
   'llm.providers': llmProvidersValueSchema,
   'llm.models': llmModelsValueSchema,
   'llm.discoverModels': llmDiscoverModelsValueSchema,
@@ -252,6 +268,21 @@ export abstract class AbstractApiClient implements IApiClient {
 
   /** Transport aspect: browser fetch, injected handler.fetch, IPC bridge, ... */
   protected abstract doFetch(input: URL, init?: RequestInit): Promise<Response>
+
+  /**
+   * Optional carrier for sensitive, page-bound unary methods. The base
+   * fetch client deliberately has no such carrier; WebApiClient overrides it
+   * with the Host WebSocket and leaves these requests out of envelope taps.
+   * @param _message - validated logical request to carry.
+   * @param _signal - caller cancellation, if any.
+   * @returns a business result when this client owns a protected carrier, or undefined to use HTTP.
+   */
+  protected callProtected(
+    _message: ClientRequest,
+    _signal: AbortSignal | undefined,
+  ): Promise<RpcResult<unknown> | undefined> {
+    return Promise.resolve(undefined)
+  }
 
   /**
    * Subscribe to batched envelope observation (diagnostics/logging consumers).
@@ -337,16 +368,29 @@ export abstract class AbstractApiClient implements IApiClient {
     timeoutPolicy: UnaryTimeoutPolicy = 'default',
   ): Promise<RpcResponse<ResponseValue<K>>> {
     const message: ClientRequest = { type: 'client-request', rpcId: this.mintRpcId(), method, payload }
+    const protectedResult = await this.callProtected(message, signal)
+    if (protectedResult !== undefined) {
+      return this.responseFromResult(message.rpcId, method, protectedResult)
+    }
     this.onEnvelope(message)
     const response = await this.postJson(`/api/${method}`, message, signal, timeoutPolicy)
     const full = serverResponseSchema.parse(await response.json())
     this.onEnvelope(full)
     if (full.rpcId !== message.rpcId) throw new Error(`rpcId mismatch for ${method}: sent ${message.rpcId}, got ${full.rpcId}`)
-    if (!full.result.ok) return { rpcId: full.rpcId, result: full.result }
+    return this.responseFromResult(full.rpcId, method, full.result)
+  }
+
+  /** Validate a business result after either the HTTP or page-bound carrier. */
+  private responseFromResult<K extends keyof RpcMethodMap>(
+    rpcId: RpcId,
+    method: K,
+    result: RpcResult<unknown>,
+  ): RpcResponse<ResponseValue<K>> {
+    if (!result.ok) return { rpcId, result }
     // Second-level S→C parse: the ok value must match the method's Value schema (mirror of the
     // handler's request-payload parse). The cast collapses the Wire<> widening, same as the handler side.
-    const value = UNARY_VALUE_SCHEMAS[method].parse(full.result.value) as ResponseValue<K>
-    return { rpcId: full.rpcId, result: { ok: true, value } }
+    const value = UNARY_VALUE_SCHEMAS[method].parse(result.value) as ResponseValue<K>
+    return { rpcId, result: { ok: true, value } }
   }
 
   /** Mux stream opener; virtual for the same override reason as callUnary. */
@@ -492,6 +536,14 @@ export abstract class AbstractApiClient implements IApiClient {
     describe: (payload, signal) => this.callUnary('credentials.describe', payload, signal),
     set: (payload, signal) => this.callUnary('credentials.set', payload, signal),
     unset: (payload, signal) => this.callUnary('credentials.unset', payload, signal),
+  }
+
+  readonly authorization: IApiClient['authorization'] = {
+    list: (payload, signal) => this.callUnary('authorization.list', payload, signal),
+    start: (payload, signal) => this.callUnary('authorization.start', payload, signal),
+    respond: (payload, signal) => this.callUnary('authorization.respond', payload, signal),
+    cancel: (payload, signal) => this.callUnary('authorization.cancel', payload, signal),
+    logout: (payload, signal) => this.callUnary('authorization.logout', payload, signal),
   }
 
   readonly llm: IApiClient['llm'] = {

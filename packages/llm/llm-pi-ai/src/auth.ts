@@ -115,6 +115,19 @@ function writableStore(ctx: Context): CredentialProvider {
  * @returns the store to hand `createModels()`.
  */
 export function credentialStoreFrom(ctx: Context): CredentialStore {
+  return credentialStoreWithSignal(ctx)
+}
+
+/**
+ * Build a credential store whose writes stop before committing when the
+ * owning operation has been cancelled. Refresh and login both use the same
+ * record lock; the signal check inside that locked mutation prevents a late
+ * OAuth callback from winning after its Host attempt was withdrawn.
+ * @param ctx - the plugin context carrying the optional credential service.
+ * @param signal - optional operation signal governing credential writes.
+ * @returns the store to hand `createModels()`.
+ */
+export function credentialStoreWithSignal(ctx: Context, signal?: AbortSignal): CredentialStore {
   return {
     async read(providerId) {
       const credentials = ctx.get('credentials')
@@ -145,8 +158,11 @@ export function credentialStoreFrom(ctx: Context): CredentialStore {
           'UNSTORABLE_PROVIDER_ID',
         )
       }
+      signal?.throwIfAborted()
       const stored = await writableStore(ctx).modifyRecord(recordKeyFor(providerId), async (current) => {
+        signal?.throwIfAborted()
         const next = await mutate(toPiCredential(current))
+        signal?.throwIfAborted()
         return next === undefined ? undefined : toRecord(next)
       })
       return toPiCredential(stored)

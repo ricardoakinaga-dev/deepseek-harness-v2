@@ -13,8 +13,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { AuthorizationMethod, AuthorizationPrompt, AuthorizationSession } from '@deepseek-ai/dsh-authorization'
 import { isCredentialKeySegment } from '@deepseek-ai/dsh-credentials'
 import { catalogProvider, catalogProviderIds } from './catalog.ts'
-import { recordKeyFor } from './auth.ts'
+import { credentialStoreWithSignal, recordKeyFor } from './auth.ts'
 import type { PiAiAuthInjection } from './adapter.ts'
+import { loginCodexOAuth } from './codex-oauth.ts'
 
 /**
  * The login methods one catalog provider offers.
@@ -140,10 +141,21 @@ export function registerPiAiFlows(ctx: Context, auth: PiAiAuthInjection): void {
       label: provider.name,
       methods: [first, ...rest],
       async run(session) {
+        if (providerId === 'openai-codex' && session.method === 'oauth') {
+          const credential = await loginCodexOAuth(session)
+          await credentialStoreWithSignal(ctx, session.signal).modify(
+            providerId,
+            () => Promise.resolve(credential),
+          )
+          return
+        }
         // A collection of its own, holding only the provider being signed
         // into: login is not serving requests, and the credential it produces
         // lands in the shared store either way.
-        const models = createModels(auth)
+        const models = createModels({
+          credentials: credentialStoreWithSignal(ctx, session.signal),
+          authContext: auth.authContext,
+        })
         models.setProvider(provider)
         // Total over the two ids declared above, and the seam only ever hands
         // back one a flow declared.

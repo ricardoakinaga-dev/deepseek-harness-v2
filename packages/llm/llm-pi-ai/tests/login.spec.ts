@@ -10,6 +10,7 @@ import type { CredentialKey } from '@deepseek-ai/dsh-credentials'
 import type { AuthEvent, AuthInteraction, AuthPrompt, AuthType, Credential } from '@earendil-works/pi-ai'
 
 const login = vi.hoisted(() => vi.fn())
+const codexLogin = vi.hoisted(() => vi.fn())
 
 // The whole of what this module does with pi-ai is run one provider's login
 // against a collection built with the harness store, so the collection is the
@@ -18,6 +19,8 @@ vi.mock('@earendil-works/pi-ai', async importOriginal => ({
   ...await importOriginal<typeof import('@earendil-works/pi-ai')>(),
   createModels: () => ({ setProvider: () => {}, login }),
 }))
+
+vi.mock('../src/codex-oauth.ts', () => ({ loginCodexOAuth: codexLogin }))
 
 const { credentialStoreFrom, authContextFrom, recordKeyFor } = await import('../src/auth.ts')
 const { registerPiAiFlows } = await import('../src/login.ts')
@@ -67,6 +70,7 @@ async function attempt(
     await credentialStoreFrom(ctx).modify(providerId, () => Promise.resolve(granted))
     return granted
   })
+  codexLogin.mockResolvedValue({ type: 'oauth', access: 'at', refresh: 'rt', expires: 1 })
   await expect(ctx.authorization.begin({
     key: request.key ?? CODEX,
     interaction: ui,
@@ -77,6 +81,7 @@ async function attempt(
 
 afterEach(async () => {
   login.mockReset()
+  codexLogin.mockReset()
   await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
 })
 
@@ -102,7 +107,8 @@ describe('pi-ai login flows', () => {
     const ctx = await harness()
 
     await attempt(ctx, () => Promise.resolve())
-    expect(login).toHaveBeenLastCalledWith('openai-codex', 'oauth', expect.anything())
+    expect(codexLogin).toHaveBeenCalledOnce()
+    expect(login).not.toHaveBeenCalled()
 
     await attempt(ctx, () => Promise.resolve(), { key: recordKeyFor('anthropic'), method: 'api-key' })
     expect(login).toHaveBeenLastCalledWith('anthropic', 'api_key', expect.anything())
@@ -136,7 +142,7 @@ describe('pi-ai login flows', () => {
     const ui = await attempt(ctx, (interaction) => {
       for (const event of events) interaction.notify(event)
       return Promise.resolve()
-    })
+    }, { key: recordKeyFor('anthropic') })
 
     expect(ui.notices).toEqual([
       { message: 'Read this first', url: 'https://help.example' },
@@ -167,7 +173,7 @@ describe('pi-ai login flows', () => {
 
     const ui = await attempt(ctx, async (interaction) => {
       for (const prompt of prompts) await interaction.prompt(prompt)
-    })
+    }, { key: recordKeyFor('anthropic') })
 
     expect(ui.prompts).toEqual([
       { kind: 'text', message: 'Your workspace', placeholder: 'acme' },
@@ -189,7 +195,7 @@ describe('pi-ai login flows', () => {
     })
 
     await expect(ctx.authorization.begin({
-      key: CODEX,
+      key: recordKeyFor('anthropic'),
       interaction: surface(),
       signal: controller.signal,
     })).resolves.toEqual({ status: 'cancelled' })

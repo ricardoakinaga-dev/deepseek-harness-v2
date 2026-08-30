@@ -77,12 +77,14 @@ import type {} from '@deepseek-ai/dsh-commands'
 // rebuild the api-remotes cycle this direction exists to avoid.
 import type {} from '@deepseek-ai/dsh-cordis-host-runner/types'
 import type {} from '@deepseek-ai/dsh-skill'
+import type {} from '@deepseek-ai/dsh-authorization'
 // The settings/credentials seams: brand guards run at this wire boundary; the
 // service reads stay optional (`ctx.get`) so a composition without either
 // provider still serves every other domain.
 import { SettingsConflictError, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import type { SettingsDescriptor, SettingsNamespace, SettingsPathOp } from '@deepseek-ai/dsh-settings'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { AuthorizationController, AuthorizationControllerError } from './authorization-controller.ts'
 // Value edge: the rename impl narrows the title service's validation failure; the import also resolves `ctx.get('sessionTitle')`.
 import { SessionTitleInvalidError } from '@deepseek-ai/dsh-session-title'
 import type { CallId } from '@deepseek-ai/dsh-llm/brand'
@@ -1073,6 +1075,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   const pendingApprovals = new Map<RpcId, PendingApproval>()
   const muxQueues = new Set<FrameQueue<RpcRequest<MuxFrame>>>()
   const imageAdmissionChains = new WeakMap<Agent, Promise<void>>()
+  const authorization = new AuthorizationController(ctx)
+  ctx.effect(() => () => { authorization.dispose() }, 'api-proxy: authorization coordinator')
 
   /** Serialize image admission with model selection for one agent. */
   function serializeImageAdmission<T>(agent: Agent, operation: () => Promise<T>): Promise<T> {
@@ -1883,6 +1887,33 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
   /** Missing-service report shared by the credentials domain. */
   function credentialsAbsent(): RpcError {
     return { code: 'internal', message: 'credentials service is absent: this deployment does not mount a credential provider (e.g. @deepseek-ai/dsh-credentials-local) in its composition', details: {} }
+  }
+
+  /** Map coordinator failures to redacted, stable authorization RPC errors. */
+  function authorizationError(
+    error: unknown,
+    fallback: RpcError,
+    subject: { key?: string; attemptId?: string } = {},
+  ): RpcError {
+    if (!(error instanceof AuthorizationControllerError)) return fallback
+    switch (error.code) {
+      case 'authorization-unavailable':
+        return { code: error.code, message: error.message, details: {} }
+      case 'authorization-flow-not-found':
+        return { code: error.code, message: error.message, details: { key: subject.key ?? '' } }
+      case 'authorization-method-invalid':
+        return { code: error.code, message: error.message, details: { key: subject.key ?? '' } }
+      case 'authorization-busy':
+        return { code: error.code, message: error.message, details: { key: subject.key ?? '' } }
+      case 'authorization-attempt-not-found':
+        return { code: error.code, message: error.message, details: { attemptId: subject.attemptId ?? '' } }
+      case 'authorization-prompt-stale':
+        return { code: error.code, message: error.message, details: { attemptId: subject.attemptId ?? '' } }
+      case 'authorization-answer-invalid':
+        return { code: error.code, message: error.message, details: { attemptId: subject.attemptId ?? '' } }
+      case 'authorization-logout-failed':
+        return { code: error.code, message: error.message, details: { key: subject.key ?? '' } }
+    }
   }
 
   /** Map one redacted settings descriptor to its wire view. */
@@ -3281,6 +3312,71 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           })
         }
         return ok(request, {})
+      },
+    },
+
+    authorization: {
+      async list(request) {
+        try {
+          return ok(request, await authorization.list())
+        } catch (error: unknown) {
+          return err(request, authorizationError(error, {
+            code: 'internal',
+            message: 'authorization state is unavailable',
+            details: {},
+          }))
+        }
+      },
+
+      start(request) {
+        try {
+          return Promise.resolve(ok(request, { attempt: authorization.start(request.payload) }))
+        } catch (error: unknown) {
+          return Promise.resolve(err(request, authorizationError(error, {
+            code: 'internal',
+            message: 'authorization could not be started',
+            details: {},
+          }, { key: request.payload.key })))
+        }
+      },
+
+      respond(request) {
+        try {
+          authorization.respond(request.payload)
+          return Promise.resolve(ok(request, { accepted: true as const }))
+        } catch (error: unknown) {
+          return Promise.resolve(err(request, authorizationError(error, {
+            code: 'internal',
+            message: 'authorization answer was rejected',
+            details: {},
+          }, { attemptId: request.payload.attemptId })))
+        }
+      },
+
+      cancel(request) {
+        try {
+          authorization.cancel(request.payload.attemptId)
+          return Promise.resolve(ok(request, { accepted: true as const }))
+        } catch (error: unknown) {
+          return Promise.resolve(err(request, authorizationError(error, {
+            code: 'internal',
+            message: 'authorization cancellation was rejected',
+            details: {},
+          }, { attemptId: request.payload.attemptId })))
+        }
+      },
+
+      async logout(request) {
+        try {
+          await authorization.logout(request.payload.key)
+          return ok(request, { loggedOut: true as const })
+        } catch (error: unknown) {
+          return err(request, authorizationError(error, {
+            code: 'internal',
+            message: 'authorization could not be removed',
+            details: {},
+          }, { key: request.payload.key }))
+        }
       },
     },
 

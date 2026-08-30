@@ -17,7 +17,8 @@ import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmProviderInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SettingsProvider, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
-import { CredentialProvider } from '@deepseek-ai/dsh-credentials'
+import { CredentialProvider, credentialKey } from '@deepseek-ai/dsh-credentials'
+import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import type {
   CredentialInfo,
   CredentialKey,
@@ -98,6 +99,7 @@ class MemorySettings extends SettingsProvider {
 /** In-memory credential provider with an env-shadow double for the rejection path. */
 class MemoryCredentials extends CredentialProvider {
   private readonly values = new Map<string, string>()
+  private readonly records = new Map<CredentialKey, CredentialRecord>()
 
   constructor(ctx: ConstructorParameters<typeof CredentialProvider>[0], options?: { shadowed?: string[] }) {
     super(ctx)
@@ -136,28 +138,34 @@ class MemoryCredentials extends CredentialProvider {
     return Promise.resolve()
   }
 
-  // The record half has no wire face on this proxy, so the double answers the
-  // empty store rather than modelling storage the tests never exercise.
-  readRecord(): Promise<CredentialRecord | undefined> {
-    return Promise.resolve(undefined)
+  readRecord(key: CredentialKey): Promise<CredentialRecord | undefined> {
+    return Promise.resolve(this.records.get(key))
   }
 
-  describeRecord(): Promise<CredentialRecordInfo> {
-    return Promise.resolve({ configured: false, writable: true })
+  describeRecord(key: CredentialKey): Promise<CredentialRecordInfo> {
+    const record = this.records.get(key)
+    return Promise.resolve(record === undefined
+      ? { configured: false, writable: true }
+      : { configured: true, kind: record.kind, writable: true })
   }
 
   listRecords(): Promise<readonly CredentialRecordEntry[]> {
-    return Promise.resolve([])
+    return Promise.resolve([...this.records].map(([key, record]) => ({ key, kind: record.kind })))
   }
 
   modifyRecord(
-    _key: CredentialKey,
+    key: CredentialKey,
     mutate: (current: CredentialRecord | undefined) => Promise<CredentialRecord | undefined>,
   ): Promise<CredentialRecord | undefined> {
-    return mutate(undefined)
+    return mutate(this.records.get(key)).then((next) => {
+      if (next !== undefined) this.records.set(key, next)
+      this.ctx.emit('credentials/record-updated', key)
+      return next
+    })
   }
 
-  deleteRecord(): Promise<void> {
+  deleteRecord(key: CredentialKey): Promise<void> {
+    this.records.delete(key)
     return Promise.resolve()
   }
 }
@@ -647,6 +655,57 @@ describe('credentials domain', () => {
     expect(setError.details).toEqual({ ref: 'DEEPSEEK_API_KEY' })
     const unsetError = expectErr(await api.credentials.unset(request({ ref: 'DEEPSEEK_API_KEY' })))
     expect(unsetError.code).toBe('credential-rejected')
+  })
+})
+
+describe('authorization domain', () => {
+  it('keeps the ChatGPT/Codex login asynchronous, redacted, and removable', async () => {
+    const ctx = await harness()
+    await ctx.plugin(AuthorizationService)
+    const key = credentialKey('llm-pi-ai', 'openai-codex')
+    const answered = Promise.withResolvers<string>()
+    ctx.authorization.registerFlow({
+      key,
+      label: 'ChatGPT (Codex)',
+      methods: [{ id: 'oauth', label: 'Sign in with ChatGPT' }],
+      async run(session) {
+        answered.resolve(await session.prompt({ kind: 'secret', message: 'Paste the callback URL' }))
+        await ctx.credentials.modifyRecord(key, () =>
+          Promise.resolve({ kind: 'grant', payload: { connected: true } }))
+      },
+    })
+    const api = createApiProxy(ctx, DEFAULTS)
+
+    const started = expectOk(await api.authorization.start(request({ key, method: 'oauth' })))
+    expect(started.attempt.state).toBe('starting')
+    expect(JSON.stringify(started)).not.toContain('callback')
+
+    let waiting: (typeof started)['attempt'] | undefined
+    await vi.waitFor(async () => {
+      const snapshot = expectOk(await api.authorization.list(request({})))
+      waiting = snapshot.attempts.find(attempt => attempt.attemptId === started.attempt.attemptId)
+      expect(waiting?.state).toBe('waiting')
+      expect(waiting?.prompt?.kind).toBe('secret')
+    })
+    if (waiting?.prompt === undefined) throw new Error('authorization prompt was not projected')
+
+    expectOk(await api.authorization.respond(request({
+      attemptId: started.attempt.attemptId,
+      promptId: waiting.prompt.id,
+      answer: 'http://localhost:1455/auth/callback?code=one&state=two',
+    })))
+    await expect(answered.promise).resolves.toBe('http://localhost:1455/auth/callback?code=one&state=two')
+
+    await vi.waitFor(async () => {
+      const snapshot = expectOk(await api.authorization.list(request({})))
+      expect(snapshot.flows.find(flow => flow.key === key)?.configured).toBe(true)
+      expect(snapshot.attempts.find(attempt => attempt.attemptId === started.attempt.attemptId)?.state)
+        .toBe('authorized')
+    })
+
+    expectOk(await api.authorization.logout(request({ key })))
+    expect(expectOk(await api.authorization.list(request({}))).flows.find(flow => flow.key === key)?.configured)
+      .toBe(false)
   })
 })
 

@@ -36,25 +36,14 @@ import type {
 } from './types.ts'
 
 export type {
-  AuthorizationEntry, AuthorizationMethod, AuthorizationNotice, AuthorizationOutcome, AuthorizationPrompt,
-  AuthorizationPromptOption, AuthorizationSettlement, AuthorizationStatus,
+  AuthorizationAttemptId, AuthorizationAttemptState, AuthorizationAttemptView, AuthorizationEntry, AuthorizationMethod,
+  AuthorizationNotice, AuthorizationOutcome, AuthorizationPrompt, AuthorizationPromptId, AuthorizationPromptOption,
+  AuthorizationPromptView, AuthorizationSettlement, AuthorizationStatus,
 } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
     authorization: AuthorizationService
-  }
-
-  interface Events {
-    /**
-     * One authorization attempt has finished and released its key. Fires for
-     * every terminal outcome, failures included, so a surface watching a key it
-     * did not start (a second browser tab) learns the attempt is over.
-     * @mode emit
-     * @param key - the credential record the finished attempt was authorizing.
-     * @param settlement - how it ended, including the `failed` case its caller sees as a thrown error.
-     */
-    'authorization/settled'(key: CredentialKey, settlement: AuthorizationSettlement): void
   }
 }
 

@@ -83,6 +83,22 @@ export interface RpcErrorDetailsMap {
   'settings-conflict': { ns: string; expected: number; actual: number }
   /** A credential write was refused (read-only shadowing layer or storage failure); the message is the seam's own text. */
   'credential-rejected': { ref: string }
+  /** The authorization seam is not mounted in this deployment. */
+  'authorization-unavailable': {}
+  /** The requested provider-owned authorization flow is not registered. */
+  'authorization-flow-not-found': { key: string }
+  /** The chosen flow method is no longer available. */
+  'authorization-method-invalid': { key: string }
+  /** Another attempt already owns the provider authorization key. */
+  'authorization-busy': { key: string }
+  /** The browser referenced an attempt that no longer exists. */
+  'authorization-attempt-not-found': { attemptId: string }
+  /** The browser answered a prompt that has already been withdrawn. */
+  'authorization-prompt-stale': { attemptId: string }
+  /** The browser supplied no valid answer for the current prompt. */
+  'authorization-answer-invalid': { attemptId: string }
+  /** The local provider-owned grant could not be removed. */
+  'authorization-logout-failed': { key: string }
   /**
    * Interrogating a draft provider endpoint did not produce a model listing:
    * no adapter family serves the namespace, the protocol has no listing this

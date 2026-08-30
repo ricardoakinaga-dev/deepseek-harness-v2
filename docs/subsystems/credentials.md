@@ -220,21 +220,40 @@ Source: [`packages/credentials/credentials/src/index.ts`](../../packages/credent
 
 #### `authorization/settled` — emit
 
-One authorization attempt has finished and released its key. Fires for every terminal outcome, failures included, so a surface watching a key it did not start (a second browser tab) learns the attempt is over.
+One authorization attempt has finished and released its key. This event carries only the scoped key and terminal outcome, never a token, prompt answer, or provider response.
 
 ```ts cordis-catalog
 /**
- * One authorization attempt has finished and released its key. Fires for
- * every terminal outcome, failures included, so a surface watching a key it
- * did not start (a second browser tab) learns the attempt is over.
- * @mode emit
+ * One authorization attempt has finished and released its key. This
+ * event carries only the scoped key and terminal outcome, never a token,
+ * prompt answer, or provider response.
  * @param key - the credential record the finished attempt was authorizing.
- * @param settlement - how it ended, including the `failed` case its caller sees as a thrown error.
+ * @param settlement - how the attempt ended.
+ * @mode emit
  */
 'authorization/settled'(key: CredentialKey, settlement: AuthorizationSettlement): void
 ```
 
-Source: [`packages/credentials/authorization/src/index.ts`](../../packages/credentials/authorization/src/index.ts)
+Source: [`packages/credentials/authorization/src/types.ts`](../../packages/credentials/authorization/src/types.ts)
+
+<a id="authorizationupdated--emit"></a>
+
+#### `authorization/updated` — emit
+
+A host-facing authorization attempt changed state. The view is transient and redacted: it may contain an OAuth URL or a prompt, but never an access token, refresh token, or submitted answer.
+
+```ts cordis-catalog
+/**
+ * A host-facing authorization attempt changed state. The view is
+ * transient and redacted: it may contain an OAuth URL or a prompt, but
+ * never an access token, refresh token, or submitted answer.
+ * @param attempt - the current redacted attempt view.
+ * @mode emit
+ */
+'authorization/updated'(attempt: AuthorizationAttemptView): void
+```
+
+Source: [`packages/credentials/authorization/src/types.ts`](../../packages/credentials/authorization/src/types.ts)
 
 <a id="credentials-events"></a>
 

@@ -3,15 +3,18 @@
 import { randomBytes } from 'node:crypto'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
+import type { AuthorizationAttemptView } from '@deepseek-ai/dsh-authorization/types'
 import {
   clientRequestSchema,
   RpcId,
   type ClientRequest,
   HostDownlinkCapability,
+  type HostFrame,
   type RpcError,
   type RpcErrorDetailsMap,
   type RpcId as RpcIdType,
   type RpcResult,
+  type RpcRequest,
   type ServerResponse as RpcServerResponse,
 } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { bridge, type FetchHandler } from './http-bridge.ts'
@@ -43,6 +46,13 @@ interface HostApprovalOperation {
   readonly settles: boolean
 }
 
+type AuthorizationDownlinkOperation =
+  | { readonly kind: 'list' }
+  | { readonly kind: 'start' }
+  | { readonly kind: 'attempt'; readonly attemptId: string }
+
+type HostDownlinkFrameSink = (frame: RpcRequest<HostFrame>) => Promise<void>
+
 /** One capability lease whose object identity belongs to one accepted Host socket. */
 export interface HostDownlinkLease {
   /** Opaque 256-bit authority sent only over the leased socket. */
@@ -61,8 +71,12 @@ declare module '@deepseek-ai/cordis' {
 /** Host Connection service whose channel registrations belong to the caller fiber. */
 export class HostConnectionService extends Service implements HostConnectionHandle {
   private readonly interceptors = new Map<string, ConnectionRpcInterceptor>()
+  private readonly protectedInterceptors = new Map<string, ConnectionRpcInterceptor>()
   private readonly hostDownlinks = new Set<HostDownlinkLease>()
   private readonly approvalDownlinks = new Map<string, HostDownlinkLease>()
+  private readonly authorizationDownlinks = new Map<string, HostDownlinkLease>()
+  private readonly hostDownlinkSinks = new Map<HostDownlinkLease, HostDownlinkFrameSink>()
+  private authorizationCancellation: ((attemptId: string) => Promise<void>) | undefined
 
   /**
    * Provide the Host half over the active HTTP server.
@@ -71,6 +85,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
    */
   constructor(ctx: Context, private readonly trustedHosts: readonly string[]) {
     super(ctx, 'connection')
+    ctx.on('authorization/updated', (attempt) => { this.publishAuthorizationAttempt(attempt) })
   }
 
   /** Generic channel registry scoped to the Context reading this service. */
@@ -80,6 +95,8 @@ export class HostConnectionService extends Service implements HostConnectionHand
       handle: (channel, handler, options) => this.register(owner, channel, handler, options),
       intercept: (channel, matches, handler, options) =>
         this.registerInterceptor(owner, channel, matches, handler, options),
+      interceptProtected: (channel, matches, handler, options) =>
+        this.registerProtectedInterceptor(owner, channel, matches, handler, options),
     }
   }
 
@@ -103,8 +120,45 @@ export class HostConnectionService extends Service implements HostConnectionHand
    */
   closeHostDownlink(lease: HostDownlinkLease): void {
     this.hostDownlinks.delete(lease)
+    this.hostDownlinkSinks.delete(lease)
     for (const [requestId, owner] of this.approvalDownlinks) {
       if (owner === lease) this.approvalDownlinks.delete(requestId)
+    }
+    for (const [attemptId, owner] of this.authorizationDownlinks) {
+      if (owner !== lease) continue
+      this.authorizationDownlinks.delete(attemptId)
+      const cancel = this.authorizationCancellation
+      if (cancel !== undefined) void cancel(attemptId).catch(() => undefined)
+    }
+  }
+
+  /**
+   * Attach the private Host-frame sink for one exact WebSocket lease.
+   * @param lease - the socket lease receiving the frames.
+   * @param sink - serialized frame sender owned by the WebSocket carrier.
+   * @returns disposer that detaches only this lease's sink.
+   */
+  attachHostDownlink(lease: HostDownlinkLease, sink: HostDownlinkFrameSink): () => void {
+    if (!this.hostDownlinks.has(lease)) throw new Error('cannot attach a closed Host-downlink lease')
+    this.hostDownlinkSinks.set(lease, sink)
+    return () => {
+      if (this.hostDownlinkSinks.get(lease) === sink) this.hostDownlinkSinks.delete(lease)
+    }
+  }
+
+  /**
+   * Give the Connection transport a private cancellation path for attempts it
+   * owns. The callback is used only when the issuing socket closes.
+   * @param cancel - host-local authorization cancellation callback.
+   * @returns disposer restoring the previous callback.
+   */
+  bindAuthorizationCancellation(cancel: (attemptId: string) => Promise<void>): () => void {
+    if (this.authorizationCancellation !== undefined) {
+      throw new Error('authorization cancellation is already bound')
+    }
+    this.authorizationCancellation = cancel
+    return () => {
+      if (this.authorizationCancellation === cancel) this.authorizationCancellation = undefined
     }
   }
 
@@ -132,7 +186,18 @@ export class HostConnectionService extends Service implements HostConnectionHand
     if (channel !== API_PATH || !requiresHostDownlinkRpc(channel, endpoint)) {
       return rejectedHostDownlink('endpoint is not registered for Host-downlink RPC')
     }
-    const interceptor = this.interceptors.get(channel)
+    const authorization = authorizationOperation(endpoint, payload)
+    if (authorization === 'invalid') {
+      return rejectedHostDownlink('invalid authorization request')
+    }
+    if (authorization?.kind === 'attempt') {
+      const owner = this.authorizationDownlinks.get(authorization.attemptId)
+      if (owner !== lease) return rejectedAuthorizationAttempt(authorization.attemptId)
+    }
+    const protectedInterceptor = this.protectedInterceptors.get(channel)
+    const interceptor = protectedInterceptor?.matches(endpoint) === true
+      ? protectedInterceptor
+      : this.interceptors.get(channel)
     if (interceptor === undefined || !interceptor.matches(endpoint)) {
       return rejectedHostDownlink('protected RPC endpoint is unavailable')
     }
@@ -153,6 +218,24 @@ export class HostConnectionService extends Service implements HostConnectionHand
     if (claimedApproval !== undefined) this.approvalDownlinks.set(claimedApproval.requestId, lease)
     try {
       const result = await interceptor.handler(endpoint, payload, signal)
+      if (authorization?.kind === 'start') {
+        const attemptId = authorizationAttemptIdFrom(result)
+        if (attemptId !== undefined) {
+          if (this.hostDownlinks.has(lease)) {
+            this.authorizationDownlinks.set(attemptId, lease)
+          } else {
+            const cancel = this.authorizationCancellation
+            if (cancel !== undefined) void cancel(attemptId).catch(() => undefined)
+          }
+        }
+      } else if (authorization?.kind === 'attempt'
+        && endpoint === 'authorization.cancel'
+        && acceptedResolution(result)) {
+        if (this.authorizationDownlinks.get(authorization.attemptId) === lease) {
+          this.authorizationDownlinks.delete(authorization.attemptId)
+        }
+      }
+      if (authorization?.kind === 'list') return filterAuthorizationList(result, lease, this.authorizationDownlinks)
       if (approval !== undefined) {
         const completed = approval.settles && acceptedResolution(result)
         const failedStart = !approval.settles && !acceptedHostStart(result)
@@ -256,6 +339,78 @@ export class HostConnectionService extends Service implements HostConnectionHand
       }
     }, `client-connection: ${channel} rpc interceptor`)
   }
+
+  private registerProtectedInterceptor(
+    owner: Context,
+    channel: '/api',
+    matches: ConnectionRpcEndpointMatcher,
+    handler: ConnectionRpcHandler,
+    options: ConnectionRpcHandlerOptions,
+  ): () => Promise<void> {
+    const interceptor: ConnectionRpcInterceptor = {
+      matches,
+      handler,
+      fetchHandler: rpcFetchHandler(channel, handler),
+      options,
+    }
+    return owner.effect(() => {
+      if (this.protectedInterceptors.has(channel)) {
+        throw new Error(`connection: protected shared RPC channel ${JSON.stringify(channel)} already has an interceptor`)
+      }
+      this.protectedInterceptors.set(channel, interceptor)
+      return () => {
+        this.protectedInterceptors.delete(channel)
+      }
+    }, `client-connection: ${channel} protected RPC interceptor`)
+  }
+
+  /** Route a redacted authorization update only to the lease that started it. */
+  private publishAuthorizationAttempt(attempt: AuthorizationAttemptView): void {
+    const lease = this.authorizationDownlinks.get(attempt.attemptId)
+    if (lease === undefined) return
+    const sink = this.hostDownlinkSinks.get(lease)
+    if (sink !== undefined) {
+      void sink({
+        rpcId: RpcId(randomBytes(16).toString('hex')),
+        payload: { type: 'host/authorization-updated', attempt },
+      }).catch(() => undefined)
+    }
+    if (attempt.state !== 'starting' && attempt.state !== 'waiting') {
+      this.authorizationDownlinks.delete(attempt.attemptId)
+    }
+  }
+}
+
+function authorizationOperation(endpoint: string, payload: unknown): AuthorizationDownlinkOperation | 'invalid' | undefined {
+  if (endpoint === 'authorization.list') return { kind: 'list' }
+  if (endpoint === 'authorization.start') return { kind: 'start' }
+  if (endpoint !== 'authorization.respond' && endpoint !== 'authorization.cancel') return undefined
+  if (!isRecord(payload) || typeof payload.attemptId !== 'string' || payload.attemptId.length === 0) return 'invalid'
+  return { kind: 'attempt', attemptId: payload.attemptId }
+}
+
+/** Keep the private authorization baseline scoped to the socket that owns each attempt. */
+function filterAuthorizationList(
+  result: RpcResult<unknown>,
+  lease: HostDownlinkLease,
+  owners: ReadonlyMap<string, HostDownlinkLease>,
+): RpcResult<unknown> {
+  if (!result.ok || !isRecord(result.value) || !Array.isArray(result.value.attempts)) return result
+  return {
+    ok: true,
+    value: {
+      ...result.value,
+      attempts: result.value.attempts.filter(attempt =>
+        isRecord(attempt) && typeof attempt.attemptId === 'string'
+        && owners.get(attempt.attemptId) === lease),
+    },
+  }
+}
+
+function authorizationAttemptIdFrom(result: RpcResult<unknown>): string | undefined {
+  if (!result.ok || !isRecord(result.value) || !isRecord(result.value.attempt)) return undefined
+  const attemptId = result.value.attempt.attemptId
+  return typeof attemptId === 'string' && attemptId.length > 0 ? attemptId : undefined
 }
 
 function approvalOperation(endpoint: string, payload: unknown): HostApprovalOperation | 'invalid' | undefined {
@@ -284,6 +439,17 @@ function rejectedHostDownlink(message: string): RpcResult<never> {
   return {
     ok: false,
     error: { code: 'bad-request', message, details: { issues: [] } },
+  }
+}
+
+function rejectedAuthorizationAttempt(attemptId: string): RpcResult<never> {
+  return {
+    ok: false,
+    error: {
+      code: 'authorization-attempt-not-found',
+      message: 'This authorization attempt is not owned by this Host socket',
+      details: { attemptId },
+    },
   }
 }
 

@@ -4,11 +4,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Schema from '@deepseek-ai/schemastery'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
-import type { RpcResponse, SettingsNamespaceView } from '@deepseek-ai/dsh-api-remotes/client'
+import type {
+  AuthorizationAttemptView, AuthorizationFlowView, RpcResponse, SettingsNamespaceView,
+} from '@deepseek-ai/dsh-api-remotes/client'
 import {
   ModelsSection, needsSetup, providerCopy, providerTargetLabel, removeProviderProfile,
 } from '../src/client/ModelsSection.tsx'
 import type { ModelsSectionInjected, ModelsSectionProps } from '../src/client/ModelsSection.tsx'
+import { CodexAuthorizationCard } from '../src/client/CodexAuthorizationCard.tsx'
 import { pathOps } from '../src/client/ProviderEditor.tsx'
 import {
   DeepSeekModelsEditor, formatCapacity, modelDrafts, parseCapacity, validateDeepSeekModels,
@@ -228,6 +231,92 @@ async function mountDeepSeekCard(overrides: Parameters<typeof scriptedFace>[0] =
   fireEvent.click(screen.getByRole('button', { name: deepSeekCopy(en.editProvider) }))
   return mounted
 }
+
+describe('CodexAuthorizationCard', () => {
+  it('starts through the Host flow and submits a secret prompt without rendering it as text', async () => {
+    const flow: AuthorizationFlowView = {
+      key: 'llm-pi-ai/openai-codex' as never,
+      label: 'ChatGPT (Codex)',
+      methods: [{ id: 'oauth', label: 'Sign in with ChatGPT' }],
+      inFlight: false,
+      configured: false,
+      writable: true,
+    }
+    const attempt: AuthorizationAttemptView = {
+      attemptId: 'attempt-1' as never,
+      key: flow.key,
+      method: 'oauth',
+      state: 'waiting',
+      prompt: { id: 'prompt-1' as never, kind: 'secret', message: 'Paste redirect URL' },
+    }
+    const startAuthorization = vi.fn(() => Promise.resolve(attempt))
+    const respondAuthorization = vi.fn(() => Promise.resolve())
+    const cancelAuthorization = vi.fn(() => Promise.resolve())
+    const controller = {
+      startAuthorization,
+      respondAuthorization,
+      cancelAuthorization,
+      logoutAuthorization: vi.fn(() => Promise.resolve()),
+      load: vi.fn(() => Promise.resolve()),
+    } as unknown as ModelsSettingsStore
+    const api = { settings: { mutate: vi.fn() } } as never
+    const view = render(<CodexAuthorizationCard
+      controller={controller}
+      flow={flow}
+      attempts={[]}
+      row={undefined}
+      namespace={undefined}
+      api={api}
+      t={t}
+      settingsWritable={true}
+    />)
+
+    fireEvent.click(screen.getByRole('button', { name: en.authSignIn }))
+    await waitFor(() => { expect(startAuthorization).toHaveBeenCalledWith('llm-pi-ai/openai-codex', 'oauth') })
+
+    const startingAttempt: AuthorizationAttemptView = {
+      attemptId: attempt.attemptId,
+      key: attempt.key,
+      method: attempt.method,
+      state: 'starting',
+    }
+    view.rerender(<CodexAuthorizationCard
+      controller={controller}
+      flow={flow}
+      attempts={[startingAttempt]}
+      row={undefined}
+      namespace={undefined}
+      api={api}
+      t={t}
+      settingsWritable
+    />)
+    fireEvent.click(screen.getByRole('button', { name: en.authCancel }))
+    await waitFor(() => { expect(cancelAuthorization).toHaveBeenCalledWith('attempt-1') })
+
+    view.rerender(<CodexAuthorizationCard
+      controller={controller}
+      flow={flow}
+      attempts={[attempt]}
+      row={undefined}
+      namespace={undefined}
+      api={api}
+      t={t}
+      settingsWritable
+    />)
+    const input = screen.getByLabelText<HTMLInputElement>('Paste redirect URL')
+    expect(input.type).toBe('password')
+    fireEvent.change(input, { target: { value: 'one-time-secret' } })
+    fireEvent.click(screen.getByRole('button', { name: en.authContinue }))
+
+    await waitFor(() => {
+      expect(respondAuthorization).toHaveBeenCalledWith(
+        'attempt-1', 'prompt-1', 'one-time-secret',
+      )
+    })
+    expect((screen.getByLabelText<HTMLInputElement>('Paste redirect URL')).value).toBe('')
+    expect(screen.queryByText('one-time-secret')).toBeNull()
+  })
+})
 
 describe('ModelsSection', () => {
   it('renders nothing before the slot injects its dependencies', () => {

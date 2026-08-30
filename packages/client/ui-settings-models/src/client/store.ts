@@ -7,7 +7,8 @@
  */
 
 import type {
-  ConfigurableProviderView, CredentialView, IApiClient, SettingsNamespaceView,
+  AuthorizationAttemptView, AuthorizationFlowView, ConfigurableProviderView, CredentialView, IApiClient,
+  SettingsNamespaceView,
 } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
@@ -47,6 +48,12 @@ export interface ModelsSettingsState {
   rows: readonly ProviderRow[]
   /** Namespace views by ns, for the editor's schema/layers/secrets. */
   namespaces: ReadonlyMap<string, SettingsNamespaceView>
+  /** Host-owned authorization flows and their redacted transient attempts. */
+  authorization: {
+    flows: readonly AuthorizationFlowView[]
+    attempts: readonly AuthorizationAttemptView[]
+    error: string | null
+  }
 }
 
 /**
@@ -109,17 +116,22 @@ export class ModelsSettingsStore {
   /** The snapshot the section renders from (uSES-safe store). */
   readonly store: SnapshotStore<ModelsSettingsState> = createSnapshotStore<ModelsSettingsState>({
     status: 'idle', error: null, credentialError: null, writable: false, rows: [], namespaces: new Map(),
+    authorization: { flows: [], attempts: [], error: null },
   })
 
   /** Latest load wins; an older response never overwrites a newer one. */
   private generation = 0
+
+  /** Prevent a slower page reload from replacing a newer private auth event. */
+  private authorizationGeneration = 0
 
   /**
    * @param api - the wire face (credentials/llm domains, and settings writes).
    * @param describeFace - the shared mirror's describe face (namespace views and writability).
    */
   constructor(
-    private readonly api: Pick<IApiClient, 'settings' | 'credentials' | 'llm'>,
+    private readonly api: Pick<IApiClient, 'settings' | 'credentials' | 'llm'>
+      & Partial<Pick<IApiClient, 'authorization'>>,
     private readonly schema: SettingsSchemaOperations,
     private readonly describeFace: SettingsDescribeFace,
   ) {}
@@ -134,6 +146,7 @@ export class ModelsSettingsStore {
    */
   async load(): Promise<void> {
     const generation = ++this.generation
+    const authorizationGeneration = this.authorizationGeneration
     this.store.update((s) => { s.status = 'loading'; s.error = null })
     let providers: ConfigurableProviderView[]
     let writable: boolean
@@ -191,6 +204,23 @@ export class ModelsSettingsStore {
         credentialError = messageOf(error)
       }
     }
+    let authorization = this.store.getSnapshot().authorization
+    if (this.api.authorization !== undefined) {
+      try {
+        const response = await this.api.authorization.list({})
+        if (response.result.ok) {
+          authorization = {
+            flows: response.result.value.flows,
+            attempts: response.result.value.attempts,
+            error: null,
+          }
+        } else {
+          authorization = { ...authorization, error: response.result.error.message }
+        }
+      } catch (error) {
+        authorization = { ...authorization, error: messageOf(error) }
+      }
+    }
     if (generation !== this.generation) return
     this.store.update((s) => {
       s.status = 'ready'
@@ -204,7 +234,74 @@ export class ModelsSettingsStore {
           : {},
       }))
       s.namespaces = namespaces
+      if (authorizationGeneration === this.authorizationGeneration) s.authorization = authorization
     })
+  }
+
+  /** Apply one page-bound Host event without retaining any prompt answer.
+   * @param attempt - redacted attempt state delivered by the current Host socket.
+   */
+  applyAuthorizationUpdate(attempt: AuthorizationAttemptView): void {
+    this.authorizationGeneration += 1
+    this.store.update((state) => {
+      const attempts = state.authorization.attempts.filter(candidate => candidate.attemptId !== attempt.attemptId
+        && !(attempt.state === 'starting' && candidate.key === attempt.key))
+      state.authorization.attempts = [...attempts, attempt]
+      state.authorization.error = null
+      state.authorization.flows = state.authorization.flows.map(flow =>
+        flow.key === attempt.key ? { ...flow, inFlight: attempt.state === 'starting'
+          || attempt.state === 'waiting' } : flow)
+      if (attempt.state === 'authorized' || attempt.state === 'cancelled' || attempt.state === 'failed') {
+        state.authorization.flows = state.authorization.flows.map(flow =>
+          flow.key === attempt.key ? { ...flow, inFlight: false } : flow)
+      }
+    })
+  }
+
+  /** Start one Host-owned authorization attempt for the supplied flow.
+   * @param key - registered credential-flow key.
+   * @param method - optional flow method selected by the user.
+   * @returns the initial redacted attempt view.
+   */
+  async startAuthorization(key: string, method?: string): Promise<AuthorizationAttemptView> {
+    if (this.api.authorization === undefined) throw new Error('authorization is unavailable in this client')
+    const response = await this.api.authorization.start({
+      key,
+      ...method === undefined ? {} : { method },
+    })
+    if (!response.result.ok) throw new Error(response.result.error.message)
+    this.applyAuthorizationUpdate(response.result.value.attempt)
+    return response.result.value.attempt
+  }
+
+  /** Answer the current prompt; the answer is never copied into the snapshot.
+   * @param attemptId - page-owned authorization attempt id.
+   * @param promptId - current prompt id, used to reject stale answers.
+   * @param answer - local prompt answer sent once over the protected RPC.
+   */
+  async respondAuthorization(attemptId: string, promptId: string, answer: string): Promise<void> {
+    if (this.api.authorization === undefined) throw new Error('authorization is unavailable in this client')
+    const response = await this.api.authorization.respond({ attemptId, promptId, answer })
+    if (!response.result.ok) throw new Error(response.result.error.message)
+  }
+
+  /** Cancel an authorization attempt owned by this page.
+   * @param attemptId - page-owned authorization attempt id.
+   */
+  async cancelAuthorization(attemptId: string): Promise<void> {
+    if (this.api.authorization === undefined) throw new Error('authorization is unavailable in this client')
+    const response = await this.api.authorization.cancel({ attemptId })
+    if (!response.result.ok) throw new Error(response.result.error.message)
+  }
+
+  /** Remove one stored provider grant, without receiving its token value.
+   * @param key - registered credential-flow key.
+   */
+  async logoutAuthorization(key: string): Promise<void> {
+    if (this.api.authorization === undefined) throw new Error('authorization is unavailable in this client')
+    const response = await this.api.authorization.logout({ key })
+    if (!response.result.ok) throw new Error(response.result.error.message)
+    await this.load()
   }
 }
 

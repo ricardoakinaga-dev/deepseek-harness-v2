@@ -38,7 +38,8 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { watch as chokidarWatch } from 'chokidar'
-import { mkdir, readFile, stat } from 'node:fs/promises'
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { lstat, mkdir, open, readFile, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { Document, isMap, isScalar, parseDocument, type YAMLError } from 'yaml'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -165,6 +166,30 @@ function describeYamlError(error: YAMLError): string {
 
 /** The document layout this build reads and writes. */
 export const DOCUMENT_VERSION = 1
+
+/** Sidecar holding the local key that encrypts provider-owned grant payloads. */
+const ENCRYPTION_KEY_SUFFIX = '.key'
+/** AES-GCM key size in bytes. */
+const ENCRYPTION_KEY_BYTES = 32
+/** AES-GCM nonce size in bytes. */
+const ENCRYPTION_IV_BYTES = 12
+/** AES-GCM authentication tag size in bytes. */
+const ENCRYPTION_TAG_BYTES = 16
+/** Stable marker for the opaque at-rest grant envelope. */
+const ENCRYPTED_GRANT_FORMAT = 'dsh-credentials-local/encrypted-grant'
+/** Version of the encrypted grant envelope, independent of the YAML layout. */
+const ENCRYPTED_GRANT_VERSION = 1
+/** Cipher used for grant payloads. */
+const ENCRYPTED_GRANT_ALGORITHM = 'aes-256-gcm'
+
+interface EncryptedGrantPayload {
+  readonly format: typeof ENCRYPTED_GRANT_FORMAT
+  readonly version: number
+  readonly algorithm: string
+  readonly iv: string
+  readonly tag: string
+  readonly ciphertext: string
+}
 
 /** One parsed credentials document: the two key spaces it stores, keyed as written. */
 export interface CredentialsDocument {
@@ -415,6 +440,216 @@ function assertJsonValue(where: string, value: unknown, seen: Set<object>): void
   throw new TypeError(`credentials-local: ${where} holds a value JSON cannot represent`)
 }
 
+/** Absolute path of the private key paired with one credentials document. */
+function encryptionKeyFilename(filename: string): string {
+  return `${filename}${ENCRYPTION_KEY_SUFFIX}`
+}
+
+/**
+ * Check the sidecar key without following a symlink. A key that can be
+ * redirected outside the provider's directory is not an acceptable storage
+ * root, even when the target happens to have owner-only mode.
+ * @param filename - credentials document path.
+ * @returns the sidecar path after the check.
+ */
+async function assertEncryptionKeyOwnerOnly(filename: string): Promise<string> {
+  const keyFilename = encryptionKeyFilename(filename)
+  let mode: number
+  try {
+    const entry = await lstat(keyFilename)
+    if (entry.isSymbolicLink()) {
+      throw new Error(`credentials-local: encryption key ${keyFilename} must not be a symbolic link`)
+    }
+    mode = entry.mode
+  } catch (error) {
+    if (!isENOENT(error)) throw error
+    return keyFilename
+  }
+  /* v8 ignore next -- Windows has no POSIX mode enforcement; POSIX behavior tests enforce this peer. */
+  if (process.platform !== 'win32' && (mode & GROUP_OTHER_BITS) !== 0) {
+    throw new Error(
+      `credentials-local: encryption key ${keyFilename} is readable beyond its owner;`
+      + ` run "chmod 600 ${keyFilename}" before starting again`,
+    )
+  }
+  return keyFilename
+}
+
+/**
+ * Read or exclusively create the local AES key. The key is separate from the
+ * YAML so a backup or accidental display of the document does not disclose a
+ * grant; both files remain owner-only and the key is never logged.
+ * @param filename - credentials document path.
+ * @returns 256-bit key material.
+ */
+async function encryptionKey(filename: string): Promise<Buffer> {
+  const keyFilename = encryptionKeyFilename(filename)
+  await mkdir(dirname(keyFilename), { recursive: true, mode: 0o700 })
+  for (;;) {
+    await assertEncryptionKeyOwnerOnly(filename)
+    try {
+      const key = await readFile(keyFilename)
+      if (key.byteLength !== ENCRYPTION_KEY_BYTES) {
+        throw new Error(`credentials-local: encryption key ${keyFilename} has an invalid length`)
+      }
+      return key
+    } catch (error) {
+      if (!isENOENT(error)) throw error
+    }
+
+    const candidate = randomBytes(ENCRYPTION_KEY_BYTES)
+    try {
+      const handle = await open(keyFilename, 'wx', 0o600)
+      try {
+        await handle.writeFile(candidate)
+      } finally {
+        await handle.close()
+      }
+      await assertEncryptionKeyOwnerOnly(filename)
+      return candidate
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code !== 'EEXIST') throw error
+      // Another process won exclusive creation; read its complete key on the
+      // next iteration instead of ever accepting our unrelated candidate.
+    }
+  }
+}
+
+/**
+ * Read an existing encryption key without creating one. Decryption must not
+ * silently replace a missing sidecar: doing so would make the encrypted
+ * document permanently unreadable while also changing state during a read.
+ * @param filename - credentials document path.
+ * @returns the existing 256-bit key material.
+ */
+async function readEncryptionKey(filename: string): Promise<Buffer> {
+  const keyFilename = await assertEncryptionKeyOwnerOnly(filename)
+  let key: Buffer
+  try {
+    key = await readFile(keyFilename)
+  } catch (error) {
+    if (isENOENT(error)) {
+      throw new Error(`credentials-local: encryption key ${keyFilename} is missing`)
+    }
+    throw error
+  }
+  if (key.byteLength !== ENCRYPTION_KEY_BYTES) {
+    throw new Error(`credentials-local: encryption key ${keyFilename} has an invalid length`)
+  }
+  return key
+}
+
+/** Marker and fields written for one encrypted grant payload. */
+function isEncryptedGrantPayload(value: unknown): value is EncryptedGrantPayload {
+  if (!isRecord(value)) return false
+  return value.format === ENCRYPTED_GRANT_FORMAT
+    && typeof value.version === 'number'
+    && typeof value.algorithm === 'string'
+    && typeof value.iv === 'string'
+    && typeof value.tag === 'string'
+    && typeof value.ciphertext === 'string'
+}
+
+/** Narrow a JSON object without accepting arrays. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Authenticated-data label prevents moving one encrypted grant to another key. */
+function grantAdditionalData(key: CredentialKey): Buffer {
+  return Buffer.from(`dsh-credentials-local/grant/${String(ENCRYPTED_GRANT_VERSION)}/${key}`, 'utf8')
+}
+
+/** Encrypt one JSON-safe owner payload for the at-rest representation. */
+function encryptGrantPayload(key: CredentialKey, payload: unknown, keyMaterial: Buffer): EncryptedGrantPayload {
+  const iv = randomBytes(ENCRYPTION_IV_BYTES)
+  const cipher = createCipheriv(ENCRYPTED_GRANT_ALGORITHM, keyMaterial, iv)
+  cipher.setAAD(grantAdditionalData(key))
+  // Every caller admits the payload through assertJsonValue before encryption;
+  // that admission guarantees JSON.stringify returns a string.
+  const serialized = JSON.stringify(payload)
+  const ciphertext = Buffer.concat([cipher.update(serialized, 'utf8'), cipher.final()])
+  return {
+    format: ENCRYPTED_GRANT_FORMAT,
+    version: ENCRYPTED_GRANT_VERSION,
+    algorithm: ENCRYPTED_GRANT_ALGORITHM,
+    iv: iv.toString('base64url'),
+    tag: cipher.getAuthTag().toString('base64url'),
+    ciphertext: ciphertext.toString('base64url'),
+  }
+}
+
+/** Decode and authenticate one encrypted grant without exposing failures' raw data. */
+function decryptGrantPayload(
+  key: CredentialKey,
+  payload: unknown,
+  keyMaterial: Buffer,
+  filename: string,
+): unknown {
+  try {
+    if (!isEncryptedGrantPayload(payload)
+      || payload.version !== ENCRYPTED_GRANT_VERSION
+      || payload.algorithm !== ENCRYPTED_GRANT_ALGORITHM
+      || !isBase64Url(payload.iv) || !isBase64Url(payload.tag) || !isBase64Url(payload.ciphertext)) {
+      throw new Error('invalid envelope')
+    }
+    const iv = Buffer.from(payload.iv, 'base64url')
+    const tag = Buffer.from(payload.tag, 'base64url')
+    const ciphertext = Buffer.from(payload.ciphertext, 'base64url')
+    if (iv.byteLength !== ENCRYPTION_IV_BYTES
+      || tag.byteLength !== ENCRYPTION_TAG_BYTES || ciphertext.byteLength === 0) {
+      throw new Error('invalid envelope')
+    }
+    const decipher = createDecipheriv(ENCRYPTED_GRANT_ALGORITHM, keyMaterial, iv)
+    decipher.setAAD(grantAdditionalData(key))
+    decipher.setAuthTag(tag)
+    const text = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
+    const value: unknown = JSON.parse(text)
+    assertJsonValue(`record "${key}" payload in ${filename}`, value, new Set())
+    return value
+  } catch {
+    throw new Error(`credentials-local: cannot decrypt grant record "${key}" in ${filename}`)
+  }
+}
+
+/** Validate the compact alphabet before handing data to Node's base64 decoder. */
+function isBase64Url(value: string): boolean {
+  return value.length > 0 && /^[A-Za-z0-9_-]+$/.test(value)
+}
+
+/** Plain grant entries are the pre-encryption representation and need one migration. */
+function hasLegacyGrantRecords(records: Map<string, CredentialRecord>): boolean {
+  return [...records.values()].some(record => record.kind === 'grant' && !isEncryptedGrantPayload(record.payload))
+}
+
+/**
+ * Replace encrypted grant envelopes with the owner payloads consumed by the
+ * credential seam. Plain legacy grants are left readable here so a reload can
+ * keep its last-good semantics; boot and the next provider write migrate them.
+ * @param records - parsed on-disk records.
+ * @param filename - credentials document path.
+ * @returns the decoded in-memory records.
+ */
+async function decodeStoredRecords(
+  records: Map<string, CredentialRecord>,
+  filename: string,
+): Promise<Map<string, CredentialRecord>> {
+  const encrypted = [...records].filter(([, record]) =>
+    record.kind === 'grant' && isEncryptedGrantPayload(record.payload))
+  if (encrypted.length === 0) return records
+  const keyMaterial = await readEncryptionKey(filename)
+  const decoded = new Map<string, CredentialRecord>()
+  for (const [rawKey, record] of records) {
+    if (record.kind !== 'grant' || !isEncryptedGrantPayload(record.payload)) {
+      decoded.set(rawKey, record)
+      continue
+    }
+    const key = parseCredentialKey(rawKey)
+    decoded.set(rawKey, { kind: 'grant', payload: decryptGrantPayload(key, record.payload, keyMaterial, filename) })
+  }
+  return decoded
+}
+
 /**
  * The comment-preserving mutable tree one edit renders from. Editing the
  * parsed document rather than rebuilding it keeps comments and the formatting
@@ -461,6 +696,37 @@ function renderRecord(text: string | undefined, key: CredentialKey, record: Cred
   if (record === undefined) deleteSectionEntry(document, 'records', key)
   else document.setIn(['records', key], record)
   return document.toString()
+}
+
+/**
+ * Migrate version-1 plain grant payloads under the same writer lock used by
+ * ordinary record writes. The document version stays stable because the
+ * public record layout is unchanged; only the opaque payload representation
+ * changes from clear JSON to an authenticated envelope.
+ * @param filename - credentials document path.
+ * @returns the current text after migration, or the unchanged text when no
+ * grant needs migration.
+ */
+async function migrateLegacyGrantDocument(filename: string): Promise<string> {
+  return withFileLock(filename, async () => {
+    const current = await readFile(filename, 'utf8')
+    const parsed = parseCredentialsDocument(current, filename)
+    if (!hasLegacyGrantRecords(parsed.records)) return current
+    const keyMaterial = await encryptionKey(filename)
+    let migrated = current
+    for (const [rawKey, record] of parsed.records) {
+      if (record.kind !== 'grant' || isEncryptedGrantPayload(record.payload)) continue
+      const key = parseCredentialKey(rawKey)
+      const stored: CredentialRecord = {
+        kind: 'grant',
+        payload: encryptGrantPayload(key, record.payload, keyMaterial),
+      }
+      migrated = renderRecord(migrated, key, stored)
+    }
+    if (migrated === current) return current
+    await writeFileAtomic(filename, migrated, { mode: 0o600, dirMode: 0o700 })
+    return migrated
+  }, { waitMs: DOCUMENT_LOCK_WAIT_MS })
 }
 
 /**
@@ -694,7 +960,13 @@ export class LocalCredentialProvider extends CredentialProvider {
         // next boot rejects, and a value refused here has not been stored.
         if (next.kind === 'grant') assertJsonValue(`record "${key}" payload`, next.payload, new Set())
         else assertStorableApiKey(key, next)
-        const nextText = renderRecord(this.text, key, next)
+        const storedNext = next.kind === 'grant'
+          ? {
+            kind: 'grant' as const,
+            payload: encryptGrantPayload(key, next.payload, await encryptionKey(this.spec.filename)),
+          }
+          : next
+        const nextText = renderRecord(this.text, key, storedNext)
         // 0600: a document holding secrets is never world-readable.
         await writeFileAtomic(this.spec.filename, nextText, { mode: 0o600, dirMode: 0o700 })
         this.text = nextText
@@ -818,9 +1090,13 @@ export class LocalCredentialProvider extends CredentialProvider {
       return
     }
     if (renderFlatLayoutMigration(text) !== undefined) text = await this.migrateFlatDocument()
-    const document = parseCredentialsDocument(text, this.spec.filename)
+    let document = parseCredentialsDocument(text, this.spec.filename)
+    if (hasLegacyGrantRecords(document.records)) {
+      text = await migrateLegacyGrantDocument(this.spec.filename)
+      document = parseCredentialsDocument(text, this.spec.filename)
+    }
     this.values = document.refs
-    this.records = document.records
+    this.records = await decodeStoredRecords(document.records, this.spec.filename)
     this.text = text
   }
 
@@ -898,11 +1174,12 @@ export class LocalCredentialProvider extends CredentialProvider {
     const next = text === undefined
       ? { refs: new Map<string, string>(), records: new Map<string, CredentialRecord>() }
       : parseCredentialsDocument(text, this.spec.filename)
+    const nextRecords = await decodeStoredRecords(next.records, this.spec.filename)
     const changedRefs = this.changedRefs(this.values, next.refs)
-    const changedRecords = this.changedRecords(this.records, next.records)
+    const changedRecords = this.changedRecords(this.records, nextRecords)
     this.text = text
     this.values = next.refs
-    this.records = next.records
+    this.records = nextRecords
     for (const ref of changedRefs) this.notifyUpdated(ref)
     for (const key of changedRecords) this.notifyRecordUpdated(key)
   }

@@ -24,6 +24,7 @@ import type { SettingsSchemaOperations } from './schema-operations.ts'
 import { ProviderEditor, type ProviderEditorProps } from './ProviderEditor.tsx'
 import type { en } from './locales.ts'
 import styles from './ModelsSection.module.css'
+import { CODEX_AUTHORIZATION_KEY, CodexAuthorizationCard } from './CodexAuthorizationCard.tsx'
 
 /** Injected dependencies of {@link ModelsSection} (slot `inject`). */
 export interface ModelsSectionInjected {
@@ -280,6 +281,8 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
   // one whose schema names the protocols one may speak; without it mounted
   // there is nothing to declare and the entry point stays disabled.
   const protocols = protocolChoices(state.namespaces.get('llm-pi-ai'), schema)
+  const codexFlow = state.authorization.flows.find(flow => flow.key === CODEX_AUTHORIZATION_KEY)
+  const codexRow = state.rows.find(row => row.entry.provider === 'openai-codex')
 
   return (
     <div className={styles['section']}>
@@ -293,6 +296,16 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
             {providerCopy(t('savedProvider'), savedIdentity)}
           </p>
         )}
+      <CodexAuthorizationCard
+        controller={controller}
+        flow={codexFlow}
+        attempts={state.authorization.attempts}
+        row={codexRow}
+        namespace={state.namespaces.get('llm-pi-ai')}
+        api={api}
+        t={t}
+        settingsWritable={state.writable}
+      />
       <ul className={styles['rows']}>
         {configured.map((row) => {
           const target = targetOf(row)

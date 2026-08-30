@@ -2541,8 +2541,16 @@ export const EVENT_API: readonly EventApiEntry[] = [
     mode: 'emit',
     signature: '\'authorization/settled\'(key: CredentialKey, settlement: AuthorizationSettlement): void',
     summary: 'One authorization attempt has finished and released its key.',
-    description: 'One authorization attempt has finished and released its key. Fires for every terminal outcome, failures included, so a surface watching a key it did not start (a second browser tab) learns the attempt is over.',
-    parameters: [{ name: 'key', description: 'the credential record the finished attempt was authorizing.' }, { name: 'settlement', description: 'how it ended, including the `failed` case its caller sees as a thrown error.' }],
+    description: 'One authorization attempt has finished and released its key. This event carries only the scoped key and terminal outcome, never a token, prompt answer, or provider response.',
+    parameters: [{ name: 'key', description: 'the credential record the finished attempt was authorizing.' }, { name: 'settlement', description: 'how the attempt ended.' }],
+  },
+  {
+    name: 'authorization/updated',
+    mode: 'emit',
+    signature: '\'authorization/updated\'(attempt: AuthorizationAttemptView): void',
+    summary: 'A host-facing authorization attempt changed state.',
+    description: 'A host-facing authorization attempt changed state. The view is transient and redacted: it may contain an OAuth URL or a prompt, but never an access token, refresh token, or submitted answer.',
+    parameters: [{ name: 'attempt', description: 'the current redacted attempt view.' }],
   },
   {
     name: 'commands/change',
@@ -3001,6 +3009,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AttachmentId = Branded<\'AttachmentId\'>;',
   },
   {
+    name: 'AuthorizationAttemptId',
+    declaration: 'export type AuthorizationAttemptId = Branded<\'authorization-attempt-id\'>;',
+  },
+  {
+    name: 'AuthorizationAttemptState',
+    declaration: 'export type AuthorizationAttemptState = \'starting\' | \'waiting\' | \'authorized\' | \'cancelled\' | \'failed\';',
+  },
+  {
+    name: 'AuthorizationAttemptView',
+    declaration: 'export interface AuthorizationAttemptView {\n    attemptId: AuthorizationAttemptId;\n    key: CredentialKey;\n    method: string;\n    state: AuthorizationAttemptState;\n    notice?: AuthorizationNotice;\n    prompt?: AuthorizationPromptView;\n    error?: string;\n}',
+  },
+  {
     name: 'AuthorizationEntry',
     declaration: 'export interface AuthorizationEntry {\n    key: CredentialKey;\n    label: string;\n    methods: readonly AuthorizationMethod[];\n    inFlight: boolean;\n}',
   },
@@ -3029,8 +3049,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AuthorizationPrompt = {\n    signal?: AbortSignal;\n} & ({\n    kind: \'text\';\n    message: string;\n    placeholder?: string;\n} | {\n    kind: \'secret\';\n    message: string;\n    placeholder?: string;\n} | {\n    kind: \'select\';\n    message: string;\n    options: readonly AuthorizationPromptOption[];\n});',
   },
   {
+    name: 'AuthorizationPromptId',
+    declaration: 'export type AuthorizationPromptId = Branded<\'authorization-prompt-id\'>;',
+  },
+  {
     name: 'AuthorizationPromptOption',
     declaration: 'export interface AuthorizationPromptOption {\n    id: string;\n    label: string;\n    description?: string;\n}',
+  },
+  {
+    name: 'AuthorizationPromptView',
+    declaration: 'export type AuthorizationPromptView = {\n    id: AuthorizationPromptId;\n} & ({\n    kind: \'text\';\n    message: string;\n    placeholder?: string;\n} | {\n    kind: \'secret\';\n    message: string;\n    placeholder?: string;\n} | {\n    kind: \'select\';\n    message: string;\n    options: readonly AuthorizationPromptOption[];\n});',
   },
   {
     name: 'AuthorizationRequest',

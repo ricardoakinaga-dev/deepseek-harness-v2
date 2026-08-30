@@ -16,6 +16,8 @@ The raw `GET /api/session.export` route is loopback-only even when `trustedHosts
 
 For a model-driven dynamic run, the first valid `runHostHalf` or direct refusal binds its approval request id to the calling Host-socket lease. `runHostHalf` and `resolveRequestRun` from any other socket are then rejected before the Remote handler runs, even when that page presents its own valid capability and the broadcast request id. A successful resolution or owner-socket close releases the binding.
 
+ChatGPT/Codex authorization uses the same page-bound Host socket. `authorization.list`, `authorization.start`, `authorization.respond`, and `authorization.cancel` never fall back to HTTP; the Host filters the list to attempts owned by that socket, binds a returned attempt id before provider work begins, and sends only that page's redacted `host/authorization-updated` frames. Closing the socket cancels its attempts. `authorization.logout` remains a loopback configuration call because it deletes a local grant and carries no attempt state; no authorization call is included in the generic envelope observation stream.
+
 ## Model Experience
 
 None, as the wire consumer layer moves already-composed messages between browser and host; nothing here reaches a model request.

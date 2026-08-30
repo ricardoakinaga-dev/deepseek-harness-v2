@@ -61,6 +61,8 @@ notice 是单向的，且从不携带机密：一条消息，以及可选的"人
 
 这套词汇刻意小于任何单个 provider 的词汇：它描述的是界面必须渲染什么，因此能渲染一个 flow 的界面就能渲染全部 flow。
 
+Host API 为浏览器界面增加了一个仅存于进程的协调器。`authorization.list` 返回已注册的 flow 元数据，以及仅属于当前 Host WebSocket 的临时尝试；`authorization.start` 立即返回脱敏的 `starting` 快照，后续 notice 与 prompt 通过私有的 `host/authorization-updated` 帧抵达。`authorization.respond` 与 `authorization.cancel` 只接受绑定在同一 socket 上的 attempt 和 prompt id，socket 关闭会取消它所拥有的活动尝试。`authorization.logout` 删除提供方拥有的记录，但不返回记录内容。尝试状态不是持久 Session event，prompt 答案也不会进入 event、通用 envelope tap 或凭据记录。
+
 ## Model Experience
 
 无，因为授权是配置期与人的对话，flow、notice 与 prompt 都不会抵达模型请求。

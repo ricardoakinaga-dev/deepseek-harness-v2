@@ -1,7 +1,19 @@
 /** Host HTTP bridge for browser-client RPC. */
+import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-attachment'
+import {
+  RpcId,
+  type ApiProxy,
+  type RpcResult,
+} from '@deepseek-ai/dsh-host-apiproxy/api'
+import {
+  authorizationCancelRequestSchema,
+  authorizationListRequestSchema,
+  authorizationRespondRequestSchema,
+  authorizationStartRequestSchema,
+} from '@deepseek-ai/dsh-host-apiproxy/api/authorization.schema'
 // Activates the webServer Context merge used below.
 import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import { toFetchHandler } from '@deepseek-ai/dsh-host-apiproxy'
@@ -115,6 +127,11 @@ const PRIVILEGED_METHODS = new Set([
   'credentials.describe',
   'credentials.set',
   'credentials.unset',
+  'authorization.list',
+  'authorization.start',
+  'authorization.respond',
+  'authorization.cancel',
+  'authorization.logout',
   'llm.discoverModels',
 ])
 
@@ -183,6 +200,22 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
   ctx.effect(() => ctx.webServer.register(route), 'client-connection: /api route')
   ctx.inject(['apiProxy'], (apiCtx) => {
     assertImageBodyCapacity(apiCtx, maxRequestBodyBytes)
+    connection.rpc.interceptProtected(
+      '/api',
+      endpoint => endpoint === 'authorization.list'
+        || endpoint === 'authorization.start'
+        || endpoint === 'authorization.respond'
+        || endpoint === 'authorization.cancel',
+      (endpoint, payload, signal) => dispatchAuthorization(apiCtx.apiProxy, endpoint, payload, signal),
+      { authority: 'loopback' },
+    )
+    const unbindAuthorizationCancellation = connection.bindAuthorizationCancellation(async (attemptId) => {
+      await dispatchAuthorization(apiCtx.apiProxy, 'authorization.cancel', { attemptId }, new AbortController().signal)
+    })
+    apiCtx.effect(
+      () => unbindAuthorizationCancellation,
+      'client-connection: authorization socket cancellation',
+    )
     const downlinks = new WebSocketDownlinks(apiCtx.apiProxy, connection)
     const registerDownlink = (
       path: string,
@@ -206,4 +239,61 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
       downlinks.handleAuthorizedHost(req, socket, head, authority)
     })
   })
+}
+
+function dispatchAuthorization(
+  api: ApiProxy,
+  endpoint: string,
+  payload: unknown,
+  signal: AbortSignal,
+): Promise<RpcResult<unknown>> {
+  if (signal.aborted) return Promise.resolve({ ok: false, error: { code: 'cancelled', message: 'authorization request cancelled', details: {} } })
+  const rpcId = RpcId(randomUUID())
+  switch (endpoint) {
+    case 'authorization.list': {
+      const parsed = authorizationListRequestSchema.safeParse(payload)
+      if (!parsed.success) return Promise.resolve(invalidAuthorizationPayload())
+      return api.authorization.list({
+        rpcId,
+        payload: parsed.data,
+      }).then(response => response.result)
+    }
+    case 'authorization.start': {
+      const parsed = authorizationStartRequestSchema.safeParse(payload)
+      if (!parsed.success) return Promise.resolve(invalidAuthorizationPayload())
+      return api.authorization.start({
+        rpcId,
+        payload: parsed.data as unknown as Parameters<ApiProxy['authorization']['start']>[0]['payload'],
+      }).then(response => response.result)
+    }
+    case 'authorization.respond': {
+      const parsed = authorizationRespondRequestSchema.safeParse(payload)
+      if (!parsed.success) return Promise.resolve(invalidAuthorizationPayload())
+      return api.authorization.respond({
+        rpcId,
+        payload: parsed.data,
+      }).then(response => response.result)
+    }
+    case 'authorization.cancel': {
+      const parsed = authorizationCancelRequestSchema.safeParse(payload)
+      if (!parsed.success) return Promise.resolve(invalidAuthorizationPayload())
+      return api.authorization.cancel({
+        rpcId,
+        payload: parsed.data,
+      }).then(response => response.result)
+    }
+    default:
+      return Promise.resolve(invalidAuthorizationPayload())
+  }
+}
+
+function invalidAuthorizationPayload(): RpcResult<never> {
+  return {
+    ok: false,
+    error: {
+      code: 'bad-request',
+      message: 'Invalid authorization request',
+      details: { issues: [] },
+    },
+  }
 }

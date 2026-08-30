@@ -4,7 +4,7 @@
 // lost between processes.
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { credentialKey, credentialKeyScope, credentialRef, parseCredentialKey } from '@deepseek-ai/dsh-credentials'
@@ -124,11 +124,54 @@ describe('record storage', () => {
     await put(ctx, CODEX, { kind: 'grant', payload: { token: 't' } })
 
     const text = await readFile(path, 'utf8')
-    expect(text).toBe(
-      'version: 1\nrefs:\n  DSH_RECORDS_KEY: sk-live\nrecords:\n'
-      + '  llm-pi-ai/openai-codex:\n    kind: grant\n    payload:\n      token: t\n',
-    )
+    expect(text).toContain('version: 1\nrefs:\n  DSH_RECORDS_KEY: sk-live\nrecords:\n')
+    expect(text).toContain('format: dsh-credentials-local/encrypted-grant')
+    expect(text).not.toContain('token: t')
     expect(await ctx.credentials.resolve(credentialRef('DSH_RECORDS_KEY'))).toEqual({ value: 'sk-live', source: 'file' })
+  })
+
+  it('encrypts grant payloads and keeps the document and key owner-only', async () => {
+    const dir = await tempDir()
+    const path = join(dir, '.credentials.yaml')
+    const ctx = await boot({ path, watch: false })
+    const payload = { access: 'access-secret', refresh: 'refresh-secret', expires: 1786000000000 }
+    await put(ctx, CODEX, { kind: 'grant', payload })
+
+    const text = await readFile(path, 'utf8')
+    expect(text).toContain('format: dsh-credentials-local/encrypted-grant')
+    expect(text).not.toContain('access-secret')
+    expect(text).not.toContain('refresh-secret')
+    expect((await stat(path)).mode & 0o077).toBe(0)
+    expect((await stat(`${path}.key`)).mode & 0o077).toBe(0)
+    expect((await readFile(`${path}.key`)).byteLength).toBe(32)
+    expect(await ctx.credentials.readRecord(CODEX)).toEqual({ kind: 'grant', payload })
+  })
+
+  it('fails closed when the encryption sidecar is missing or the envelope is tampered with', async () => {
+    const dir = await tempDir()
+    const path = join(dir, '.credentials.yaml')
+    const ctx = await boot({ path, watch: false })
+    await put(ctx, CODEX, { kind: 'grant', payload: { access: 'access-secret' } })
+    await rm(`${path}.key`)
+
+    await expect(boot({ path, watch: false })).rejects.toThrow(/encryption key .* is missing/)
+    await expect(stat(`${path}.key`)).rejects.toThrow()
+
+    // Use an independent record, then flip one authenticated byte. The
+    // provider must expose no cipher/parser detail.
+    const tamperedPath = join(dir, 'other.yaml')
+    const other = await boot({ path: tamperedPath, watch: false })
+    await put(other, CODEX, { kind: 'grant', payload: { access: 'other-secret' } })
+    const original = await readFile(tamperedPath, 'utf8')
+    const tampered = original.replace(
+      /^(\s+ciphertext:\s+)([^\n]+)/m,
+      (_, prefix: string, ciphertext: string) => `${prefix}${ciphertext.slice(0, -1)}${ciphertext.endsWith('A') ? 'B' : 'A'}`,
+    )
+    expect(tampered).not.toBe(original)
+    await writeCredentials(tamperedPath, tampered)
+    const failure = await boot({ path: tamperedPath, watch: false }).catch((error: unknown) => error)
+    expect(String(failure)).toMatch(/cannot decrypt grant record/)
+    expect(String(failure)).not.toContain('other-secret')
   })
 
   it('reads every record shape back off disk', async () => {
@@ -246,8 +289,12 @@ describe('record mutation', () => {
 
     await ctx.credentials.deleteRecord(BEDROCK)
 
-    expect(await readFile(path, 'utf8')).toBe('version: 1\nrecords:\n  # the one to keep\n'
-      + '  llm-pi-ai/openai-codex:\n    kind: grant\n    payload: 1\n')
+    const text = await readFile(path, 'utf8')
+    expect(text).toContain('version: 1\nrecords:\n  # the one to keep\n'
+      + '  llm-pi-ai/openai-codex:\n    kind: grant\n    payload:\n')
+    expect(text).toContain('format: dsh-credentials-local/encrypted-grant')
+    expect(text).not.toContain('payload: 1')
+    expect(text).not.toContain('amazon-bedrock')
   })
 
   it('folds an unobserved external record edit into a write instead of overwriting it', async () => {

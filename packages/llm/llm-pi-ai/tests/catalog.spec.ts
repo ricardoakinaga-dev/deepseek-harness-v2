@@ -13,6 +13,7 @@ import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { createModels, getSupportedThinkingLevels } from '@earendil-works/pi-ai'
 import type { Api, Model, OpenAICompletionsCompat, Provider } from '@earendil-works/pi-ai'
 import { resolveProfiles } from '../src/config.ts'
+import { refreshCodexOAuth } from '../src/codex-oauth.ts'
 import { buildProvider, supportedProtocols } from '../src/provider.ts'
 import { assemble } from './assemble.ts'
 import { memoryAuth } from './auth-double.ts'
@@ -39,7 +40,7 @@ afterEach(async () => {
 async function home(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-pi-catalog-'))
   homes.push(dir)
-  await writeFile(join(dir, 'settings.yaml'), '')
+  await writeFile(join(dir, 'settings.yaml'), '', { mode: 0o600 })
   return dir
 }
 
@@ -576,6 +577,11 @@ describe('catalog routes with per-model configuration', () => {
     const model = provider?.getModels()[0] as Model<Api>
     const auth = await models.getAuth(model, { apiKey: 'codex-token' })
     expect(auth?.auth.apiKey).toBe('codex-token')
+  })
+
+  it('uses the harness Codex refresh callback for catalog OAuth grants', () => {
+    const resolved = resolveProfiles({ 'openai-codex': {} })
+    expect(resolved.get('openai-codex')?.piProvider.auth.oauth?.refresh?.name).toBe(refreshCodexOAuth.name)
   })
 
   it('leaves an OAuth-only catalog route unconfigured when its profile names no key', () => {

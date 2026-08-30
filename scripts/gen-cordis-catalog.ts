@@ -475,6 +475,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   SettingsDescribeOptions: 'settings.md',
   SettingsUpdateSource: 'settings.md',
   AuthorizationEntry: 'credentials.md',
+  AuthorizationAttemptView: 'credentials.md',
   AuthorizationFlow: 'credentials.md',
   AuthorizationInteraction: 'credentials.md',
   AuthorizationMethod: 'credentials.md',

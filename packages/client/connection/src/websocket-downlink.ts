@@ -136,6 +136,10 @@ export class WebSocketDownlinks {
     this.server.handleUpgrade(req, socket, head, (websocket) => {
       const abort = new AbortController()
       const lease = connection.openHostDownlink(authority)
+      const detachAuthorizationFrames = connection.attachHostDownlink(
+        lease,
+        frame => sendMessage(websocket, serverRequest(frame)),
+      )
       const requests = new Map<RpcIdType, AbortController>()
       websocket.once('close', () => {
         abort.abort()
@@ -184,7 +188,7 @@ export class WebSocketDownlinks {
       const pump = this.pumpAuthorizedHost(websocket, this.api.events.host({
         rpcId: RpcId(randomUUID()),
         payload: {},
-      }, abort.signal), abort, connection, lease, requests)
+      }, abort.signal), abort, connection, lease, requests, detachAuthorizationFrames)
       this.pumps.add(pump)
       void pump.then(() => { this.pumps.delete(pump) })
     })
@@ -217,6 +221,7 @@ export class WebSocketDownlinks {
     connection: HostConnectionService,
     lease: HostDownlinkLease,
     requests: Map<RpcIdType, AbortController>,
+    detachAuthorizationFrames: () => void,
   ): Promise<void> {
     try {
       await send(socket, {
@@ -233,6 +238,7 @@ export class WebSocketDownlinks {
         }
       }
     } finally {
+      detachAuthorizationFrames()
       connection.closeHostDownlink(lease)
       abort.abort()
       for (const request of requests.values()) request.abort()

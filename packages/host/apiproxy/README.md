@@ -64,6 +64,8 @@ The `settings.*`, `credentials.*`, and `llm.*` domains are the configuration-pag
 
 `AbstractApiClient` holds every protocol invariant — rpcId minting, envelope wrap/unwrap, zod parsing, SSE frame decoding, unary timeout, microtask-batched envelope observation (`subscribeEnvelopes`) — while platform subclasses supply only the `doFetch` transport aspect. `InProcessApiClient` over `toFetchHandler(api)` remains the isomorphic point for callers and carrier tests that need the full wire serialization/validation path without a network. Product `dsh --profile headless` is a direct core entry point and does not mount this package.
 
+The `authorization.*` domain is the browser control plane for provider-owned sign-in. `authorization.list` is carried on the page-bound Host WebSocket and filters transient attempts by the socket lease; `authorization.start` returns immediately, then the coordinator sends redacted OAuth URLs, device codes, and prompts as private `host/authorization-updated` frames. `authorization.respond` and `authorization.cancel` cannot be replayed from another page, while `authorization.logout` removes only the provider-owned local grant. The gateway never receives or returns an access token, refresh token, or prompt answer, and provider failures are reduced to fixed browser-safe text.
+
 ## Model Experience
 
 None, as the package defines the client↔host wire contract and carriers; nothing here reaches a model request.

@@ -1,6 +1,6 @@
 /** Browser API carrier: HTTP upstream plus one WebSocket per downstream event stream. */
 
-import type { ApiProxy, HostFrame, MuxFrame, RpcRequest, ServerRequest } from './api.ts'
+import type { ApiProxy, ClientRequest, HostFrame, MuxFrame, RpcRequest, RpcResult, ServerRequest } from './api.ts'
 import { AbstractApiClient } from './api.ts'
 import { hostFrameSchema, muxFrameSchema } from '@deepseek-ai/dsh-host-apiproxy/api/events.schema'
 import { serverRequestSchema } from '@deepseek-ai/dsh-host-apiproxy/api/rpc.schema'
@@ -20,6 +20,18 @@ export class WebApiClient extends AbstractApiClient {
 
   protected doFetch(input: URL, init?: RequestInit): Promise<Response> {
     return globalThis.fetch(input, init)
+  }
+
+  /** Carry authorization mutations over the socket-bound channel, never HTTP or envelope taps. */
+  protected override callProtected(
+    message: ClientRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<RpcResult<unknown> | undefined> {
+    if (message.method !== 'authorization.list'
+      && message.method !== 'authorization.start'
+      && message.method !== 'authorization.respond'
+      && message.method !== 'authorization.cancel') return Promise.resolve(undefined)
+    return this.hostDownlink.call('/api', message.method, message.payload, signal)
   }
 
   protected override openMux(

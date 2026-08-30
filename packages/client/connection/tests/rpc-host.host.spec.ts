@@ -2,6 +2,10 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
+import { credentialKey } from '@deepseek-ai/dsh-credentials'
+import type {
+  AuthorizationAttemptId, AuthorizationAttemptView, AuthorizationPromptId,
+} from '@deepseek-ai/dsh-authorization'
 import type { RpcResult } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { HostConnectionService, type HostDownlinkLease } from '../src/rpc-host.ts'
 
@@ -175,6 +179,83 @@ describe('HostConnectionService Host-downlink leases', () => {
     await expect(dispatch(service, leaseB, 'dynamicCordisRunner/resolveRequestRun', payload('close-b')))
       .resolves.toEqual(success({ accepted: true }))
 
+    await remove()
+  })
+
+  it('keeps authorization prompts private to their issuing socket and cancels on disconnect', async () => {
+    const ctx = new Context()
+    const service = new HostConnectionService(ctx, [])
+    let nextAttemptId = 'attempt-a'
+    const handler = vi.fn(async (endpoint: string) => {
+      if (endpoint === 'authorization.start') return success({ attempt: { attemptId: nextAttemptId } })
+      if (endpoint === 'authorization.list') {
+        return success({ flows: [], attempts: [{ attemptId: 'attempt-a' }, { attemptId: 'attempt-b' }] })
+      }
+      return success({ accepted: true })
+    })
+    const remove = service.rpc.interceptProtected(
+      API,
+      endpoint => endpoint === 'authorization.list'
+        || endpoint === 'authorization.start'
+        || endpoint === 'authorization.respond'
+        || endpoint === 'authorization.cancel',
+      handler,
+      { authority: 'loopback' },
+    )
+    const leaseA = service.openHostDownlink('loopback')
+    const leaseB = service.openHostDownlink('loopback')
+    const framesA: unknown[] = []
+    const framesB: unknown[] = []
+    service.attachHostDownlink(leaseA, async (frame) => { framesA.push(frame) })
+    service.attachHostDownlink(leaseB, async (frame) => { framesB.push(frame) })
+    const cancelled: string[] = []
+    const unbindCancellation = service.bindAuthorizationCancellation(async (attemptId) => {
+      cancelled.push(attemptId)
+    })
+
+    await expect(dispatch(service, leaseA, 'authorization.start', {
+      key: 'llm-pi-ai/openai-codex',
+      method: 'oauth',
+    })).resolves.toEqual(success({ attempt: { attemptId: 'attempt-a' } }))
+
+    const attempt: AuthorizationAttemptView = {
+      attemptId: 'attempt-a' as AuthorizationAttemptId,
+      key: credentialKey('llm-pi-ai', 'openai-codex'),
+      method: 'oauth',
+      state: 'waiting',
+      prompt: { id: 'prompt-a' as AuthorizationPromptId, kind: 'secret', message: 'Code' },
+    }
+    ctx.emit('authorization/updated', attempt)
+    expect(framesA).toHaveLength(1)
+    expect(framesB).toHaveLength(0)
+    expect(framesA[0]).toMatchObject({
+      payload: { type: 'host/authorization-updated', attempt: { attemptId: 'attempt-a' } },
+    })
+    await expect(dispatch(service, leaseA, 'authorization.list', {})).resolves.toEqual(success({
+      flows: [], attempts: [{ attemptId: 'attempt-a' }],
+    }))
+    await expect(dispatch(service, leaseB, 'authorization.list', {})).resolves.toEqual(success({
+      flows: [], attempts: [],
+    }))
+
+    await expectFailure(
+      dispatch(service, leaseB, 'authorization.respond', {
+        attemptId: 'attempt-a', promptId: 'prompt-a', answer: 'secret',
+      }),
+      'not owned',
+    )
+    await expect(dispatch(service, leaseA, 'authorization.respond', {
+      attemptId: 'attempt-a', promptId: 'prompt-a', answer: 'secret',
+    })).resolves.toEqual(success({ accepted: true }))
+
+    nextAttemptId = 'attempt-b'
+    await expect(dispatch(service, leaseB, 'authorization.start', {
+      key: 'llm-pi-ai/openai-codex', method: 'oauth',
+    })).resolves.toEqual(success({ attempt: { attemptId: 'attempt-b' } }))
+    service.closeHostDownlink(leaseB)
+    await vi.waitFor(() => { expect(cancelled).toEqual(['attempt-b']) })
+
+    unbindCancellation()
     await remove()
   })
 })
