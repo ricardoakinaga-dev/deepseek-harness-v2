@@ -430,6 +430,76 @@ describe('request stability across the loop', () => {
     expect(agent.session.events.filter(e => e.type === 'request/header')).toHaveLength(1)
   })
 
+  it('runs request preflight after adapter preparation and rebuilds after a surface replacement', async () => {
+    const adapter = new MockAdapter([textResponse('ok')])
+    const ctx = await harness(adapter)
+    const agent = ctx.agentLoop.create(SessionId('preflight-rebuild'), { provider: 'mock', model: 'mock' })
+    let preflightCalls = 0
+
+    ctx.on('agent/request-preflight', ({ agent: subject, adapterPrepared }) => {
+      expect(subject).toBe(agent)
+      expect(adapterPrepared).toBe(true)
+      expect(subject.session.events.some(event => event.type === 'request/header')).toBe(false)
+      expect(adapter.requests).toHaveLength(0)
+      const original = subject.session.surface.nodes.at(-1)
+      if (original === undefined) throw new Error('preflight did not see the claimed user message')
+      subject.session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'replacement from preflight' }],
+        source: { kind: 'plugin', plugin: 'test-preflight' },
+      }), {
+        surfaceOp: { op: 'replace', start: original, end: original },
+        sourceEventSeqs: [original],
+      })
+      preflightCalls += 1
+    })
+
+    send(agent, 'original request')
+    await waitForIdle(ctx, agent)
+
+    expect(preflightCalls).toBe(1)
+    const requestText = adapter.requests[0]!.messages
+      .flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : [])
+      .join('\n')
+    expect(requestText).toContain('replacement from preflight')
+    expect(requestText).not.toContain('original request')
+    expect(agent.session.events.some(event => event.type === 'request/header')).toBe(true)
+  })
+
+  it('passes adapter-bound defaults and capacity to preflight without a second resolution', async () => {
+    const adapter = new class extends MockAdapter {
+      resolveCalls = 0
+
+      override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+        this.resolveCalls += 1
+        return Promise.resolve({
+          provider,
+          id: model,
+          name: model,
+          context: { contextWindow: 1_024 },
+          defaultMaxTokens: 64,
+        })
+      }
+    }([textResponse('prepared')])
+    const ctx = await harness(adapter)
+    const agent = ctx.agentLoop.create(SessionId('preflight-prepared'), { provider: 'mock', model: 'mock' })
+    let observed: { adapterPrepared: boolean; maxTokens: number | undefined; contextWindow: number | undefined } | undefined
+    ctx.on('agent/request-preflight', (payload) => {
+      observed = {
+        adapterPrepared: payload.adapterPrepared,
+        maxTokens: payload.config.maxTokens,
+        contextWindow: payload.context?.contextWindow,
+      }
+    })
+
+    send(agent, 'prepared request')
+    await waitForIdle(ctx, agent)
+
+    expect(observed).toEqual({ adapterPrepared: true, maxTokens: 64, contextWindow: 1_024 })
+    expect(adapter.resolveCalls).toBe(1)
+    expect(adapter.requests[0]?.maxTokens).toBe(64)
+  })
+
   it('a real system-prompt change is a full changed-header snapshot; a stable prompt logs nothing', async () => {
     const adapter = new MockAdapter([textResponse('one'), textResponse('two'), textResponse('three')])
     const ctx = await harness(adapter)

@@ -13,6 +13,72 @@ import type { CompactionId } from './brand.ts'
 
 export type { CompactionId }
 
+/** Automatic reason that caused a compaction policy to run. */
+export type CompactionTrigger = 'pressure' | 'context-overflow'
+
+/** Internal lifecycle mode recorded as metadata around one compaction. */
+export type CompactionMode = 'proactive' | 'overflow-recovery' | 'manual' | 'transition-preflight'
+
+/** Strategy used to reduce the selected surface region. */
+export type SummarizationStrategy = 'one-shot' | 'hierarchical' | 'prune-only' | 'none'
+
+/**
+ * Metadata-only facts attached to compaction lifecycle events.
+ * Conversation and summary content deliberately do not belong here.
+ */
+export interface CompactionTelemetry {
+  /** Policy trigger, absent for a manually requested transaction. */
+  trigger?: CompactionTrigger
+  /** Lifecycle mode that owns the transaction. */
+  mode: CompactionMode
+  /** Reduction strategy selected by the planner. */
+  strategy: SummarizationStrategy
+  /** Active conversation provider route, when known. */
+  activeProvider?: string
+  /** Active conversation model id, when known. */
+  activeModel?: string
+  /** Summarizer provider route, when known. */
+  summarizerProvider?: string
+  /** Summarizer model id, when known. */
+  summarizerModel?: string
+  /** Active conversation context capacity, when advertised. */
+  activeContextWindow?: number
+  /** Summarizer context capacity, when advertised. */
+  summarizerContextWindow?: number
+  /** Estimated conversation request input before the transaction. */
+  estimatedRequestTokens?: number
+  /** Safe conversation input limit before the transaction. */
+  safeInputLimit?: number
+  /** Estimated system prompt tokens. */
+  systemTokens?: number
+  /** Estimated tool-schema tokens. */
+  toolSchemaTokens?: number
+  /** Estimated selected history tokens. */
+  selectedHistoryTokens?: number
+  /** Estimated tokens removed by model-free pruning. */
+  prunedTokens?: number
+  /** Number of completed hierarchy levels. */
+  hierarchyDepth?: number
+  /** Number of source chunks summarized at the first hierarchy level. */
+  hierarchyChunkCount?: number
+  /** Estimated input tokens used by the final summarizer call. */
+  summaryInputTokens?: number
+  /** Estimated output tokens returned by the final summarizer call. */
+  summaryOutputTokens?: number
+  /** Final shadowed surface price. */
+  finalShadowedTokenCount?: number
+  /** Final framed checkpoint price. */
+  finalCheckpointTokenCount?: number
+  /** Overflow retry ordinal, starting at zero. */
+  retryNumber?: number
+  /** Whether an overflow-recovery transaction produced a retryable result. */
+  overflowRecovery?: 'success' | 'failure'
+  /** Wall-clock duration in milliseconds. */
+  durationMs?: number
+  /** Stable expected-failure code, when the transaction failed. */
+  failureCode?: string
+}
+
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     /**
@@ -20,7 +86,13 @@ declare module '@deepseek-ai/dsh-session/types' {
      * `compaction/end`. A numbered owner is strictly enclosed by that open turn;
      * `null` identifies a standalone manual transaction between turns.
      */
-    'compaction/start': { compactionId: CompactionId; sourceCommandId?: CommandId; turn: number | null }
+    'compaction/start': {
+      compactionId: CompactionId
+      sourceCommandId?: CommandId
+      turn: number | null
+      /** Metadata-only planning facts; absent for older producers. */
+      telemetry?: CompactionTelemetry
+    }
     /**
      * Completed summary, its inputs, and its model call facts — log-only, no surfaceOp.
      * The summary content is in `data.summary`; the actual surface replacement
@@ -56,19 +128,41 @@ declare module '@deepseek-ai/dsh-session/types' {
         rawOutput: ContentBlock[]
         /** Identifies exactly one call through this context's `ctx.llm.stream()`. */
         llmStreamCall: true
+        /** Multiple-call provenance uses `llmStreamCalls` instead. */
+        llmStreamCalls?: never
+      }
+      | {
+        /** Complete final output when the backend used more than one local stream call. */
+        rawOutput?: ContentBlock[]
+        /** Complete outputs for every local `ctx.llm.stream()` call, in dispatch order. */
+        llmStreamCalls: Array<{
+          rawOutput: ContentBlock[]
+          usage?: TokenUsage
+        }>
+        /** Multiple local calls are identified by `llmStreamCalls`, not this marker. */
+        llmStreamCall?: never
       }
       | {
         /** Optional complete output from an unmarked template, remote, or other summarizer. */
         rawOutput?: ContentBlock[]
         /** An unmarked summary does not identify a call through this context's LLM seam. */
         llmStreamCall?: never
+        /** An unmarked summary does not identify local stream calls. */
+        llmStreamCalls?: never
       }
     )
     /**
      * Marks the end of a compaction — log-only, releases the lock. Its owner
      * matches `compaction/start`; `error` records an unsuccessful attempt.
      */
-    'compaction/end': { compactionId: CompactionId; sourceCommandId?: CommandId; turn: number | null; error?: string }
+    'compaction/end': {
+      compactionId: CompactionId
+      sourceCommandId?: CommandId
+      turn: number | null
+      error?: string
+      /** Metadata-only outcome facts; absent for older producers. */
+      telemetry?: CompactionTelemetry
+    }
     /**
      * Shadow price of one model-free prune replacement — log-only, no
      * surfaceOp. The shared shadow-price protocol: a surface `replace` event

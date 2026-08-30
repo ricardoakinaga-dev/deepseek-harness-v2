@@ -301,10 +301,17 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
  * Marks the end of a compaction — log-only, releases the lock. Its owner
  * matches `compaction/start`; `error` records an unsuccessful attempt.
  */
-'compaction/end': { compactionId: CompactionId; sourceCommandId?: CommandId; turn: number | null; error?: string }
+'compaction/end': {
+  compactionId: CompactionId
+  sourceCommandId?: CommandId
+  turn: number | null
+  error?: string
+  /** Metadata-only outcome facts; absent for older producers. */
+  telemetry?: CompactionTelemetry
+}
 ```
 
-来源：[`packages/compaction/compaction/src/types.ts:71`](../packages/compaction/compaction/src/types.ts)
+来源：[`packages/compaction/compaction/src/types.ts:143`](../packages/compaction/compaction/src/types.ts)
 
 <a id="compactionprune--log-only"></a>
 
@@ -342,10 +349,16 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
  * `compaction/end`. A numbered owner is strictly enclosed by that open turn;
  * `null` identifies a standalone manual transaction between turns.
  */
-'compaction/start': { compactionId: CompactionId; sourceCommandId?: CommandId; turn: number | null }
+'compaction/start': {
+  compactionId: CompactionId
+  sourceCommandId?: CommandId
+  turn: number | null
+  /** Metadata-only planning facts; absent for older producers. */
+  telemetry?: CompactionTelemetry
+}
 ```
 
-来源：[`packages/compaction/compaction/src/types.ts:23`](../packages/compaction/compaction/src/types.ts)
+来源：[`packages/compaction/compaction/src/types.ts:89`](../packages/compaction/compaction/src/types.ts)
 
 <a id="compactionsummary--log-only"></a>
 
@@ -387,19 +400,34 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
     rawOutput: ContentBlock[]
     /** Identifies exactly one call through this context's `ctx.llm.stream()`. */
     llmStreamCall: true
+    /** Multiple-call provenance uses `llmStreamCalls` instead. */
+    llmStreamCalls?: never
+  }
+  | {
+    /** Complete final output when the backend used more than one local stream call. */
+    rawOutput?: ContentBlock[]
+    /** Complete outputs for every local `ctx.llm.stream()` call, in dispatch order. */
+    llmStreamCalls: Array<{
+      rawOutput: ContentBlock[]
+      usage?: TokenUsage
+    }>
+    /** Multiple local calls are identified by `llmStreamCalls`, not this marker. */
+    llmStreamCall?: never
   }
   | {
     /** Optional complete output from an unmarked template, remote, or other summarizer. */
     rawOutput?: ContentBlock[]
     /** An unmarked summary does not identify a call through this context's LLM seam. */
     llmStreamCall?: never
+    /** An unmarked summary does not identify local stream calls. */
+    llmStreamCalls?: never
   }
 )
 ```
 
 类型：[ContentBlock](subsystems/core.zh.md) · [TokenUsage](subsystems/llm-streaming.zh.md)
 
-来源：[`packages/compaction/compaction/src/types.ts:33`](../packages/compaction/compaction/src/types.ts)
+来源：[`packages/compaction/compaction/src/types.ts:105`](../packages/compaction/compaction/src/types.ts)
 
 ### `feedback/*`
 

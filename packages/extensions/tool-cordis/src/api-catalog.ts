@@ -2079,9 +2079,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'pruned content, or `null` when the text is within budget.',
       },
       {
-        signature: 'pruneSession(session: Session): PruneResult',
+        signature: 'pruneSession(session: Session, options: PruneSessionOptions = {}): PruneResult',
         description: 'Prune every over-budget tool result from one stable current-surface snapshot. Each replacement preserves the complete event data except for `content`, cites the shadowed node so replay can recover the replacement input, and is immediately preceded by a `compaction/prune` shadow-price event pricing the shadowed node through the injected token meter, so pure consumers can subtract it without per-node state.',
-        parameters: [{ name: 'session', description: 'session whose current surface is rewritten.' }],
+        parameters: [{ name: 'session', description: 'session whose current surface is rewritten.' }, { name: 'options', description: 'optional emergency token target for each result.' }],
         returns: 'landed replacements and aggregate Unicode-code-point savings.',
         throws: ['when the session rejects a replacement; replacements committed earlier in the pass remain durable.'],
       },
@@ -2503,6 +2503,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Handle one failed model-request attempt before the loop retries or closes its step.',
     description: 'Handle one failed model-request attempt before the loop retries or closes its step. A listener returns `{ kind: \'retry\' }` without calling `next()` when it owns recovery, or calls `next()` to delegate. The default `undefined` leaves the failure terminal.',
     parameters: [{ name: 'payload', description: '.signal - the turn abort signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
+  },
+  {
+    name: 'agent/request-preflight',
+    mode: 'serial',
+    signature: '\'agent/request-preflight\'(this: Scoped<Agent>, payload: { agent: Agent turn: number step: number config: LlmCallConfig system: string tools: readonly ToolSchema[] messages: readonly Message[] adapterPrepared: boolean context?: LlmModelContext signal: AbortSignal }): Promise<void> | void',
+    summary: 'Inspect the complete candidate request after `agent/request` has settled and after adapter preparation, but before request/header logging.',
+    description: 'Inspect the complete candidate request after `agent/request` has settled and after adapter preparation, but before request/header logging. The prepared config and context capacity are the exact values bound to the eventual stream. Listeners may perform bounded, durable maintenance such as context compaction; the loop rebuilds messages when a surface replacement lands. Appending context without a surface replacement remains deferred to the next request. Middleware-owned routes set `adapterPrepared: false` and leave capacity undefined.',
+    parameters: [{ name: 'payload', description: '.signal - the current turn\'s explicit abort signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
     name: 'agent/session-start',
@@ -3967,6 +3975,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PruneResult',
     declaration: 'export interface PruneResult {\n    readonly pruned: readonly PrunedEntry[];\n    readonly charsRemoved: number;\n}',
+  },
+  {
+    name: 'PruneSessionOptions',
+    declaration: 'export interface PruneSessionOptions {\n    maxTokens?: number;\n}',
   },
   {
     name: 'ReadFileLine',

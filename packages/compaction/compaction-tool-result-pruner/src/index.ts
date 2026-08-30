@@ -17,6 +17,7 @@ import { codePointLength, DEFAULTS, PRUNE_MARKER, resolveConfig } from './config
 import type {
   PrunedEntry,
   PruneResult,
+  PruneSessionOptions,
   ResolvedConfig,
   ToolResultPruneConfig,
 } from './types.ts'
@@ -25,6 +26,7 @@ export { codePointLength, DEFAULTS, PRUNE_MARKER, resolveConfig } from './config
 export type {
   PrunedEntry,
   PruneResult,
+  PruneSessionOptions,
   ResolvedConfig,
   ToolResultPruneConfig,
 } from './types.ts'
@@ -81,11 +83,26 @@ export class ToolResultPruner extends Service {
    * @returns pruned content, or `null` when the text is within budget.
    */
   pruneContent(blocks: readonly ContentBlock[]): ContentBlock[] | null {
-    const totalChars = this.measureContent(blocks)
-    if (totalChars <= this.config.thresholdChars) return null
+    return this.pruneContentWithLimits(
+      blocks,
+      this.config.thresholdChars,
+      this.config.headChars,
+      this.config.tailChars,
+    )
+  }
 
-    const removedStart = this.config.headChars
-    const removedEnd = totalChars - this.config.tailChars
+  /** Apply one explicit threshold without changing the service configuration. */
+  private pruneContentWithLimits(
+    blocks: readonly ContentBlock[],
+    thresholdChars: number,
+    headChars: number,
+    tailChars: number,
+  ): ContentBlock[] | null {
+    const totalChars = this.measureContent(blocks)
+    if (totalChars <= thresholdChars) return null
+
+    const removedStart = headChars
+    const removedEnd = totalChars - tailChars
     const pruned: ContentBlock[] = []
     let consumed = 0
     let markerInserted = false
@@ -115,7 +132,7 @@ export class ToolResultPruner extends Service {
     if (!markerInserted) throw new Error('tool-result prune: failed to locate the removed text span')
     const charsAfter = this.measureContent(pruned)
     /* v8 ignore next -- config validation fixes the emitted head + marker + tail budget. */
-    if (charsAfter > this.config.thresholdChars || charsAfter >= totalChars) {
+    if (charsAfter > thresholdChars || charsAfter >= totalChars) {
       throw new Error('tool-result prune: replacement must be smaller and within threshold')
     }
     return pruned
@@ -129,11 +146,19 @@ export class ToolResultPruner extends Service {
    * shadowed node through the injected token meter, so pure consumers can
    * subtract it without per-node state.
    * @param session - session whose current surface is rewritten.
+   * @param options - optional emergency token target for each result.
    * @returns landed replacements and aggregate Unicode-code-point savings.
    * @throws when the session rejects a replacement; replacements committed
    * earlier in the pass remain durable.
    */
-  pruneSession(session: Session): PruneResult {
+  pruneSession(session: Session, options: PruneSessionOptions = {}): PruneResult {
+    if (options.maxTokens !== undefined
+      && (!Number.isSafeInteger(options.maxTokens) || options.maxTokens <= 0)) {
+      throw new Error(`tool-result prune: maxTokens (${String(options.maxTokens)}) must be a positive integer`)
+    }
+    const limits = options.maxTokens === undefined
+      ? this.config
+      : this.resolveEmergencyLimits(options.maxTokens)
     const candidates: SnapshotCandidate[] = []
     for (const seq of [...session.surface.nodes]) {
       const event = session.events[seq]
@@ -145,7 +170,12 @@ export class ToolResultPruner extends Service {
     let charsRemoved = 0
     for (const { seq, event } of candidates) {
       const result = event.data.message.content[0]
-      const content = this.pruneContent(result.content)
+      const content = this.pruneContentWithLimits(
+        result.content,
+        limits.thresholdChars,
+        limits.headChars,
+        limits.tailChars,
+      )
       if (content === null) continue
       const charsBefore = this.measureContent(result.content)
       const charsAfter = this.measureContent(content)
@@ -181,6 +211,19 @@ export class ToolResultPruner extends Service {
       charsRemoved += charsBefore - charsAfter
     }
     return { pruned, charsRemoved }
+  }
+
+  /** Convert a model-token target into safe character limits for tool output. */
+  private resolveEmergencyLimits(maxTokens: number): ResolvedConfig {
+    const markerChars = Array.from(PRUNE_MARKER).length
+    const thresholdChars = Math.max(markerChars + 1, Math.min(
+      this.config.thresholdChars,
+      maxTokens * 4,
+    ))
+    const keepChars = Math.max(0, thresholdChars - markerChars)
+    const headChars = Math.min(this.config.headChars, Math.floor(keepChars / 2))
+    const tailChars = Math.min(this.config.tailChars, keepChars - headChars)
+    return { thresholdChars, headChars, tailChars }
   }
 }
 

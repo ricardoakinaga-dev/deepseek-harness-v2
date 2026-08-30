@@ -10,8 +10,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { delimiter as pathDelimiter } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-compaction'
-import { decodeStorageRecord, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { isCompactCheckpointSource } from '@deepseek-ai/dsh-compaction'
+import { decodeStorageRecord, isReplacementSurfaceEvent, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type {
   ContentBlock,
   GenerateOptions,
@@ -229,7 +229,8 @@ export function parseSessionHeader(text: string): { id: string; createdAt: numbe
  * Splits `assistant/chunk` events at every `finish`, using turn and step changes
  * to detect an unterminated prior call. A `compaction/summary` explicitly marked
  * as one local LLM-stream call becomes a canonical successful stream from its
- * complete `rawOutput` at the summary's log position. A
+ * complete `rawOutput` at the summary's log position. A completed hierarchical
+ * compaction contributes every recorded local call in dispatch order. A
  * missing assistant terminator means the live stream threw, so derivation
  * rejects and the scenario must provide an explicit override. Multiple calls
  * may share one turn and step when the loop retries.
@@ -238,6 +239,14 @@ export function parseSessionHeader(text: string): { id: string; createdAt: numbe
  */
 export function deriveReplayScript(events: SessionEvent[]): ReplayEntry[] {
   const script: ReplayEntry[] = []
+  const completedCompactionSummaries = new Set(
+    events.flatMap((event, index) => (
+      event.type === 'compaction/summary'
+        && isCompletedCompactionSummary(events, index, event)
+        ? [event.seq]
+        : []
+    )),
+  )
   let currentKey: string | undefined
   let current: StreamChunk[] = []
   const close = (key: string | undefined, chunks: StreamChunk[]): void => {
@@ -261,19 +270,28 @@ export function deriveReplayScript(events: SessionEvent[]): ReplayEntry[] {
         readonly llmStreamCall?: true
         readonly rawOutput?: ContentBlock[]
         readonly usage?: TokenUsage
+        readonly llmStreamCalls?: Array<{
+          readonly rawOutput?: ContentBlock[]
+          readonly usage?: TokenUsage
+        }>
       } = event.data
-      if (persisted.llmStreamCall === true) {
+      if (persisted.llmStreamCalls !== undefined) {
+        const calls = persisted.llmStreamCalls.map((call, index) => {
+          if (call.rawOutput === undefined) {
+            throw new Error(`llm-replay: compaction/summary stream call ${index} without rawOutput`)
+          }
+          return { rawOutput: call.rawOutput, usage: call.usage }
+        })
+        if (!completedCompactionSummaries.has(event.seq)) continue
+        for (const call of calls) {
+          script.push({ kind: 'chunks', chunks: replayRawOutput(call.rawOutput, call.usage) })
+        }
+      } else if (persisted.llmStreamCall === true) {
         if (persisted.rawOutput === undefined) {
           throw new Error('llm-replay: compaction/summary marks an LLM stream call without rawOutput')
         }
-        const chunks: StreamChunk[] = []
-        for (const [index, block] of persisted.rawOutput.entries()) {
-          chunks.push({ type: 'block-start', index, blockType: block.type })
-          chunks.push({ type: 'block-end', index, block })
-        }
-        if (persisted.usage !== undefined) chunks.push({ type: 'usage', usage: persisted.usage })
-        chunks.push({ type: 'finish', reason: { kind: 'stop' } })
-        script.push({ kind: 'chunks', chunks })
+        if (!completedCompactionSummaries.has(event.seq)) continue
+        script.push({ kind: 'chunks', chunks: replayRawOutput(persisted.rawOutput, persisted.usage) })
       }
       continue
     }
@@ -293,6 +311,40 @@ export function deriveReplayScript(events: SessionEvent[]): ReplayEntry[] {
   }
   close(currentKey, current)
   return script
+}
+
+/** Reconstruct the canonical successful stream represented by one raw output. */
+function replayRawOutput(rawOutput: ContentBlock[], usage: TokenUsage | undefined): StreamChunk[] {
+  const chunks: StreamChunk[] = []
+  for (const [index, block] of rawOutput.entries()) {
+    chunks.push({ type: 'block-start', index, blockType: block.type })
+    chunks.push({ type: 'block-end', index, block })
+  }
+  if (usage !== undefined) chunks.push({ type: 'usage', usage })
+  chunks.push({ type: 'finish', reason: { kind: 'stop' } })
+  return chunks
+}
+
+/** Confirm that a summary belongs to a completed durable replacement transaction. */
+function isCompletedCompactionSummary(
+  events: readonly SessionEvent[],
+  index: number,
+  summary: SessionEvent<'compaction/summary'>,
+): boolean {
+  const replacement = events[index + 1]
+  const ending = events[index + 2]
+  if (replacement === undefined
+    || replacement.type !== 'user/message'
+    || !isReplacementSurfaceEvent(replacement)
+    || !isCompactCheckpointSource(replacement.data.source)
+    || ending === undefined
+    || ending.type !== 'compaction/end'
+    || ending.data.error !== undefined
+    || ending.data.compactionId !== summary.data.compactionId) return false
+  const source = replacement.data.source as { readonly compactionId?: unknown }
+  return source.compactionId === summary.data.compactionId
+    && replacement.surfaceOp.start === summary.data.shadowedRange.start
+    && replacement.surfaceOp.end === summary.data.shadowedRange.end
 }
 
 /**

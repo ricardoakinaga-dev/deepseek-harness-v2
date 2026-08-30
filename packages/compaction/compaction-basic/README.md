@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-The **basic compaction backend**: a `BasicCompactionEngine` implementing the `@deepseek-ai/dsh-compaction` Service Definition with reusable `ctx.tokenMeter` pressure, token-budget retention, and summarization as a direct one-shot `ctx.llm.stream()` call that replays the conversation prefix to reuse the provider's KV cache (interceptable at `llm/stream`).
+The **basic compaction backend**: a `BasicCompactionEngine` implementing the `@deepseek-ai/dsh-compaction` Service Definition with reusable `ctx.tokenMeter` pressure, model-aware request admission, token-budget retention, and one-shot or bounded hierarchical summarization through direct `ctx.llm.stream()` calls.
 
 This package owns the Service Provider role of the compaction capability — see the [Service Definition package](../compaction/README.md) for its contract and the [capability-seam Agent Note](../../../.agents/notes/implemented/feature/2026-06-18-compaction-capability-seam.md) for the design.
 
@@ -12,6 +12,8 @@ This backend owns the compaction policy:
 
 - **Measurement** — the singleton `ctx.tokenMeter` prices the latest canonical logged envelope and current surface at one consumed-log revision. Step-boundary pressure therefore includes the actual system prompt, tools, routing, assistant completion, tool results, buffered context, and steering.
 - **Routed policy** — proactive pressure resolves capacity from the adapter that owns the latest durable provider/model route, then scales the default policy plus an optional exact-target override into concrete token budgets. Model discovery remains advisory and is not consulted.
+- **Admission** — the loop prepares the exact adapter call first, then serial `agent/request-preflight` prices the complete candidate request for that route with the adapter-resolved config and capacity before header logging. It reserves configured output, provider overhead, and estimator safety margin; after a durable replacement it causes the loop to rebuild model history from the session log while retaining the prepared adapter call.
+- **Auxiliary budgets** — one-shot summaries are admitted against the summarizer's own context capacity, output cap, fixed instruction, and reserves. Oversized text-only inputs use bounded hierarchical chunk and merge calls; depth, fan-in, chunk size, and convergence are explicit policy fields. Image-bearing hierarchy input fails with a structured `CompactionFailure` instead of sending an unsafe request.
 - **Model-free pruning** — after pressure or canonical overflow qualifies, the optional [`ctx.toolResultPruner`](../compaction-tool-result-pruner/README.md) service rewrites oversized tool results before range selection. Compact-basic remeasures through `ctx.tokenMeter`, skips summarization when pressure becomes safe, and otherwise summarizes the pruned surface. Below-pressure step checks never prune.
 - **Retention** — compact the oldest whole surface units while preserving a recent tail and balanced tool-call/result cuts through the [`dsh-compaction` boundary helpers](../compaction/README.md#tool-pairing-boundaries). Turn boundaries do not protect old steps inside a runaway turn. An open indivisible tail declines until it closes. The optional pruner can repair an oversized closed tool unit when its text-bearing result is the removable bulk; indivisible non-tool units and non-prunable tool remainders remain out of scope.
 - **Convergence** — retry head-checkpoint compaction up to `compactionRetries`; reject a summary that does not shrink its source, and throw if retries cannot return below threshold.
@@ -21,7 +23,7 @@ This backend owns the compaction policy:
 - **Overflow recovery** — provider-confirmed overflow needs no capacity metadata: it bypasses normal pressure and retention, prunes, then attempts one maximal balanced head reduction while leaving the newest indivisible unit. Retry is authorized whenever `surface.replaceGeneration` advances, including when pruning lands before later summary work throws. No replacement, an exhausted target-specific cap, cancellation, or an unknown/noncanonical error preserves the original provider failure.
 - **Failure handling** — a live unmatched `compaction/start` is the durable lock. An unmatched marker before a newer `session/end-seed` is stale evidence from a prior lifecycle and does not block; one after that boundary reports `busy`. Summary and changed-span failures close with an error and leave the conversation surface untouched, though the attempt remains in the log. A failed close deliberately leaves a blocking orphan. Non-context pressure failures warn and continue; a pressure failure classified as `CONTEXT_WINDOW_EXCEEDED` ends the current turn before another over-budget request is derived. Overflow-recovery failure preserves the original provider error only when no earlier replacement advanced the surface. Cancellation remains authoritative after cleanup and durability.
 
-The protected `summarize()` method is the sole subclass hook. A template- or remote-summarizer subclass can override it while pressure, retention, cited source events, shrink validation, and shadowed-token accounting stay on `ctx.tokenMeter`. The hook returns the safe summary plus the complete provider output, call envelope, and usage when available (`{ summary, rawOutput?, llmStreamCall?, provider, model, maxTokens?, usage? }`); `llmStreamCall: true` means producing that result consumed exactly one call through this context's `ctx.llm.stream()` and requires complete `rawOutput`, while unmarked `rawOutput` does not identify the call path. The transaction preserves those fields on `compaction/summary`.
+The protected `summarize()` method is the sole subclass hook. A template- or remote-summarizer subclass can override it while pressure, retention, cited source events, shrink validation, and shadowed-token accounting stay on `ctx.tokenMeter`. The hook returns the safe summary plus the complete provider output, call envelope, and usage when available (`{ summary, rawOutput?, llmStreamCall?, llmStreamCalls?, provider, model, maxTokens?, usage? }`); `llmStreamCall: true` means producing that result consumed exactly one call through this context's `ctx.llm.stream()` and requires complete `rawOutput`, while `llmStreamCalls` records every call from a hierarchical run in dispatch order and unmarked `rawOutput` does not identify the call path. The transaction preserves those fields on `compaction/summary`.
 
 ## Config (`BasicCompactionConfig`)
 
@@ -37,12 +39,22 @@ Every setting is optional. Top-level policy fields are defaults for every routed
 | `maxTokens` | no (default `8192`) | Provider generation cap for the summarization call; may include reasoning tokens. |
 | `compactionRetries` | no (default `1`) | Extra attempts after the first when pressure remains above threshold. |
 | `maxOverflowRetries` | no (default `1`) | Maximum retries after canonical context-window overflow; `0` disables recovery only. |
+| `safetyMarginTokens` | no (default `256`) | Tokens held back for estimator and provider drift. |
+| `reservedOutputTokens` | no (default `0`) | Conversation output reservation used by request admission; summarization uses the larger of this value and `maxTokens`. |
+| `providerOverheadTokens` | no (default `0`) | Extra per-request tokens reserved for provider framing not represented by the shared meter. |
+| `hierarchicalCompaction` | no (default `true`) | Permit bounded hierarchical summarization when one-shot input does not fit. |
+| `hierarchicalChunkRatio` | no (default `0.75`) | Fraction of the safe summarizer input budget assigned to each source chunk. |
+| `maxHierarchyDepth` | no (default `8`) | Maximum hierarchy levels before reporting non-convergence. |
+| `maxHierarchyFanIn` | no (default `8`) | Maximum intermediate summaries merged by one request. |
+| `minChunkTokens` | no (default `256`) | Minimum source chunk target used to avoid pathological tiny calls. |
+| `emergencyPrune` | no (default `true`) | Allow model-free tool-result pruning before an emergency or transition compaction. |
+| `transitionPreflight` | no (default `true`) | Admit candidate requests against the exact target before dispatch. |
 | `modelPolicies` | no (default `[]`) | Exact `{ provider, model, ...partialPolicy }` overrides; matching uses both fields and does not depend on `listModels()`. |
 | `auto` | no (default `true`) | Register step-boundary pressure and overflow-recovery listeners. Set `false` for manual-only. |
 
 Every `modelPolicies` entry accepts the policy fields above except `auto` and `modelPolicies` itself. If an entry supplies either retention field, it replaces the default policy's retention choice; otherwise retention is inherited. Summarization provider/model remain a pair inside each entry.
 
-An adapter may return no capacity for a valid dynamic route, and resolved capacity may expose an invalid absolute retention budget. Manual pressure checks then throw a target-specific configuration error; the automatic listener warns once for that exact target and continues with full history. Unrelated operational failures remain independently visible. Canonical provider overflow still attempts recovery because the provider has already established that compaction is necessary.
+An adapter may return no capacity for a valid dynamic route, and resolved capacity may expose an invalid absolute retention budget. Manual pressure checks then throw a target-specific configuration error; the automatic listener warns once for that exact target and continues with full history. A candidate preflight fails closed when the exact registered target cannot advertise capacity or no safe balanced range can reduce the request; an `llm/stream` middleware that intentionally owns an unregistered route remains responsible for its own admission. Unrelated operational failures remain independently visible. Canonical provider overflow still attempts recovery because the provider has already established that compaction is necessary.
 
 ## Usage
 

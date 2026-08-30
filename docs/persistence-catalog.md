@@ -299,10 +299,17 @@ Source: [`packages/interaction/commands/src/types.ts:96`](../packages/interactio
  * Marks the end of a compaction — log-only, releases the lock. Its owner
  * matches `compaction/start`; `error` records an unsuccessful attempt.
  */
-'compaction/end': { compactionId: CompactionId; sourceCommandId?: CommandId; turn: number | null; error?: string }
+'compaction/end': {
+  compactionId: CompactionId
+  sourceCommandId?: CommandId
+  turn: number | null
+  error?: string
+  /** Metadata-only outcome facts; absent for older producers. */
+  telemetry?: CompactionTelemetry
+}
 ```
 
-Source: [`packages/compaction/compaction/src/types.ts:71`](../packages/compaction/compaction/src/types.ts)
+Source: [`packages/compaction/compaction/src/types.ts:158`](../packages/compaction/compaction/src/types.ts)
 
 <a id="compactionprune--log-only"></a>
 
@@ -328,7 +335,7 @@ Source: [`packages/compaction/compaction/src/types.ts:71`](../packages/compactio
 }
 ```
 
-Source: [`packages/compaction/compaction/src/types.ts:81`](../packages/compaction/compaction/src/types.ts)
+Source: [`packages/compaction/compaction/src/types.ts:175`](../packages/compaction/compaction/src/types.ts)
 
 <a id="compactionstart--log-only"></a>
 
@@ -340,10 +347,16 @@ Source: [`packages/compaction/compaction/src/types.ts:81`](../packages/compactio
  * `compaction/end`. A numbered owner is strictly enclosed by that open turn;
  * `null` identifies a standalone manual transaction between turns.
  */
-'compaction/start': { compactionId: CompactionId; sourceCommandId?: CommandId; turn: number | null }
+'compaction/start': {
+  compactionId: CompactionId
+  sourceCommandId?: CommandId
+  turn: number | null
+  /** Metadata-only planning facts; absent for older producers. */
+  telemetry?: CompactionTelemetry
+}
 ```
 
-Source: [`packages/compaction/compaction/src/types.ts:23`](../packages/compaction/compaction/src/types.ts)
+Source: [`packages/compaction/compaction/src/types.ts:89`](../packages/compaction/compaction/src/types.ts)
 
 <a id="compactionsummary--log-only"></a>
 
@@ -385,19 +398,34 @@ Source: [`packages/compaction/compaction/src/types.ts:23`](../packages/compactio
     rawOutput: ContentBlock[]
     /** Identifies exactly one call through this context's `ctx.llm.stream()`. */
     llmStreamCall: true
+    /** Multiple-call provenance uses `llmStreamCalls` instead. */
+    llmStreamCalls?: never
+  }
+  | {
+    /** Complete final output when the backend used more than one local stream call. */
+    rawOutput?: ContentBlock[]
+    /** Complete outputs for every local `ctx.llm.stream()` call, in dispatch order. */
+    llmStreamCalls: Array<{
+      rawOutput: ContentBlock[]
+      usage?: TokenUsage
+    }>
+    /** Multiple local calls are identified by `llmStreamCalls`, not this marker. */
+    llmStreamCall?: never
   }
   | {
     /** Optional complete output from an unmarked template, remote, or other summarizer. */
     rawOutput?: ContentBlock[]
     /** An unmarked summary does not identify a call through this context's LLM seam. */
     llmStreamCall?: never
+    /** An unmarked summary does not identify local stream calls. */
+    llmStreamCalls?: never
   }
 )
 ```
 
 Types: [ContentBlock](subsystems/core.md) · [TokenUsage](subsystems/llm-streaming.md)
 
-Source: [`packages/compaction/compaction/src/types.ts:33`](../packages/compaction/compaction/src/types.ts)
+Source: [`packages/compaction/compaction/src/types.ts:105`](../packages/compaction/compaction/src/types.ts)
 
 ### `feedback/*`
 

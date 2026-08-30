@@ -9,24 +9,31 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
   CompactionId,
+  CompactionFailure,
   ManualCompactionError,
   compactCheckpointSource,
+  isCompactCheckpointSource,
   toolPairingBalancedAfter,
   toolPairingBalancedBefore,
 } from '@deepseek-ai/dsh-compaction'
-import type { CompactionResult } from '@deepseek-ai/dsh-compaction'
+import type { CompactionResult, CompactionTelemetry } from '@deepseek-ai/dsh-compaction'
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
 import { createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
-import type { Message, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { LlmCallConfig, Message, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@deepseek-ai/dsh-token-meter'
-import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import type { EpochHeader, Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { frameSummary } from './summarizer.ts'
-import type { SummarizationInput, SummaryResult } from './summarizer.ts'
+import type { SummarizationInput, SummaryCallOptions, SummaryResult } from './summarizer.ts'
 
 interface RegionDependencies {
   readonly meter: TokenMeter
-  summarize(input: SummarizationInput, agent: Agent, signal?: AbortSignal): Promise<SummaryResult>
+  summarize(
+    input: SummarizationInput,
+    agent: Agent,
+    signal?: AbortSignal,
+    options?: SummaryCallOptions & { readonly requestHeader?: EpochHeader },
+  ): Promise<SummaryResult>
 }
 
 /** One validated inclusive span of current surface positions. */
@@ -59,6 +66,12 @@ interface CompactionTransactionOptions {
   readonly flush?: () => Promise<void>
   /** Manual command that initiated this transaction, when present. */
   readonly sourceCommandId?: CommandId
+  /** Candidate conversation envelope whose prefix should be summarized. */
+  readonly requestHeader?: EpochHeader
+  /** Explicit summarizer route selected by a request preflight. */
+  readonly summarizerTarget?: Pick<LlmCallConfig, 'provider' | 'model'>
+  /** Metadata-only planning facts attached to lifecycle events. */
+  readonly telemetry?: CompactionTelemetry
 }
 
 interface CompactionEntryState {
@@ -111,13 +124,21 @@ export function selectCompactableRange(
 
   let accumulated = 0
   let keepFromIdx = pricedNodes.length
-  for (let index = pricedNodes.length - 1; index >= 0; index -= 1) {
-    // oxlint-disable-next-line typescript/no-non-null-assertion
-    accumulated += pricedNodes[index]!.tokens
-    keepFromIdx = index
-    if (accumulated >= retainTokens) break
+  if (retainTokens === 0) {
+    // Keep one newest node as the minimum recovery tail. Boundary rounding
+    // below expands that tail to the complete newest tool-call/result pair.
+    keepFromIdx = Math.max(0, pricedNodes.length - 1)
+  } else {
+    for (let index = pricedNodes.length - 1; index >= 0; index -= 1) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion
+      accumulated += pricedNodes[index]!.tokens
+      keepFromIdx = index
+      if (accumulated >= retainTokens) break
+    }
   }
-  if (keepFromIdx === 0) return null
+  if (keepFromIdx === 0) {
+    return null
+  }
 
   while (keepFromIdx > 0) {
     // oxlint-disable-next-line typescript/no-non-null-assertion
@@ -125,6 +146,14 @@ export function selectCompactableRange(
     keepFromIdx -= 1
   }
   if (keepFromIdx === 0) return null
+  // Do not replace a lone checkpoint immediately followed by the retained tail;
+  // no historical context would be removed and the checkpoint framing is
+  // intentionally not shrinkable by another summary.
+  if (keepFromIdx === 1) {
+    const firstSeq = surfaceNodes.at(0)
+    const firstEvent = firstSeq === undefined ? undefined : session.events[firstSeq]
+    if (firstEvent?.type === 'user/message' && isCompactCheckpointSource(firstEvent.data.source)) return null
+  }
 
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const first = surfaceNodes[0]!
@@ -159,13 +188,13 @@ export async function compactSurfaceRegion(
   signal?: AbortSignal,
 ): Promise<CompactionResult> {
   if (options.owner === null) signal?.throwIfAborted()
-  const selection = validateSurfaceRegion(session, start, end)
   const entryState = inspectCompactionEntryState(session.events)
   assertCompactionInactive(
     entryState.unmatchedCompactionStart,
     entryState.latestEndSeedSeq,
     'compaction',
   )
+  const selection = validateSurfaceRegion(session, start, end)
 
   let owner: number | null
   if (options.owner === null) {
@@ -186,7 +215,11 @@ export async function compactSurfaceRegion(
     ...options.sourceCommandId === undefined ? {} : { sourceCommandId: options.sourceCommandId },
     turn: owner,
   }
-  const startEvent = session.append('compaction/start', lifecycle)
+  const startedAt = Date.now()
+  const startEvent = session.append('compaction/start', {
+    ...lifecycle,
+    ...options.telemetry === undefined ? {} : { telemetry: options.telemetry },
+  })
   const assertStable: StabilityCheck = options.stability === 'whole-surface'
     ? assertWholeSurfaceUnchanged
     : assertSelectedSpanStable
@@ -198,21 +231,25 @@ export async function compactSurfaceRegion(
   let stage: TransactionFailure['stage'] = 'summary'
 
   try {
-    const prepared = prepareCompaction(dependencies, session, selection)
+    const prepared = prepareCompaction(dependencies, session, selection, options.requestHeader)
     const summarized = await summarizeCompaction(
       dependencies,
       prepared,
       agent,
       compactionId,
       options.sourceCommandId,
+      options,
       signal,
     )
-    if (options.owner === null) signal?.throwIfAborted()
+    signal?.throwIfAborted()
     assertStable(dependencies, session, summarized)
     stage = 'commit'
     const pending = commitCompactionBody(session, startEvent, summarized)
     closing = true
-    const endEvent = session.append('compaction/end', lifecycle)
+    const endEvent = session.append('compaction/end', {
+      ...lifecycle,
+      ...buildTelemetry(options.telemetry, summarized, dependencies.meter, Date.now() - startedAt),
+    })
     closed = true
     result = completeCompaction(pending, endEvent)
   } catch (error: unknown) {
@@ -220,7 +257,11 @@ export async function compactSurfaceRegion(
     if (!closing) {
       closing = true
       try {
-        session.append('compaction/end', { ...lifecycle, error: errorChain(error) })
+        session.append('compaction/end', {
+          ...lifecycle,
+          error: errorChain(error),
+          ...buildFailureTelemetry(options.telemetry, error, Date.now() - startedAt),
+        })
         closed = true
       } catch (closeError: unknown) {
         failure = { error: closeError, stage: 'commit' }
@@ -340,6 +381,7 @@ function prepareCompaction(
   dependencies: RegionDependencies,
   session: Session,
   selection: SurfaceSelection,
+  requestHeader?: EpochHeader,
 ): PreparedCompaction {
   const measurement = dependencies.meter.measure(session)
   const selectedNodes = measurement.nodes.slice(selection.startIdx, selection.endIdx + 1)
@@ -352,7 +394,7 @@ function prepareCompaction(
     measurement,
     selectedNodes,
     shadowedTokenCount: selectedNodes.reduce((total, node) => total + node.tokens, 0),
-    input: buildSummarizationInput(session, selection.shadowedSeqs),
+    input: buildSummarizationInput(session, selection.shadowedSeqs, requestHeader),
   }
 }
 
@@ -363,17 +405,26 @@ async function summarizeCompaction(
   agent: Agent,
   compactionId: CompactionResult['compactionId'],
   sourceCommandId: CommandId | undefined,
+  options: CompactionTransactionOptions,
   signal?: AbortSignal,
 ): Promise<SummarizedCompaction> {
-  const summaryResult = await dependencies.summarize(prepared.input, agent, signal)
+  const summaryResult = await dependencies.summarize(prepared.input, agent, signal, {
+    ...options.summarizerTarget === undefined ? {} : { target: options.summarizerTarget },
+    ...options.requestHeader === undefined ? {} : { requestHeader: options.requestHeader },
+  })
   const checkpointMessage = createUserMessage({
     content: frameSummary(summaryResult.summary),
     source: compactCheckpointSource(compactionId, sourceCommandId),
   })
   const framedSummaryTokenCount = dependencies.meter.estimateMessage(checkpointMessage)
   if (framedSummaryTokenCount >= prepared.shadowedTokenCount) {
-    throw new Error(
+    throw new CompactionFailure(
+      'SUMMARY_NOT_SMALLER_THAN_INPUT',
       `summary is not smaller than the shadowed content (${framedSummaryTokenCount} estimated framed tokens >= ${prepared.shadowedTokenCount})`,
+      {
+        framedSummaryTokens: framedSummaryTokenCount,
+        shadowedTokens: prepared.shadowedTokenCount,
+      },
     )
   }
   return {
@@ -441,9 +492,14 @@ function commitCompactionBody(
     usage,
     checkpointMessage,
   } = summarized
-  const callProvenance = summarized.llmStreamCall === true
-    ? { rawOutput: summarized.rawOutput, llmStreamCall: true as const }
-    : summarized.rawOutput === undefined ? {} : { rawOutput: summarized.rawOutput }
+  const callProvenance = 'llmStreamCalls' in summarized
+    ? {
+      ...summarized.rawOutput === undefined ? {} : { rawOutput: summarized.rawOutput },
+      llmStreamCalls: summarized.llmStreamCalls,
+    }
+    : summarized.llmStreamCall === true
+      ? { rawOutput: summarized.rawOutput, llmStreamCall: true as const }
+      : summarized.rawOutput === undefined ? {} : { rawOutput: summarized.rawOutput }
   const summaryEvent = session.append('compaction/summary', {
     compactionId: startEvent.data.compactionId,
     ...startEvent.data.sourceCommandId === undefined
@@ -485,6 +541,70 @@ function completeCompaction(
   return { ...pending, endSeq: endEvent.seq }
 }
 
+/** Add metadata-only facts from the summarizer to a successful lifecycle close. */
+function buildTelemetry(
+  base: CompactionTelemetry | undefined,
+  summarized: SummarizedCompaction,
+  meter: TokenMeter,
+  durationMs: number,
+): { telemetry?: CompactionTelemetry } {
+  if (base === undefined) return {}
+  return {
+    telemetry: {
+      ...base,
+      strategy: summarized.strategy ?? base.strategy,
+      ...summarized.provider.length === 0 ? {} : { summarizerProvider: summarized.provider },
+      ...summarized.model.length === 0 ? {} : { summarizerModel: summarized.model },
+      ...summarized.summarizerContextWindow === undefined
+        ? {}
+        : { summarizerContextWindow: summarized.summarizerContextWindow },
+      ...summarized.summaryInputTokens === undefined
+        ? {}
+        : { summaryInputTokens: summarized.summaryInputTokens },
+      ...summarized.summaryOutputTokens === undefined
+        ? {}
+        : { summaryOutputTokens: summarized.summaryOutputTokens },
+      ...summarized.hierarchyDepth === undefined ? {} : { hierarchyDepth: summarized.hierarchyDepth },
+      ...summarized.hierarchyChunkCount === undefined
+        ? {}
+        : { hierarchyChunkCount: summarized.hierarchyChunkCount },
+      finalShadowedTokenCount: summarized.shadowedTokenCount,
+      finalCheckpointTokenCount: meter.estimateMessage(summarized.checkpointMessage),
+      durationMs: Math.max(0, durationMs),
+      ...base.mode === 'overflow-recovery' ? { overflowRecovery: 'success' as const } : {},
+    },
+  }
+}
+
+/** Add a stable failure code without retaining model output or conversation text. */
+function buildFailureTelemetry(
+  base: CompactionTelemetry | undefined,
+  error: unknown,
+  durationMs: number,
+): { telemetry?: CompactionTelemetry } {
+  if (base === undefined) return {}
+  const code = errorCode(error)
+  return {
+    telemetry: {
+      ...base,
+      durationMs: Math.max(0, durationMs),
+      ...base.mode === 'overflow-recovery'
+        ? { overflowRecovery: 'failure' as const }
+        : base.overflowRecovery === undefined
+          ? {}
+          : { overflowRecovery: base.overflowRecovery },
+      ...code === undefined ? {} : { failureCode: code },
+    },
+  }
+}
+
+/** Read a machine code from expected or provider-normalized errors. */
+function errorCode(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined
+  const code = (error as Error & { readonly code?: unknown }).code
+  return typeof code === 'string' ? code : undefined
+}
+
 /**
  * Reconstruct the last routed request's cacheable prefix for the shadowed
  * region: its system prompt and tool schemas, then the region's own derived
@@ -498,8 +618,9 @@ function completeCompaction(
 function buildSummarizationInput(
   session: Session,
   shadowedSeqs: readonly number[],
+  requestHeader?: EpochHeader,
 ): SummarizationInput {
-  const header = session.requestHeader()
+  const header = requestHeader ?? session.requestHeader()
   const events = session.events
   const regionMessages = shadowedSeqs
     // shadowedSeqs are current surface seqs, so each is a valid log index.
@@ -508,7 +629,7 @@ function buildSummarizationInput(
     .filter((message): message is Message => message !== null)
   return {
     ...header?.system === undefined ? {} : { system: header.system },
-    ...header?.tools === undefined ? {} : { tools: header.tools },
+    ...header?.tools === undefined ? {} : { tools: [...header.tools] },
     messages: regionMessages,
   }
 }

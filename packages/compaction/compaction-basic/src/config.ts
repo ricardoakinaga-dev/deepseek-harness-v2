@@ -21,6 +21,16 @@ const DEFAULT_THRESHOLD_RATIO = 0.8
 
 /** Default verbatim-tail fraction for every routed model. */
 const DEFAULT_RETAIN_RATIO = 0.16
+/** Default estimator reserve for tokenizer/provider drift. */
+const DEFAULT_SAFETY_MARGIN_TOKENS = 256
+/** Default proportion of a safe summarizer input budget assigned to one source chunk. */
+const DEFAULT_HIERARCHICAL_CHUNK_RATIO = 0.75
+/** Default maximum hierarchy depth. */
+const DEFAULT_MAX_HIERARCHY_DEPTH = 8
+/** Default maximum merge fan-in. */
+const DEFAULT_MAX_HIERARCHY_FAN_IN = 8
+/** Default minimum useful source chunk target. */
+const DEFAULT_MIN_CHUNK_TOKENS = 256
 
 /** Fields shared by top-level defaults and exact-target overrides. */
 const POLICY_CONFIG_KEYS = [
@@ -32,6 +42,16 @@ const POLICY_CONFIG_KEYS = [
   'maxTokens',
   'compactionRetries',
   'maxOverflowRetries',
+  'safetyMarginTokens',
+  'reservedOutputTokens',
+  'providerOverheadTokens',
+  'hierarchicalCompaction',
+  'hierarchicalChunkRatio',
+  'maxHierarchyDepth',
+  'maxHierarchyFanIn',
+  'minChunkTokens',
+  'emergencyPrune',
+  'transitionPreflight',
 ] as const
 
 /** Complete public top-level configuration key set. */
@@ -83,14 +103,25 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     )
   }
 
+  const maxTokens = config.maxTokens ?? 8192
   return deepFreeze({
     thresholdRatio,
     ...retention,
     summarizationProvider: config.summarizationProvider ?? '',
     summarizationModel: config.summarizationModel ?? '',
-    maxTokens: config.maxTokens ?? 8192,
+    maxTokens,
     compactionRetries: config.compactionRetries ?? 1,
     maxOverflowRetries: config.maxOverflowRetries ?? 1,
+    safetyMarginTokens: config.safetyMarginTokens ?? DEFAULT_SAFETY_MARGIN_TOKENS,
+    reservedOutputTokens: config.reservedOutputTokens ?? 0,
+    providerOverheadTokens: config.providerOverheadTokens ?? 0,
+    hierarchicalCompaction: config.hierarchicalCompaction ?? true,
+    hierarchicalChunkRatio: config.hierarchicalChunkRatio ?? DEFAULT_HIERARCHICAL_CHUNK_RATIO,
+    maxHierarchyDepth: config.maxHierarchyDepth ?? DEFAULT_MAX_HIERARCHY_DEPTH,
+    maxHierarchyFanIn: config.maxHierarchyFanIn ?? DEFAULT_MAX_HIERARCHY_FAN_IN,
+    minChunkTokens: config.minChunkTokens ?? DEFAULT_MIN_CHUNK_TOKENS,
+    emergencyPrune: config.emergencyPrune ?? true,
+    transitionPreflight: config.transitionPreflight ?? true,
     modelPolicies,
     auto: config.auto ?? true,
   })
@@ -121,6 +152,16 @@ export function resolveTargetPolicy(
     maxTokens: override?.maxTokens ?? config.maxTokens,
     compactionRetries: override?.compactionRetries ?? config.compactionRetries,
     maxOverflowRetries: override?.maxOverflowRetries ?? config.maxOverflowRetries,
+    safetyMarginTokens: override?.safetyMarginTokens ?? config.safetyMarginTokens,
+    reservedOutputTokens: override?.reservedOutputTokens ?? config.reservedOutputTokens,
+    providerOverheadTokens: override?.providerOverheadTokens ?? config.providerOverheadTokens,
+    hierarchicalCompaction: override?.hierarchicalCompaction ?? config.hierarchicalCompaction,
+    hierarchicalChunkRatio: override?.hierarchicalChunkRatio ?? config.hierarchicalChunkRatio,
+    maxHierarchyDepth: override?.maxHierarchyDepth ?? config.maxHierarchyDepth,
+    maxHierarchyFanIn: override?.maxHierarchyFanIn ?? config.maxHierarchyFanIn,
+    minChunkTokens: override?.minChunkTokens ?? config.minChunkTokens,
+    emergencyPrune: override?.emergencyPrune ?? config.emergencyPrune,
+    transitionPreflight: override?.transitionPreflight ?? config.transitionPreflight,
   })
 }
 
@@ -135,10 +176,10 @@ export function resolveCompactSpec(
   contextWindow: number,
 ): ResolvedCompactSpec {
   const targetKey = `${policy.target.provider}/${policy.target.model}`
-  if (!Number.isInteger(contextWindow) || contextWindow <= 0) {
+  if (!Number.isSafeInteger(contextWindow) || contextWindow <= 0) {
     throw new TargetPressureConfigError(
       targetKey,
-      `BasicCompactionConfig: contextWindow (${contextWindow}) must be a positive integer`,
+      `BasicCompactionConfig: contextWindow (${contextWindow}) must be a positive safe integer`,
     )
   }
   const thresholdTokens = Math.floor(contextWindow * policy.thresholdRatio)
@@ -163,6 +204,16 @@ export function resolveCompactSpec(
     maxTokens: policy.maxTokens,
     compactionRetries: policy.compactionRetries,
     maxOverflowRetries: policy.maxOverflowRetries,
+    safetyMarginTokens: policy.safetyMarginTokens,
+    reservedOutputTokens: policy.reservedOutputTokens,
+    providerOverheadTokens: policy.providerOverheadTokens,
+    hierarchicalCompaction: policy.hierarchicalCompaction,
+    hierarchicalChunkRatio: policy.hierarchicalChunkRatio,
+    maxHierarchyDepth: policy.maxHierarchyDepth,
+    maxHierarchyFanIn: policy.maxHierarchyFanIn,
+    minChunkTokens: policy.minChunkTokens,
+    emergencyPrune: policy.emergencyPrune,
+    transitionPreflight: policy.transitionPreflight,
   })
 }
 
@@ -234,6 +285,16 @@ function validatePolicy(
   const maxTokens = config.maxTokens
   const compactionRetries = config.compactionRetries
   const maxOverflowRetries = config.maxOverflowRetries
+  const safetyMarginTokens = config.safetyMarginTokens
+  const reservedOutputTokens = config.reservedOutputTokens
+  const providerOverheadTokens = config.providerOverheadTokens
+  const hierarchicalCompaction = config.hierarchicalCompaction
+  const hierarchicalChunkRatio = config.hierarchicalChunkRatio
+  const maxHierarchyDepth = config.maxHierarchyDepth
+  const maxHierarchyFanIn = config.maxHierarchyFanIn
+  const minChunkTokens = config.minChunkTokens
+  const emergencyPrune = config.emergencyPrune
+  const transitionPreflight = config.transitionPreflight
   if (thresholdRatio !== undefined) assertRatio(`${name}.thresholdRatio`, thresholdRatio)
   if (retainRatio !== undefined) assertRatio(`${name}.retainRatio`, retainRatio)
   if (retainTokens !== undefined) assertNonNegativeInteger(`${name}.retainTokens`, retainTokens)
@@ -246,6 +307,39 @@ function validatePolicy(
   }
   if (maxOverflowRetries !== undefined) {
     assertNonNegativeInteger(`${name}.maxOverflowRetries`, maxOverflowRetries)
+  }
+  if (safetyMarginTokens !== undefined) {
+    assertNonNegativeInteger(`${name}.safetyMarginTokens`, safetyMarginTokens)
+  }
+  if (reservedOutputTokens !== undefined) {
+    assertNonNegativeInteger(`${name}.reservedOutputTokens`, reservedOutputTokens)
+  }
+  if (providerOverheadTokens !== undefined) {
+    assertNonNegativeInteger(`${name}.providerOverheadTokens`, providerOverheadTokens)
+  }
+  if (hierarchicalCompaction !== undefined && typeof hierarchicalCompaction !== 'boolean') {
+    throw new Error(`${name}.hierarchicalCompaction must be a boolean`)
+  }
+  if (hierarchicalChunkRatio !== undefined) {
+    assertRatio(`${name}.hierarchicalChunkRatio`, hierarchicalChunkRatio)
+  }
+  if (maxHierarchyDepth !== undefined) {
+    assertPositiveInteger(`${name}.maxHierarchyDepth`, maxHierarchyDepth)
+  }
+  if (maxHierarchyFanIn !== undefined) {
+    assertPositiveInteger(`${name}.maxHierarchyFanIn`, maxHierarchyFanIn)
+    if (maxHierarchyFanIn < 2) {
+      throw new Error(`${name}.maxHierarchyFanIn (${maxHierarchyFanIn}) must be at least 2`)
+    }
+  }
+  if (minChunkTokens !== undefined) {
+    assertPositiveInteger(`${name}.minChunkTokens`, minChunkTokens)
+  }
+  if (emergencyPrune !== undefined && typeof emergencyPrune !== 'boolean') {
+    throw new Error(`${name}.emergencyPrune must be a boolean`)
+  }
+  if (transitionPreflight !== undefined && typeof transitionPreflight !== 'boolean') {
+    throw new Error(`${name}.transitionPreflight must be a boolean`)
   }
 
   validateSummarizationPair(config, name)
@@ -292,14 +386,14 @@ function assertNonEmptyString(name: string, value: unknown): asserts value is st
 }
 
 function assertPositiveInteger(name: string, value: unknown): asserts value is number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
-    throw new Error(`${name} (${String(value)}) must be a positive integer`)
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`${name} (${String(value)}) must be a positive safe integer`)
   }
 }
 
 function assertNonNegativeInteger(name: string, value: unknown): asserts value is number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
-    throw new Error(`${name} (${String(value)}) must be a non-negative integer`)
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${name} (${String(value)}) must be a non-negative safe integer`)
   }
 }
 

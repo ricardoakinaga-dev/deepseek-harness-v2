@@ -1252,13 +1252,38 @@
     },
     {
       "doc": "docs/subsystems/compaction.md",
+      "symbol": "CompactionMode",
+      "source": "packages/compaction/compaction/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/compaction.md",
       "symbol": "CompactionTrigger",
+      "source": "packages/compaction/compaction/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/compaction.md",
+      "symbol": "CompactionTelemetry",
+      "source": "packages/compaction/compaction/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/compaction.md",
+      "symbol": "CompactionFailureCode",
       "source": "packages/compaction/compaction/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/compaction.md",
+      "symbol": "SummarizationStrategy",
+      "source": "packages/compaction/compaction/src/types.ts"
     },
     {
       "doc": "docs/subsystems/compaction.md",
       "symbol": "ManualCompactionErrorCode",
       "source": "packages/compaction/compaction/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/compaction.md",
+      "symbol": "PruneSessionOptions",
+      "source": "packages/compaction/compaction-tool-result-pruner/src/types.ts"
     },
     {
       "doc": "docs/subsystems/compaction.md",

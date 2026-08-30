@@ -7,7 +7,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Scoped } from '@deepseek-ai/dsh-scope'
-import type { LlmCallConfig, LlmFailure, ResolvedRetryPolicy } from '@deepseek-ai/dsh-llm'
+import type { LlmCallConfig, LlmFailure, LlmModelContext, Message, ResolvedRetryPolicy, ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { AgentCancelCause, Session, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 export type { AgentCancelCause } from '@deepseek-ai/dsh-session'
 import type { Inbox } from './inbox.ts'
@@ -242,6 +242,41 @@ declare module '@deepseek-ai/cordis' {
      * @mode waterfall
     */
     'agent/request'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }, next: () => Promise<LlmCallConfig>): Promise<LlmCallConfig>
+    /**
+     * Inspect the complete candidate request after `agent/request` has settled
+     * and after adapter preparation, but before request/header logging. The
+     * prepared config and context capacity are the exact values bound to the
+     * eventual stream. Listeners may perform bounded, durable maintenance such
+     * as context compaction; the loop rebuilds messages when a surface
+     * replacement lands. Appending context without a surface replacement
+     * remains deferred to the next request. Middleware-owned routes set
+     * `adapterPrepared: false` and leave capacity undefined.
+     *
+     * @param payload.agent - the agent making the model call.
+     * @param payload.turn - the open turn number.
+     * @param payload.step - the step whose candidate request is being checked.
+     * @param payload.config - the final provider/model config bound by adapter preparation, or the proposal for middleware-owned routes.
+     * @param payload.system - the assembled system prompt, when present.
+     * @param payload.tools - the assembled tool schemas.
+     * @param payload.messages - the messages captured at the request boundary.
+     * @param payload.adapterPrepared - whether an adapter registration bound the config and capacity.
+     * @param payload.context - the capacity returned by that prepared adapter, when advertised.
+     * @param payload.signal - the current turn's explicit abort signal.
+     * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
+     * @mode serial
+     */
+    'agent/request-preflight'(this: Scoped<Agent>, payload: {
+      agent: Agent
+      turn: number
+      step: number
+      config: LlmCallConfig
+      system: string
+      tools: readonly ToolSchema[]
+      messages: readonly Message[]
+      adapterPrepared: boolean
+      context?: LlmModelContext
+      signal: AbortSignal
+    }): Promise<void> | void
     /**
      * Handle one failed model-request attempt before the loop retries or closes
      * its step. A listener returns `{ kind: 'retry' }` without calling `next()`

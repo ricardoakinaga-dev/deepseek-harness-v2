@@ -10,7 +10,7 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
-import type { CompactionResult } from './types.ts'
+import type { CompactionResult, CompactionTrigger } from './types.ts'
 
 export type { CompactionResult } from './types.ts'
 export { CompactionId } from './brand.ts'
@@ -22,7 +22,7 @@ export { compactCheckpointSource, isCompactCheckpointSource } from './checkpoint
 export type { CompactionCheckpointSource } from './checkpoint.ts'
 
 /** Why automatic policy is asking a backend to consider compaction. */
-export type CompactionTrigger = 'pressure' | 'context-overflow'
+export type { CompactionMode, CompactionTrigger, CompactionTelemetry, SummarizationStrategy } from './types.ts'
 
 /** Expected failure classes for an explicit idle-session compaction request. */
 export type ManualCompactionErrorCode =
@@ -32,6 +32,40 @@ export type ManualCompactionErrorCode =
   | 'summary'
   | 'commit'
   | 'persistence'
+
+/** Stable expected failure classes emitted by budgeted compaction paths. */
+export type CompactionFailureCode =
+  | 'SUMMARIZER_CONTEXT_UNAVAILABLE'
+  | 'SUMMARIZER_INPUT_TOO_LARGE'
+  | 'SUMMARY_NOT_SMALLER_THAN_INPUT'
+  | 'HIERARCHICAL_COMPACTION_DID_NOT_CONVERGE'
+  | 'NO_SAFE_COMPACTION_BOUNDARY'
+  | 'CONVERSATION_STILL_OVER_BUDGET'
+  | 'MODEL_TRANSITION_PREFLIGHT_FAILED'
+  | 'MULTIMODAL_COMPACTION_UNSUPPORTED'
+
+/**
+ * Structured expected failure from a compaction budget or recovery policy.
+ * The optional details are metadata only and never contain conversation text.
+ */
+export class CompactionFailure extends Error {
+  override readonly name = 'CompactionFailure'
+
+  /**
+   * @param code - stable policy failure class.
+   * @param message - actionable diagnostic for logs and callers.
+   * @param details - optional metadata-only measurements.
+   * @param options - optional underlying failure.
+   */
+  constructor(
+    readonly code: CompactionFailureCode,
+    message: string,
+    readonly details?: Readonly<Record<string, number | string | boolean>>,
+    options?: ErrorOptions,
+  ) {
+    super(message, options)
+  }
+}
 
 /**
  * Expected manual-compaction failure suitable for a direct human-command result.

@@ -39,6 +39,16 @@ export function estimateContent(blocks: readonly ContentBlock[]): number {
       case 'tool-result':
         tokens += estimateContent(block.content) + BLOCK_OVERHEAD
         break
+      case 'image': {
+        // Request serializers commonly carry base64 (roughly four bytes per
+        // three source bytes) and providers may additionally price pixels.
+        // The larger conservative estimate keeps image-bearing requests from
+        // being admitted solely because their durable reference is short.
+        const encodedTokens = Math.ceil(block.attachment.bytes / 3)
+        const pixelTokens = Math.ceil((block.attachment.width * block.attachment.height) / 256)
+        tokens += BLOCK_OVERHEAD + Math.max(1, encodedTokens, pixelTokens)
+        break
+      }
       default:
         // ContentBlockMap is merge-extensible; unknown blocks retain a
         // conservative structural JSON price under the fixed heuristic.

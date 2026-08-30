@@ -1,7 +1,10 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
-import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
+import BasicCompactionEngine, {
+  createContextBudget,
+  summarizationRequestBudget,
+} from '@deepseek-ai/dsh-compaction-basic'
 import type { BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
 import { selectCompactableRange } from '@deepseek-ai/dsh-compaction-basic/src/region.ts'
 import type { SummarizationInput, SummaryResult } from '@deepseek-ai/dsh-compaction-basic/src/summarizer.ts'
@@ -30,18 +33,22 @@ import ToolResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner'
 const SIGNAL = new AbortController().signal
 const MODEL = 'test-model'
 
+function contextModelInfo(provider: string, model: string, contextWindow: number): LlmResolvedModelInfo {
+  return {
+    provider,
+    id: model,
+    name: model,
+    context: { contextWindow },
+  }
+}
+
 class ContextAdapter extends LlmAdapter {
   constructor(private readonly contextWindow: number) {
     super()
   }
 
   override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
-    return Promise.resolve({
-      provider,
-      id: model,
-      name: model,
-      context: { contextWindow: this.contextWindow },
-    })
+    return Promise.resolve(contextModelInfo(provider, model, this.contextWindow))
   }
 
   override async * stream(): AsyncIterable<StreamChunk> {
@@ -246,14 +253,7 @@ class TestCompactionEngine extends BasicCompactionEngine {
     input: SummarizationInput,
     _agent: Agent,
     signal?: AbortSignal,
-  ): Promise<{
-    summary: ContentBlock[]
-    rawOutput?: ContentBlock[]
-    provider: string
-    model: string
-    maxTokens?: number
-    usage?: TokenUsage
-  }> {
+  ): Promise<SummaryResult> {
     this.calls.push({ input, signal })
     this.mutateDuringSummary?.()
     if (this.error !== undefined) throw this.error
@@ -296,6 +296,16 @@ describe('compact configuration and defaults', () => {
       maxTokens: 8192,
       compactionRetries: 1,
       maxOverflowRetries: 1,
+      safetyMarginTokens: 256,
+      reservedOutputTokens: 0,
+      providerOverheadTokens: 0,
+      hierarchicalCompaction: true,
+      hierarchicalChunkRatio: 0.75,
+      maxHierarchyDepth: 8,
+      maxHierarchyFanIn: 8,
+      minChunkTokens: 256,
+      emergencyPrune: true,
+      transitionPreflight: true,
       modelPolicies: [],
       auto: true,
     })
@@ -414,7 +424,10 @@ describe('compact configuration and defaults', () => {
     const bad = [
       [{ maxTokens: 0 }, /maxTokens/],
       [{ compactionRetries: -1 }, /compactionRetries/],
+      [{ compactionRetries: Number.MAX_SAFE_INTEGER + 1 }, /non-negative safe integer/],
       [{ maxOverflowRetries: -1 }, /maxOverflowRetries/],
+      [{ maxHierarchyDepth: Number.MAX_SAFE_INTEGER + 1 }, /positive safe integer/],
+      [{ maxHierarchyFanIn: 1 }, /maxHierarchyFanIn .*at least 2/],
       [{ auto: 'yes' }, /auto must be a boolean/],
       [{ summarizationProvider: 1 }, /summarizationProvider must be a string/],
       [{ summarizationModel: 1 }, /summarizationModel must be a string/],
@@ -426,7 +439,7 @@ describe('compact configuration and defaults', () => {
       [{ thresholdRatio: 1.1 }, /number in \(0, 1\]/],
       [{ retainRatio: 0.9 }, /retainRatio \(0.9\) must be less than the resolved thresholdRatio \(0.8\)/],
       [{ thresholdRatio: 0.1 }, /retainRatio \(0.16\) must be less than the resolved thresholdRatio \(0.1\)/],
-      [{ retainTokens: -1 }, /non-negative integer/],
+      [{ retainTokens: -1 }, /non-negative safe integer/],
       [{ retainRatio: 0.2, retainTokens: 100 }, /mutually exclusive/],
       [{ modelPolicies: {} }, /modelPolicies must be an array/],
       [{ modelPolicies: [1] }, /modelPolicies\[0\] must be an object/],
@@ -470,8 +483,9 @@ describe('compact configuration and defaults', () => {
       retainTokens: 500,
     }), { provider: MODEL, model: MODEL })
     expect(() => resolveCompactSpec(invalidPressure, 1_000)).toThrow(/less than threshold/)
-    expect(() => resolveCompactSpec(invalidPressure, 1.5)).toThrow(/positive integer/)
-    expect(() => resolveCompactSpec(invalidPressure, 0)).toThrow(/positive integer/)
+    expect(() => resolveCompactSpec(invalidPressure, 1.5)).toThrow(/positive safe integer/)
+    expect(() => resolveCompactSpec(invalidPressure, 0)).toThrow(/positive safe integer/)
+    expect(() => resolveCompactSpec(invalidPressure, Number.MAX_SAFE_INTEGER + 1)).toThrow(/positive safe integer/)
   })
 
 })
@@ -653,7 +667,7 @@ describe('pressure measurement and retention', () => {
     const result = await compactIfNeeded(compact, session, 'pressure', 'fallback')
     expect(result).not.toBeNull()
     expect(session.requestHeader()?.config.model).toBe('actual')
-    expect(measure.mock.calls[0]).toEqual([session])
+    expect(measure.mock.calls[0]).toEqual([session, session.requestHeader()])
   })
 
   it('declines when envelope pressure is high but the surface has no compactable range', async () => {
@@ -1111,17 +1125,26 @@ describe('compaction region transaction', () => {
 
 class ScriptedAdapter extends LlmAdapter {
   lastOptions: GenerateOptions | undefined
+  optionsHistory: GenerateOptions[] = []
+  streamCalls = 0
   usage: TokenUsage | undefined
 
   constructor(
     private readonly blocks: readonly ContentBlock[],
     private readonly finish: (StreamChunk & { type: 'finish' })['reason'] = { kind: 'stop' },
+    private readonly contextWindow = 128_000,
   ) {
     super()
   }
 
+  override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    return Promise.resolve(contextModelInfo(provider, model, this.contextWindow))
+  }
+
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     this.lastOptions = options
+    this.optionsHistory.push(options)
+    this.streamCalls += 1
     for (const [index, block] of this.blocks.entries()) {
       yield { type: 'block-start', index, blockType: block.type }
       if (block.type === 'text') {
@@ -1142,14 +1165,7 @@ class ExposedCompactionEngine extends BasicCompactionEngine {
     input: SummarizationInput,
     owner: Agent,
     signal?: AbortSignal,
-  ): Promise<{
-    summary: ContentBlock[]
-    rawOutput?: ContentBlock[]
-    provider: string
-    model: string
-    maxTokens?: number
-    usage?: TokenUsage
-  }> {
+  ): Promise<SummaryResult> {
     return this.summarize(input, owner, signal)
   }
 }
@@ -1159,15 +1175,70 @@ async function summarizerHarness(
   finish?: (StreamChunk & { type: 'finish' })['reason'],
   model = MODEL,
   config: BasicCompactionConfig = { auto: false },
+  contextWindow = 128_000,
 ): Promise<{ ctx: Context; adapter: ScriptedAdapter; compact: ExposedCompactionEngine }> {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   void new TokenMeter(ctx)
-  const adapter = new ScriptedAdapter(blocks, finish)
+  const adapter = new ScriptedAdapter(blocks, finish, contextWindow)
   ctx.llm.registerAdapter([model], adapter)
   const compact = new ExposedCompactionEngine(ctx, config)
   return { ctx, adapter, compact }
 }
+
+describe('context budget planning', () => {
+  it('accounts for every envelope component and reserves output, provider, and drift space', () => {
+    const message = createUserMessage({
+      content: [{ type: 'text', text: 'message' }],
+      source: { kind: 'plugin', plugin: 'test' },
+    })
+    const instruction = createUserMessage({
+      content: [{ type: 'text', text: 'instruction' }],
+      source: { kind: 'plugin', plugin: 'test' },
+    })
+    const tools = [{
+      name: 'read',
+      description: 'read a file',
+      parameters: { type: 'object' },
+    }]
+    const budget = createContextBudget({
+      kind: 'summarization',
+      target: { provider: 'provider', model: 'model' },
+      contextWindow: 10_000,
+      system: 'system',
+      tools,
+      messages: [message],
+      instruction,
+      reservedOutputTokens: 200,
+      providerOverheadTokens: 30,
+      safetyMarginTokens: 20,
+    })
+
+    expect(budget.totalEstimatedInputTokens).toBe(
+      budget.systemTokens + budget.toolSchemaTokens + budget.messageTokens + budget.instructionTokens,
+    )
+    expect(budget.safeInputLimit).toBe(9_750)
+    expect(budget.remainingInputTokens).toBe(budget.safeInputLimit - budget.totalEstimatedInputTokens)
+    expect(budget.toolSchemaTokens).toBeGreaterThan(0)
+    expect(budget.fits).toBe(true)
+    expect(Object.isFrozen(budget)).toBe(true)
+
+    const overBudget = createContextBudget({
+      kind: 'conversation',
+      target: budget.target,
+      contextWindow: budget.totalEstimatedInputTokens + 200 + 30 + 20 - 1,
+      system: 'system',
+      tools,
+      messages: [message],
+      instruction,
+      reservedOutputTokens: 200,
+      providerOverheadTokens: 30,
+      safetyMarginTokens: 20,
+    })
+    expect(overBudget.fits).toBe(false)
+    expect(overBudget.remainingInputTokens).toBe(-1)
+  })
+})
 
 describe('default one-shot summarizer', () => {
   it('requires complete raw output when a subclass marks one local LLM stream call', () => {
@@ -1194,7 +1265,7 @@ describe('default one-shot summarizer', () => {
     adapter.usage = { inputTokens: 12, outputTokens: 3 }
     const output = await compact.runSummarize(promptInput('transcript'), agent(session, 'fallback'), SIGNAL)
 
-    expect(output).toEqual({
+    expect(output).toMatchObject({
       summary: [{ type: 'text', text: 'public summary' }],
       rawOutput: [
         { type: 'reasoning', text: 'private' },
@@ -1207,6 +1278,10 @@ describe('default one-shot summarizer', () => {
       maxTokens: 321,
       usage: adapter.usage,
     })
+    expect(output.strategy).toBe('one-shot')
+    expect(output.summaryCallCount).toBe(1)
+    expect(output.summaryInputTokens).toBeGreaterThan(0)
+    expect(output.summarizerContextWindow).toBe(128_000)
     expect(adapter.lastOptions).toMatchObject({
       provider: MODEL,
       model: MODEL,
@@ -1217,6 +1292,106 @@ describe('default one-shot summarizer', () => {
     })
     const instruction = adapter.lastOptions?.messages.at(-1)?.content[0]
     expect(instruction?.type === 'text' ? instruction.text : '').toContain('## Primary Request and Intent')
+  })
+
+  it('rejects an oversized one-shot envelope before opening the provider stream', async () => {
+    const { adapter, compact } = await summarizerHarness(
+      [{ type: 'text', text: 'unused' }],
+      undefined,
+      MODEL,
+      { auto: false, maxTokens: 1, safetyMarginTokens: 0 },
+      100,
+    )
+
+    await expect(compact.runSummarize(promptInput('history'), agent(conversation(1), MODEL)))
+      .rejects.toMatchObject({
+        name: 'CompactionFailure',
+        code: 'SUMMARIZER_INPUT_TOO_LARGE',
+      })
+    expect(adapter.streamCalls).toBe(0)
+  })
+
+  it('reduces an oversized text transcript hierarchically with every auxiliary call inside budget', async () => {
+    const contextWindow = 1_200
+    const maxTokens = 100
+    const { adapter, compact } = await summarizerHarness(
+      [{ type: 'text', text: 'small summary' }],
+      undefined,
+      MODEL,
+      {
+        auto: false,
+        maxTokens,
+        safetyMarginTokens: 0,
+        minChunkTokens: 32,
+        hierarchicalChunkRatio: 0.75,
+      },
+      contextWindow,
+    )
+    const messages = Array.from({ length: 5 }, (_, index) => createUserMessage({
+      content: [{ type: 'text', text: `history-${index} `.repeat(100) }],
+      source: { kind: 'plugin', plugin: 'test' },
+    }))
+
+    const output = await compact.runSummarize({ messages }, agent(conversation(1), MODEL))
+
+    expect(output.strategy).toBe('hierarchical')
+    expect(typeof output.hierarchyChunkCount).toBe('number')
+    expect(output.hierarchyChunkCount).toBeGreaterThan(1)
+    expect(output.summaryCallCount).toBe(adapter.streamCalls)
+    expect(output.llmStreamCall).toBeUndefined()
+    if (!('llmStreamCalls' in output)) throw new Error('hierarchical result has no local call provenance')
+    expect(output.llmStreamCalls).toHaveLength(adapter.streamCalls)
+    expect(output.llmStreamCalls.every(call => call.rawOutput.length > 0)).toBe(true)
+    for (const request of adapter.optionsHistory) {
+      const instruction = request.messages.at(-1)
+      if (instruction === undefined) throw new Error('hierarchy request has no compaction instruction')
+      const budget = summarizationRequestBudget({
+        target: { provider: request.provider, model: request.model },
+        contextWindow,
+        ...request.system === undefined ? {} : { system: request.system },
+        ...request.tools === undefined ? {} : { tools: request.tools },
+        messages: request.messages.slice(0, -1),
+        instruction,
+        reservedOutputTokens: maxTokens,
+        providerOverheadTokens: 0,
+        safetyMarginTokens: 0,
+      })
+      expect(budget.fits).toBe(true)
+    }
+  })
+
+  it('rejects image-bearing input when hierarchy would need to split it', async () => {
+    const { adapter, compact } = await summarizerHarness(
+      [{ type: 'text', text: 'unused' }],
+      undefined,
+      MODEL,
+      { auto: false, maxTokens: 100, safetyMarginTokens: 0, minChunkTokens: 32 },
+      1_200,
+    )
+    const image = {
+      type: 'image' as const,
+      attachment: {
+        attachmentId: AttachmentId(`sha256:${'d'.repeat(64)}`),
+        mediaType: 'image/png' as const,
+        bytes: 1,
+        width: 1,
+        height: 1,
+      },
+    }
+    const messages = [
+      createUserMessage({ content: [image], source: { kind: 'plugin', plugin: 'test' } }),
+      ...Array.from({ length: 5 }, (_, index) => createUserMessage({
+        content: [{ type: 'text', text: `history-${index} `.repeat(100) }],
+        source: { kind: 'plugin', plugin: 'test' },
+      })),
+    ]
+
+    await expect(compact.runSummarize({ messages }, agent(conversation(1), MODEL)))
+      .rejects.toMatchObject({
+        name: 'CompactionFailure',
+        code: 'MULTIMODAL_COMPACTION_UNSUPPORTED',
+      })
+    expect(adapter.streamCalls).toBe(0)
   })
 
   it('replays the conversation prefix and appends the instruction as the final message', async () => {
@@ -1492,6 +1667,44 @@ describe('automatic listener and loader composition', () => {
 
     expect(compactIfNeeded).not.toHaveBeenCalled()
     expect(pressured.events.some(event => event.type === 'compaction/start')).toBe(false)
+  })
+
+  it('rejects a pressure check while an orphaned compaction lock is active', async () => {
+    const ctx = createContext()
+    const compact = new TestCompactionEngine(ctx, { thresholdRatio: 0.5, retainTokens: 180 })
+    const session = conversation(1)
+    session.append('compaction/start', {
+      compactionId: CompactionId('orphaned-pressure-lock'),
+      turn: 2,
+    })
+
+    await expect(compact.compactIfNeeded(agent(session, MODEL), 'pressure', SIGNAL))
+      .rejects.toThrow(/compaction lock is already active/)
+    expect(compact.calls).toHaveLength(0)
+  })
+
+  it('rejects a request preflight while an orphaned compaction lock is active', async () => {
+    const ctx = createContext()
+    const compact = new TestCompactionEngine(ctx, { thresholdRatio: 0.5, retainTokens: 180 })
+    const session = conversation(1)
+    session.append('compaction/start', {
+      compactionId: CompactionId('orphaned-preflight-lock'),
+      turn: 2,
+    })
+    const owner = agent(session, MODEL)
+
+    await expect(agentEvents(ctx, owner).serial('agent/request-preflight', {
+      turn: 2,
+      step: 1,
+      config: { provider: MODEL, model: MODEL },
+      system: '',
+      tools: [],
+      messages: session.deriveMessages(),
+      adapterPrepared: true,
+      context: { contextWindow: 1_000 },
+      signal: SIGNAL,
+    })).rejects.toThrow(/compaction lock is already active/)
+    expect(compact.calls).toHaveLength(0)
   })
 
   it('warns and continues after operational failures, including non-Errors', async () => {
@@ -1838,7 +2051,7 @@ describe('automatic listener and loader composition', () => {
     const generation = session.surface.replaceGeneration
 
     expect(await recover(ctx, agent(session, MODEL), overflow(), controller.signal)).toBe(false)
-    expect(session.surface.replaceGeneration).toBe(generation + 1)
+    expect(session.surface.replaceGeneration).toBe(generation)
   })
 
   it('maxOverflowRetries:0 disables recovery without disabling post-step pressure', async () => {

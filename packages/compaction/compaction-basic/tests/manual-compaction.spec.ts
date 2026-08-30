@@ -411,10 +411,12 @@ describe('compactNow transaction and failure classification', () => {
     )
     const end = session.events.findLast(event => event.type === 'compaction/end')
     const correlated = { compactionId: result?.compactionId, sourceCommandId: commandId }
-    expect(start?.data).toEqual({ ...correlated, turn: null })
+    expect(start?.data).toMatchObject({ ...correlated, turn: null })
+    expect(start?.data.telemetry).toMatchObject({ mode: 'manual', strategy: 'one-shot' })
     expect(summaryEvent?.data.sourceCommandId).toBe(commandId)
     expect(checkpoint?.data.source).toMatchObject(correlated)
-    expect(end?.data).toEqual({ ...correlated, turn: null })
+    expect(end?.data).toMatchObject({ ...correlated, turn: null })
+    expect(end?.data.telemetry).toMatchObject({ mode: 'manual', strategy: 'one-shot' })
   })
 
   it('reports a live unmatched bracket as busy without summarizing', async () => {
@@ -684,7 +686,7 @@ describe('compactNow transaction and failure classification', () => {
     expect(result).not.toBeNull()
     expect(session.events.some(event => event.type === 'turn/start')).toBe(false)
     expect(session.events.find(event => event.type === 'compaction/start')?.data)
-      .toEqual({ compactionId: result?.compactionId, turn: null })
+      .toMatchObject({ compactionId: result?.compactionId, turn: null })
   })
 
   it('classifies a durability failure after the standalone bracket committed', async () => {
@@ -698,7 +700,10 @@ describe('compactNow transaction and failure classification', () => {
     expect(session.events.some(event => event.type === 'compaction/summary')).toBe(true)
     const start = session.events.findLast(event => event.type === 'compaction/start')
     const end = session.events.findLast(event => event.type === 'compaction/end')
-    expect(end?.data).toEqual({ compactionId: start?.data.compactionId, turn: null })
+    expect(end?.data).toMatchObject({ compactionId: start?.data.compactionId, turn: null })
+    expect(end?.data.telemetry).toMatchObject({ mode: 'manual', strategy: 'one-shot' })
+    expect(typeof end?.data.telemetry?.finalShadowedTokenCount).toBe('number')
+    expect(typeof end?.data.telemetry?.finalCheckpointTokenCount).toBe('number')
   })
 
   it('lets a pre-aborted signal win before reservation, measurement, or summarization', async () => {

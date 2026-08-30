@@ -24,6 +24,26 @@ export interface CompactionPolicyConfig {
   compactionRetries?: number
   /** Maximum retries after canonical context overflow; `0` disables recovery. Defaults to `1`. */
   maxOverflowRetries?: number
+  /** Tokens kept free for estimator/provider drift. Defaults to `256`. */
+  safetyMarginTokens?: number
+  /** Conversation output reservation used by budget planning; summarization always reserves `maxTokens` separately. */
+  reservedOutputTokens?: number
+  /** Deployment-specific request overhead not represented by the shared estimator. Defaults to `0`. */
+  providerOverheadTokens?: number
+  /** Allow budget overflow to use hierarchical summarization. Defaults to `true`. */
+  hierarchicalCompaction?: boolean
+  /** Fraction of the safe summarizer input budget targeted by each source chunk. Defaults to `0.75`. */
+  hierarchicalChunkRatio?: number
+  /** Maximum hierarchy levels before convergence is reported as a failure. Defaults to `8`. */
+  maxHierarchyDepth?: number
+  /** Maximum intermediate summaries merged by one hierarchy request. Defaults to `8`. */
+  maxHierarchyFanIn?: number
+  /** Minimum source chunk target used to avoid pathological tiny hierarchy calls. Defaults to `256`. */
+  minChunkTokens?: number
+  /** Run the optional model-free tool-result pass before emergency summarization. Defaults to `true`. */
+  emergencyPrune?: boolean
+  /** Preflight candidate requests when their effective target or budget changes. Defaults to `true`. */
+  transitionPreflight?: boolean
 }
 
 /** Exact provider/model override merged over the default compaction policy. */
@@ -55,6 +75,16 @@ interface ResolvedPolicyFields {
   readonly maxTokens: number
   readonly compactionRetries: number
   readonly maxOverflowRetries: number
+  readonly safetyMarginTokens: number
+  readonly reservedOutputTokens: number
+  readonly providerOverheadTokens: number
+  readonly hierarchicalCompaction: boolean
+  readonly hierarchicalChunkRatio: number
+  readonly maxHierarchyDepth: number
+  readonly maxHierarchyFanIn: number
+  readonly minChunkTokens: number
+  readonly emergencyPrune: boolean
+  readonly transitionPreflight: boolean
 }
 
 /** Validated immutable config whose target-specific defaults remain unresolved. */

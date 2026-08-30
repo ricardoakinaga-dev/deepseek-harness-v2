@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { CompactionId } from '@deepseek-ai/dsh-compaction'
+import { compactCheckpointSource, CompactionId } from '@deepseek-ai/dsh-compaction'
 import LlmRuntime, { CallId, createUserMessage, GenerateOptions, LlmAdapter, StreamChunk } from '@deepseek-ai/dsh-llm'
 import {
   type Config,
@@ -216,17 +216,22 @@ describe('deriveReplayScript', () => {
       { type: 'finish', reason: { kind: 'stop' } },
     ]
     let seq = 1
+    const overflowEvents = overflow.map(chunk => chunkEvent(seq++, 1, 2, chunk))
+    const startSeq = seq++
+    const summarySeq = seq++
+    const replacementSeq = seq++
+    const endSeq = seq++
     const events: SessionEvent[] = [
-      ...overflow.map(chunk => chunkEvent(seq++, 1, 2, chunk)),
+      ...overflowEvents,
       {
         type: 'compaction/start',
-        seq: seq++,
+        seq: startSeq,
         time: 0,
         data: { compactionId: COMPACTION_ID, turn: 1 },
       },
       {
         type: 'compaction/summary',
-        seq: seq++,
+        seq: summarySeq,
         time: 0,
         data: {
           compactionId: COMPACTION_ID,
@@ -241,6 +246,23 @@ describe('deriveReplayScript', () => {
           usage,
         },
       },
+      {
+        type: 'user/message',
+        seq: replacementSeq,
+        time: 0,
+        data: createUserMessage({
+          content: rawOutput,
+          source: compactCheckpointSource(COMPACTION_ID),
+        }),
+        surfaceOp: { op: 'replace', start: 1, end: 1 },
+        sourceEventSeqs: [1, summarySeq],
+      },
+      {
+        type: 'compaction/end',
+        seq: endSeq,
+        time: 0,
+        data: { compactionId: COMPACTION_ID, turn: 1 },
+      },
       ...TEXT_CHUNKS.map(chunk => chunkEvent(seq++, 1, 2, chunk)),
     ]
 
@@ -248,6 +270,68 @@ describe('deriveReplayScript', () => {
       { kind: 'chunks', chunks: overflow },
       { kind: 'chunks', chunks: summaryChunks },
       { kind: 'chunks', chunks: TEXT_CHUNKS },
+    ])
+  })
+
+  it('inserts every local stream output from a completed hierarchical compaction', () => {
+    const first = [{ type: 'text' as const, text: 'first intermediate' }]
+    const second = [{ type: 'text' as const, text: 'final checkpoint' }]
+    const events: SessionEvent[] = [
+      {
+        type: 'compaction/start',
+        seq: 1,
+        time: 0,
+        data: { compactionId: COMPACTION_ID, turn: 1 },
+      },
+      {
+        type: 'compaction/summary',
+        seq: 2,
+        time: 0,
+        data: {
+          compactionId: COMPACTION_ID,
+          summary: second,
+          rawOutput: second,
+          llmStreamCalls: [{ rawOutput: first }, { rawOutput: second }],
+          shadowedRange: { start: 3, end: 3 },
+          shadowedSeqs: [3],
+          shadowedTokenCount: 20,
+          provider: 'mock',
+          model: 'mock',
+        },
+      },
+      {
+        type: 'user/message',
+        seq: 3,
+        time: 0,
+        data: createUserMessage({ content: second, source: compactCheckpointSource(COMPACTION_ID) }),
+        surfaceOp: { op: 'replace', start: 3, end: 3 },
+        sourceEventSeqs: [1, 2],
+      },
+      {
+        type: 'compaction/end',
+        seq: 4,
+        time: 0,
+        data: { compactionId: COMPACTION_ID, turn: 1 },
+      },
+    ]
+
+    expect(deriveReplayScript(events)).toEqual([
+      {
+        kind: 'chunks',
+        chunks: [
+          { type: 'block-start', index: 0, blockType: 'text' },
+          { type: 'block-end', index: 0, block: first[0] },
+          { type: 'finish', reason: { kind: 'stop' } },
+        ],
+      },
+      {
+        kind: 'chunks',
+        chunks: [
+          { type: 'block-start', index: 0, blockType: 'text' },
+          { type: 'block-end', index: 0, block: second[0] },
+          { type: 'finish', reason: { kind: 'stop' } },
+        ],
+      },
     ])
   })
 
@@ -315,26 +399,85 @@ describe('deriveReplayScript', () => {
       .toThrow(/LLM stream call without rawOutput/)
   })
 
+  it('does not replay local output from an incomplete compaction transaction', () => {
+    const block = { type: 'text' as const, text: 'incomplete summary' }
+    const events: SessionEvent[] = [
+      {
+        type: 'compaction/start',
+        seq: 1,
+        time: 0,
+        data: { compactionId: COMPACTION_ID, turn: 1 },
+      },
+      {
+        type: 'compaction/summary',
+        seq: 2,
+        time: 0,
+        data: {
+          compactionId: COMPACTION_ID,
+          summary: [block],
+          rawOutput: [block],
+          llmStreamCall: true,
+          shadowedRange: { start: 3, end: 3 },
+          shadowedSeqs: [3],
+          shadowedTokenCount: 20,
+          provider: 'mock',
+          model: 'mock',
+        },
+      },
+      {
+        type: 'compaction/end',
+        seq: 3,
+        time: 0,
+        data: { compactionId: COMPACTION_ID, turn: 1, error: 'replacement failed' },
+      },
+    ]
+
+    expect(deriveReplayScript(events)).toEqual([])
+  })
+
   it('derives a compaction/summary stream when usage is unavailable', () => {
     const block = { type: 'text' as const, text: 'summary without usage' }
-    const event: SessionEvent<'compaction/summary'> = {
+    const summary: SessionEvent<'compaction/summary'> = {
       type: 'compaction/summary',
-      seq: 1,
+      seq: 2,
       time: 0,
       data: {
         compactionId: COMPACTION_ID,
         summary: [block],
         rawOutput: [block],
         llmStreamCall: true,
-        shadowedRange: { start: 1, end: 1 },
+        shadowedRange: { start: 5, end: 5 },
         shadowedSeqs: [1],
         shadowedTokenCount: 20,
         provider: 'mock',
         model: 'mock',
       },
     }
+    const events: SessionEvent[] = [
+      {
+        type: 'compaction/start',
+        seq: 1,
+        time: 0,
+        data: { compactionId: COMPACTION_ID, turn: 1 },
+      },
+      summary,
+      {
+        type: 'user/message',
+        seq: 3,
+        time: 0,
+        data: createUserMessage({ content: [block], source: compactCheckpointSource(COMPACTION_ID) }),
+        surfaceOp: { op: 'replace', start: 5, end: 5 },
+        sourceEventSeqs: [1, 2],
+      },
+      {
+        type: 'compaction/end',
+        seq: 4,
+        time: 0,
+        data: { compactionId: COMPACTION_ID, turn: 1 },
+      },
+    ]
 
-    expect(deriveReplayScript([event])).toEqual([{
+    expect(deriveReplayScript(events)).toEqual([{
       kind: 'chunks',
       chunks: [
         { type: 'block-start', index: 0, blockType: 'text' },

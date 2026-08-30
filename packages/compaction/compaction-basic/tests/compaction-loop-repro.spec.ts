@@ -56,7 +56,7 @@ class StepwiseToolAdapter extends LlmAdapter {
       provider,
       id: model,
       name: model,
-      context: { contextWindow: 400 },
+      context: { contextWindow: 1_000 },
     })
   }
 
@@ -101,7 +101,7 @@ class OverflowRecoveryAdapter extends LlmAdapter {
       provider,
       id: model,
       name: model,
-      context: { contextWindow: 128 },
+      context: { contextWindow: 10_000 },
     })
   }
 
@@ -175,12 +175,13 @@ async function harness(
       return [{ type: 'text', text: 'work result' }]
     },
   }))
-  // Small window so several tool steps cross the threshold and compaction
-  // fires within the runaway turn after enough history can shrink.
+  // The small fixture window makes several tool steps cross the threshold
+  // while leaving enough history for the framed checkpoint to shrink.
   const compact = new ReproCompactionEngine(ctx, {
     auto: true,
-    thresholdRatio: 0.5,
+    thresholdRatio: 0.2,
     retainTokens: 50,
+    safetyMarginTokens: 0,
     maxTokens: 8192,
     compactionRetries: 1,
   }, summaryError)
@@ -257,7 +258,7 @@ describe('CBR-001: a real-loop checkpoint is a valid boundary on both sides', ()
     const { ctx } = await harness(8)
     try {
       const agent = ctx.agentLoop.create(SessionId('post-step-order'), { provider: 'mock', model: 'mock' })
-      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'do tool work' }], source: { kind: 'user' } }))
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'do tool work '.repeat(40) }], source: { kind: 'user' } }))
       await waitForIdle(ctx, agent)
 
       const events = [...agent.session.events]

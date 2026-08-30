@@ -440,6 +440,7 @@ export class ReactLoopAgent implements Agent {
     signal: AbortSignal,
   ): Promise<{ request: GenerateOptions; preparedCall?: PreparedLlmCall }> {
     const { session } = this
+    const boundaryGeneration = session.surface.replaceGeneration
 
     // A loop instance starts from its declared route, restoring only an explicit
     // effort owned by that exact model. Later steps re-resolve marked defaults.
@@ -481,6 +482,18 @@ export class ReactLoopAgent implements Agent {
       config = proposedConfig
     }
     signal.throwIfAborted()
+    await this.dispatch.serial('agent/request-preflight', {
+      turn,
+      step,
+      config,
+      system,
+      tools,
+      messages: boundaryMessages,
+      adapterPrepared: preparedCall !== undefined,
+      ...preparedCall?.context === undefined ? {} : { context: preparedCall.context },
+      signal,
+    })
+    signal.throwIfAborted()
 
     const header = canonicalHeader({
       config,
@@ -510,9 +523,12 @@ export class ReactLoopAgent implements Agent {
     }
     signal.throwIfAborted()
 
+    const requestMessages = session.surface.replaceGeneration === boundaryGeneration
+      ? boundaryMessages
+      : session.deriveMessages()
     const request = markAgentLoopRequest(deepFreeze({
       ...header.config,
-      messages: boundaryMessages,
+      messages: requestMessages,
       ...header.system !== undefined ? { system: header.system } : {},
       ...header.tools !== undefined ? { tools: header.tools } : {},
       sessionId: this.session.id,

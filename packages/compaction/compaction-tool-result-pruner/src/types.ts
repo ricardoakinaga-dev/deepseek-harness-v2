@@ -38,3 +38,9 @@ export interface PruneResult {
   /** Total Unicode code points removed across replacements. */
   readonly charsRemoved: number
 }
+
+/** Optional emergency target for one session-wide pruning pass. */
+export interface PruneSessionOptions {
+  /** Approximate maximum text-token price per result; the fixed meter maps this to characters. */
+  maxTokens?: number
+}

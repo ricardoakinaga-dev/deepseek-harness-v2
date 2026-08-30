@@ -12,9 +12,9 @@ Compaction extends [`SessionEventMap`](session.md) with three event types via de
 
 | Event | Payload | Role |
 |---|---|---|
-| `compaction/start` | `{ turn }` | acquires the log-recorded lock; a number identifies the open automatic turn, while `null` identifies a standalone manual attempt |
-| `compaction/summary` | `{ summary, rawOutput?, llmStreamCall?, shadowedRange, shadowedSeqs, shadowedTokenCount, provider, model, maxTokens?, usage? }` | the safe summary projection, optional complete provider output and usage, an `llmStreamCall: true` marker when producing the result consumed exactly one call through this context's `ctx.llm.stream()` (which requires complete `rawOutput`), the shadowed surface-boundary pair (`start`/`end` seqs — a position span, not a numeric interval), the shadowed seqs in surface order, the estimated token count, and the summarize call's envelope (`provider`, `model`, plus its generation cap when one applied) — logged so the one-shot request is reconstructable from log + code (the reconstructability Agent Note); unmarked `rawOutput` does not identify the call path |
-| `compaction/end` | `{ turn, error? }` | releases the lock with the same numeric-or-null owner (`error` records an unsuccessful attempt) |
+| `compaction/start` | `{ turn, telemetry? }` | acquires the log-recorded lock; a number identifies the open automatic turn, while `null` identifies a standalone manual attempt; telemetry records metadata-only planning facts |
+| `compaction/summary` | `{ summary, rawOutput?, llmStreamCall?, llmStreamCalls?, shadowedRange, shadowedSeqs, shadowedTokenCount, provider, model, maxTokens?, usage? }` | the safe summary projection, optional complete provider output and usage, an `llmStreamCall: true` marker when producing the result consumed exactly one call through this context's `ctx.llm.stream()` (which requires complete `rawOutput`), `llmStreamCalls` for every local call in a hierarchical run in dispatch order, the shadowed surface-boundary pair (`start`/`end` seqs — a position span, not a numeric interval), the shadowed seqs in surface order, the estimated token count, and the summarize call's envelope (`provider`, `model`, plus its generation cap when one applied) |
+| `compaction/end` | `{ turn, error?, telemetry? }` | releases the lock with the same numeric-or-null owner (`error` records an unsuccessful attempt) and records the final metadata-only outcome |
 
 The lock brackets the **whole** operation: `compaction/start` is appended first, then summarization, the `compaction/summary` record, and the `user/message` replacement all land, and only then `compaction/end`. Releasing the lock last turns a crash mid-operation into a detectable orphaned lock (a `compaction/start` with no matching `compaction/end`) rather than a `compaction/end` that falsely claims compaction finished.
 
@@ -62,8 +62,77 @@ interface CompactionResult {
 Automatic callers state why policy is running; implementations may treat confirmed overflow more aggressively than ordinary pressure.
 
 ```ts type-equiv
-/** Why automatic policy is asking a backend to consider compaction. */
+/** Automatic reason that caused a compaction policy to run. */
 type CompactionTrigger = 'pressure' | 'context-overflow'
+```
+
+```ts type-equiv
+/** Internal lifecycle mode recorded as metadata around one compaction. */
+type CompactionMode = 'proactive' | 'overflow-recovery' | 'manual' | 'transition-preflight'
+```
+
+```ts type-equiv
+/** Strategy used to reduce the selected surface region. */
+type SummarizationStrategy = 'one-shot' | 'hierarchical' | 'prune-only' | 'none'
+```
+
+```ts type-equiv
+/**
+ * Metadata-only facts attached to compaction lifecycle events.
+ * Conversation and summary content deliberately do not belong here.
+ */
+interface CompactionTelemetry {
+  /** Policy trigger, absent for a manually requested transaction. */
+  trigger?: CompactionTrigger
+  /** Lifecycle mode that owns the transaction. */
+  mode: CompactionMode
+  /** Reduction strategy selected by the planner. */
+  strategy: SummarizationStrategy
+  /** Active conversation provider route, when known. */
+  activeProvider?: string
+  /** Active conversation model id, when known. */
+  activeModel?: string
+  /** Summarizer provider route, when known. */
+  summarizerProvider?: string
+  /** Summarizer model id, when known. */
+  summarizerModel?: string
+  /** Active conversation context capacity, when advertised. */
+  activeContextWindow?: number
+  /** Summarizer context capacity, when advertised. */
+  summarizerContextWindow?: number
+  /** Estimated conversation request input before the transaction. */
+  estimatedRequestTokens?: number
+  /** Safe conversation input limit before the transaction. */
+  safeInputLimit?: number
+  /** Estimated system prompt tokens. */
+  systemTokens?: number
+  /** Estimated tool-schema tokens. */
+  toolSchemaTokens?: number
+  /** Estimated selected history tokens. */
+  selectedHistoryTokens?: number
+  /** Estimated tokens removed by model-free pruning. */
+  prunedTokens?: number
+  /** Number of completed hierarchy levels. */
+  hierarchyDepth?: number
+  /** Number of source chunks summarized at the first hierarchy level. */
+  hierarchyChunkCount?: number
+  /** Estimated input tokens used by the final summarizer call. */
+  summaryInputTokens?: number
+  /** Estimated output tokens returned by the final summarizer call. */
+  summaryOutputTokens?: number
+  /** Final shadowed surface price. */
+  finalShadowedTokenCount?: number
+  /** Final framed checkpoint price. */
+  finalCheckpointTokenCount?: number
+  /** Overflow retry ordinal, starting at zero. */
+  retryNumber?: number
+  /** Whether an overflow-recovery transaction produced a retryable result. */
+  overflowRecovery?: 'success' | 'failure'
+  /** Wall-clock duration in milliseconds. */
+  durationMs?: number
+  /** Stable expected-failure code, when the transaction failed. */
+  failureCode?: string
+}
 ```
 
 `CompactionEngine` exposes `compactIfNeeded(agent, trigger, signal)` for automatic `pressure` or `context-overflow` policy, `compactNow(agent, signal)` for one useful idle-session reduction even below pressure, and `compactRegion(...)` for an explicit inclusive surface range. `compactNow()` runs as agent maintenance between turns, returns `null` without writing when no useful range exists, records a standalone `turn: null` bracket before summarization, and flushes a closed attempt before later queued prompts may derive from the new surface. Every backend creates its replacement `user/message` source with `compactCheckpointSource(compactionId, sourceCommandId?)`; client and wire consumers import that constructor, `CompactionCheckpointSource`, and `isCompactCheckpointSource()` from the cordis-free `@deepseek-ai/dsh-compaction/checkpoint` subpath, while the package root re-exports them for host consumers. The required transaction identity correlates the replacement checkpoint, while the predicate keeps recognition independent of any one backend. Implementations must forward the supplied signal to summarization. The seam owns no pricing API: the singleton [`ctx.tokenMeter`](token-meter.md) directly owns estimation and replay, while `dsh-compaction-basic` owns retention, event sequencing, routed summarization calls, and their configuration.
@@ -83,7 +152,22 @@ type ManualCompactionErrorCode =
 
 `changed` and `summary` leave the conversation surface unchanged but still close and persist the failed attempt in the log. `commit` may follow partial mutation; `persistence` means the in-memory bracket closed but its flush failed. Cancellation remains separate and throws the exact abort reason after required cleanup.
 
-Pressure compaction runs at serial `agent/pre-step` before request derivation. Once pressure or canonical overflow qualifies, compaction-basic invokes optional [`ctx.toolResultPruner`](../../packages/compaction/compaction-tool-result-pruner/README.md) before range selection, remeasures through `ctx.tokenMeter`, and can advance the surface without a summary. Failed-request recovery runs through `agent/request-error` after the failed step closes and returns a retry action only when the surface replacement generation advances, even if later summary work throws after pruning; cancellation still wins. Region boundaries preserve tool-call/result pairing but not whole turns, allowing early closed steps of one oversized turn to compact. `dsh-compaction-basic` owns thresholds, retained-tail policy, overflow caps, and failure handling.
+Budgeted automatic paths use `CompactionFailureCode` for stable diagnostics. The key cases distinguish missing summarizer capacity, an auxiliary request that cannot fit its own output reservation, a non-shrinking summary, a hierarchy that does not converge, the absence of a safe balanced boundary, a conversation that remains over budget, a model-transition preflight failure, and unsupported multimodal hierarchy input.
+
+```ts type-equiv
+/** Stable expected failure classes emitted by budgeted compaction paths. */
+type CompactionFailureCode =
+  | 'SUMMARIZER_CONTEXT_UNAVAILABLE'
+  | 'SUMMARIZER_INPUT_TOO_LARGE'
+  | 'SUMMARY_NOT_SMALLER_THAN_INPUT'
+  | 'HIERARCHICAL_COMPACTION_DID_NOT_CONVERGE'
+  | 'NO_SAFE_COMPACTION_BOUNDARY'
+  | 'CONVERSATION_STILL_OVER_BUDGET'
+  | 'MODEL_TRANSITION_PREFLIGHT_FAILED'
+  | 'MULTIMODAL_COMPACTION_UNSUPPORTED'
+```
+
+Pressure compaction runs at serial `agent/pre-step` before request derivation. Candidate requests also pass through serial `agent/request-preflight` after adapter preparation and before `request/header`; the preflight receives the exact prepared config and advertised capacity, then prices system, tools, complete history, output reservation, provider overhead, and safety margin for the exact target. It rebuilds the request after any durable replacement while retaining the prepared adapter call. Once pressure or canonical overflow qualifies, compaction-basic invokes optional [`ctx.toolResultPruner`](../../packages/compaction/compaction-tool-result-pruner/README.md) before range selection, remeasures through `ctx.tokenMeter`, and can advance the surface without a summary. Oversized auxiliary summaries use bounded hierarchical reduction for text-only input, while image-bearing hierarchies fail closed. Failed-request recovery runs through `agent/request-error` after the failed step closes and returns a retry action only when the surface replacement generation advances, even if later summary work throws after pruning; cancellation still wins. Region boundaries preserve tool-call/result pairing but not whole turns, allowing early closed steps of one oversized turn to compact. `dsh-compaction-basic` owns thresholds, retained-tail policy, budget reserves, overflow caps, and failure handling.
 
 The Service Definition exports `toolPairingBalancedBefore(session, seq)` and `toolPairingBalancedAfter(session, seq)` for the tool-call/result pairing checks before and after a seq. Both validate current surface membership and reject missing seqs and orphan results; the [package contract](../../packages/compaction/compaction/README.md#tool-pairing-boundaries) defines their cache behavior.
 
@@ -114,6 +198,14 @@ interface PruneResult {
   readonly pruned: readonly PrunedEntry[]
   /** Total Unicode code points removed across replacements. */
   readonly charsRemoved: number
+}
+```
+
+```ts type-equiv
+/** Optional emergency target for one session-wide pruning pass. */
+interface PruneSessionOptions {
+  /** Approximate maximum text-token price per result; the fixed meter maps this to characters. */
+  maxTokens?: number
 }
 ```
 
@@ -225,11 +317,12 @@ pruneContent(blocks: readonly ContentBlock[]): ContentBlock[] | null
  * shadowed node through the injected token meter, so pure consumers can
  * subtract it without per-node state.
  * @param session - session whose current surface is rewritten.
+ * @param options - optional emergency token target for each result.
  * @returns landed replacements and aggregate Unicode-code-point savings.
  * @throws when the session rejects a replacement; replacements committed
  * earlier in the pass remain durable.
  */
-pruneSession(session: Session): PruneResult
+pruneSession(session: Session, options: PruneSessionOptions = {}): PruneResult
 ```
 
 Types: [ContentBlock](llm-streaming.md) · [Session](session.md)
