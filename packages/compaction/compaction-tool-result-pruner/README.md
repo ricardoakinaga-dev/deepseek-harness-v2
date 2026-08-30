@@ -14,7 +14,9 @@ The method throws synchronously when the session rejects a replacement. Replacem
 
 `PruneSessionOptions.maxTokens` must be a positive safe integer. It is intended for compaction recovery and is not a replacement for the token meter's complete request measurement.
 
-`measureContent(blocks)` counts Unicode code points in `text` blocks. `pruneContent(blocks)` returns the bounded replacement or `null` when content is already within the threshold. Non-text blocks are retained at their original relative positions; text slicing never splits a UTF-16 surrogate pair, though it can split a multi-code-point grapheme cluster.
+The optional `signal` aborts before the next candidate or append; an aborted pass leaves no replacement from that pass. When the invariant companion is loaded, it verifies that every pruning marker is immediately paired with its exact `tool/result` replacement and that the replacement cites the original event and call identifier.
+
+`measureContent(blocks)` counts Unicode code points in text nested in `tool-result` blocks. `pruneContent(blocks)` returns the bounded replacement or `null` when content is already within the threshold. Non-text blocks are retained at their original relative positions; text slicing never splits a UTF-16 surrogate pair, though it can split a multi-code-point grapheme cluster.
 
 Every emitted result has exactly the configured head budget, fixed marker, and tail budget in text code points, is no larger than `thresholdChars`, and is strictly smaller than the triggering input. A second pass therefore emits no replacement.
 

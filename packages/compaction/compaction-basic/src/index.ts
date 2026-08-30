@@ -56,6 +56,11 @@ export {
   summarizationRequestBudget,
   sumMessageTokens,
 } from './budget.ts'
+export { planHierarchicalCompaction, planMessagePartitions } from './planner.ts'
+export type {
+  CompactionChunkPlan,
+  HierarchicalPlanOptions,
+} from './planner.ts'
 export type {
   BudgetEnvelope,
   ContextBudget,
@@ -225,6 +230,8 @@ const hierarchicalCompactionSchema = z.boolean()
 const hierarchicalChunkRatioSchema = z.number()
 const maxHierarchyDepthSchema = z.number().step(1).min(1)
 const maxHierarchyFanInSchema = z.number().step(1).min(1)
+const maxHierarchyChunksSchema = z.number().step(1).min(1)
+const maxHierarchyCallsSchema = z.number().step(1).min(1)
 const minChunkTokensSchema = z.number().step(1).min(1)
 const emergencyPruneSchema = z.boolean()
 const transitionPreflightSchema = z.boolean()
@@ -247,6 +254,8 @@ const modelPolicy: z<ModelCompactPolicyConfig> = z.object({
   hierarchicalChunkRatio: hierarchicalChunkRatioSchema,
   maxHierarchyDepth: maxHierarchyDepthSchema,
   maxHierarchyFanIn: maxHierarchyFanInSchema,
+  maxHierarchyChunks: maxHierarchyChunksSchema,
+  maxHierarchyCalls: maxHierarchyCallsSchema,
   minChunkTokens: minChunkTokensSchema,
   emergencyPrune: emergencyPruneSchema,
   transitionPreflight: transitionPreflightSchema,
@@ -279,6 +288,8 @@ export class BasicCompactionEngine extends CompactionEngine {
     hierarchicalChunkRatio: hierarchicalChunkRatioSchema,
     maxHierarchyDepth: maxHierarchyDepthSchema,
     maxHierarchyFanIn: maxHierarchyFanInSchema,
+    maxHierarchyChunks: maxHierarchyChunksSchema,
+    maxHierarchyCalls: maxHierarchyCallsSchema,
     minChunkTokens: minChunkTokensSchema,
     emergencyPrune: emergencyPruneSchema,
     transitionPreflight: transitionPreflightSchema,
@@ -365,7 +376,7 @@ export class BasicCompactionEngine extends CompactionEngine {
       { agent, failure, signal },
       next,
     ) => {
-      if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next()
+      if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signalAborted(signal)) return next()
       this.overflowAgents.set(agent.session, agent)
       const target = routedTarget(agent.session)
       if (target === undefined) return next()
@@ -382,7 +393,7 @@ export class BasicCompactionEngine extends CompactionEngine {
         // A model-free prune can land before later summary work fails. That
         // durable reduction is sufficient retry proof; do not discard it just
         // because the optional second phase threw. Cancellation still wins.
-        if (!signal.aborted && agent.session.surface.replaceGeneration > generation) {
+        if (!signalAborted(signal) && agent.session.surface.replaceGeneration > generation) {
           ctx.logger.warn(
             `context-overflow compaction failed after durable surface progress: ${message}; `
             + 'retrying from the replacement surface',
@@ -391,13 +402,13 @@ export class BasicCompactionEngine extends CompactionEngine {
           return { kind: 'retry' }
         }
         ctx.logger.warn(
-          `context-overflow compaction failed: ${message}; ${signal.aborted
+          `context-overflow compaction failed: ${message}; ${signalAborted(signal)
             ? 'cancellation prevents retry'
             : 'preserving the original request error'}`,
         )
         return next()
       }
-      if (signal.aborted
+      if (signalAborted(signal)
         || agent.session.surface.replaceGeneration <= generation) return next()
       if (result !== null) logResult(result, 'context overflow recovery')
       this.overflowRetries.set(agent, retries + 1)
@@ -452,6 +463,7 @@ export class BasicCompactionEngine extends CompactionEngine {
       const pruneGeneration = payload.agent.session.surface.replaceGeneration
       const pruneResult = prune.pruneSession(payload.agent.session, {
         maxTokens: Math.max(1, Math.min(policy.minChunkTokens, budget.safeInputLimit)),
+        signal: payload.signal,
       })
       prunedTokens = Math.ceil(pruneResult.charsRemoved / 4)
       const messages = payload.agent.session.surface.replaceGeneration === pruneGeneration
@@ -588,9 +600,13 @@ export class BasicCompactionEngine extends CompactionEngine {
       if (policy.emergencyPrune && prune !== undefined) {
         const pruneResult = prune.pruneSession(agent.session, {
           maxTokens: Math.max(1, policy.minChunkTokens),
+          signal,
         })
         prunedTokens = Math.ceil(pruneResult.charsRemoved / 4)
       }
+      signal.throwIfAborted()
+      if (prunedTokens > 0
+        && await this.requestFitsAfterOverflowPrune(agent.session, target, policy, signal)) return null
       const measurement = meter.measure(agent.session)
       const range = selectCompactableRange(agent.session, measurement, 0)
       if (range === null) return null
@@ -647,6 +663,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     if (policy.emergencyPrune && prune !== undefined) {
       const pruneResult = prune.pruneSession(agent.session, {
         maxTokens: Math.max(1, Math.min(policy.minChunkTokens, budget.safeInputLimit)),
+        signal,
       })
       prunedTokens = Math.ceil(pruneResult.charsRemoved / 4)
       messages = agent.session.deriveMessages()
@@ -728,6 +745,34 @@ export class BasicCompactionEngine extends CompactionEngine {
         safeInputLimit: budget.safeInputLimit,
       },
     )
+  }
+
+  /** Check whether emergency pruning already makes the next request admissible. */
+  private async requestFitsAfterOverflowPrune(
+    session: Session,
+    target: Pick<LlmCallConfig, 'provider' | 'model'>,
+    policy: ReturnType<typeof resolveTargetPolicy>,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const header = session.requestHeader()
+    if (header === undefined) return false
+    try {
+      const resolved = await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)
+      signal.throwIfAborted()
+      if (resolved.context === undefined) return false
+      return requestBudget(
+        target,
+        header.config,
+        resolved,
+        policy,
+        header.system,
+        header.tools,
+        session.deriveMessages(),
+      ).fits
+    } catch {
+      if (signalAborted(signal)) signal.throwIfAborted()
+      return false
+    }
   }
 
   /**
@@ -859,6 +904,11 @@ export class BasicCompactionEngine extends CompactionEngine {
       summarize: (input, owner, abort, options) => this.summarize(input, owner, abort, options),
     }
   }
+}
+
+/** Read cancellation after an awaited recovery operation without static narrowing. */
+function signalAborted(signal: AbortSignal): boolean {
+  return signal.aborted
 }
 
 export default BasicCompactionEngine

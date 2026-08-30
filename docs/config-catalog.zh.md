@@ -522,6 +522,10 @@ export interface CompactionPolicyConfig {
   maxHierarchyDepth?: number
   /** Maximum intermediate summaries merged by one hierarchy request. Defaults to `8`. */
   maxHierarchyFanIn?: number
+  /** Maximum source chunks admitted to one hierarchy. Defaults to `1024`. */
+  maxHierarchyChunks?: number
+  /** Maximum local summarizer calls retained by one hierarchy. Defaults to `4096`. */
+  maxHierarchyCalls?: number
   /** Minimum source chunk target used to avoid pathological tiny hierarchy calls. Defaults to `256`. */
   minChunkTokens?: number
   /** Run the optional model-free tool-result pass before emergency summarization. Defaults to `true`. */

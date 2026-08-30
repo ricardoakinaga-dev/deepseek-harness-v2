@@ -161,6 +161,7 @@ type CompactionFailureCode =
   | 'SUMMARIZER_INPUT_TOO_LARGE'
   | 'SUMMARY_NOT_SMALLER_THAN_INPUT'
   | 'HIERARCHICAL_COMPACTION_DID_NOT_CONVERGE'
+  | 'HIERARCHICAL_COMPACTION_LIMIT'
   | 'NO_SAFE_COMPACTION_BOUNDARY'
   | 'CONVERSATION_STILL_OVER_BUDGET'
   | 'MODEL_TRANSITION_PREFLIGHT_FAILED'
@@ -206,6 +207,8 @@ interface PruneResult {
 interface PruneSessionOptions {
   /** Approximate maximum text-token price per result; the fixed meter maps this to characters. */
   maxTokens?: number
+  /** Cancellation checked before each candidate can publish a replacement. */
+  signal?: AbortSignal
 }
 ```
 

@@ -43,4 +43,6 @@ export interface PruneResult {
 export interface PruneSessionOptions {
   /** Approximate maximum text-token price per result; the fixed meter maps this to characters. */
   maxTokens?: number
+  /** Cancellation checked before each candidate can publish a replacement. */
+  signal?: AbortSignal
 }

@@ -11,7 +11,7 @@ import type {
 } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { CompactionFailure } from '@deepseek-ai/dsh-compaction'
-import type { LlmCallConfig, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
+import type { LlmCallConfig, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 import { estimateMessage } from '@deepseek-ai/dsh-token-meter'
 import {
   availableMessageTokens,
@@ -19,6 +19,7 @@ import {
   sumMessageTokens,
 } from './budget.ts'
 import type { ContextBudget } from './budget.ts'
+import { planHierarchicalCompaction, planMessagePartitions } from './planner.ts'
 import type { ResolvedTargetPolicy } from './types.ts'
 
 type SummaryConfig = Pick<ResolvedTargetPolicy,
@@ -32,6 +33,8 @@ type SummaryConfig = Pick<ResolvedTargetPolicy,
   | 'hierarchicalChunkRatio'
   | 'maxHierarchyDepth'
   | 'maxHierarchyFanIn'
+  | 'maxHierarchyChunks'
+  | 'maxHierarchyCalls'
   | 'minChunkTokens'>
 
 /** Optional route/envelope facts needed when a request target changed preflight. */
@@ -202,14 +205,20 @@ export async function summarizeWithLlm(
     )
   }
 
-  const modelInfo = await resolveSummarizerModel(ctx, target, signal)
+  const prepared = await prepareSummarizerCall(ctx, config, target, signal)
   const instruction = compactionInstructionMessage()
-  const budget = buildSummaryBudget(config, target, modelInfo, input, instruction)
+  const budget = buildSummaryBudget(
+    config,
+    prepared.config,
+    prepared.context?.contextWindow,
+    input,
+    instruction,
+  )
   if (budget.fits) {
-    return summarizeOneShot(ctx, config, input, agent, signal, target)
+    return summarizeOneShot(ctx, config, input, agent, signal, target, prepared)
   }
   if (!config.hierarchicalCompaction) throw inputTooLarge(budget)
-  return summarizeHierarchically(ctx, config, input, agent, signal, target, budget)
+  return summarizeHierarchically(ctx, config, input, agent, signal, target, budget, prepared)
 }
 
 /** Build the fixed instruction as a message so the planner and request share one price. */
@@ -220,15 +229,19 @@ function compactionInstructionMessage(): Message {
   })
 }
 
-/** Resolve the exact summarizer route and fail closed when its capacity is unknown. */
-async function resolveSummarizerModel(
+/** Resolve one capacity and dispatch generation so planning cannot cross adapter generations. */
+async function prepareSummarizerCall(
   ctx: Context,
+  config: SummaryConfig,
   target: Pick<LlmCallConfig, 'provider' | 'model'>,
   signal?: AbortSignal,
-): Promise<LlmResolvedModelInfo> {
-  let info: LlmResolvedModelInfo
+): Promise<PreparedLlmCall> {
+  let prepared: PreparedLlmCall
   try {
-    info = await ctx.llm.resolveModelInfo(target.provider, target.model, signal)
+    prepared = await ctx.llm.prepareCall({
+      ...target,
+      maxTokens: config.maxTokens,
+    }, signal)
   } catch (error: unknown) {
     if (error instanceof CompactionFailure) throw error
     throw new CompactionFailure(
@@ -238,26 +251,25 @@ async function resolveSummarizerModel(
       { cause: error },
     )
   }
-  if (info.context === undefined) {
+  if (prepared.context === undefined) {
     throw new CompactionFailure(
       'SUMMARIZER_CONTEXT_UNAVAILABLE',
       `summarizer ${target.provider}/${target.model} does not advertise context capacity`,
       { provider: target.provider, model: target.model },
     )
   }
-  return info
+  return prepared
 }
 
 /** Price the exact envelope that `summarizeOneShot` will send. */
 function buildSummaryBudget(
   config: SummaryConfig,
   target: Pick<LlmCallConfig, 'provider' | 'model'>,
-  info: LlmResolvedModelInfo,
+  contextWindow: number | undefined,
   input: SummarizationInput,
   instruction: Message,
 ) {
-  const contextWindow = info.context?.contextWindow
-  /* v8 ignore next -- resolveSummarizerModel rejects absent context. */
+  /* v8 ignore next -- prepareSummarizerCall rejects absent context. */
   if (contextWindow === undefined) throw new Error('summarizer context was not resolved')
   return summarizationRequestBudget({
     target,
@@ -280,51 +292,73 @@ async function summarizeOneShot(
   agent: Agent,
   signal: AbortSignal | undefined,
   target: Pick<LlmCallConfig, 'provider' | 'model'>,
+  prepared?: PreparedLlmCall,
 ): Promise<SummaryResult> {
   signal?.throwIfAborted()
-  const modelInfo = await resolveSummarizerModel(ctx, target, signal)
-  const instruction = compactionInstructionMessage()
-  const budget = buildSummaryBudget(config, target, modelInfo, input, instruction)
-  if (!budget.fits) throw inputTooLarge(budget)
+  let call = prepared ?? await prepareSummarizerCall(ctx, config, target, signal)
+  let rerouted = false
+  while (true) {
+    const instruction = compactionInstructionMessage()
+    const budget = buildSummaryBudget(
+      config,
+      call.config,
+      call.context?.contextWindow,
+      input,
+      instruction,
+    )
+    if (!budget.fits) throw inputTooLarge(budget)
 
-  const assembler = new BlockAssembler()
-  const options: GenerateOptions = {
-    provider: target.provider,
-    model: target.model,
-    messages: [...input.messages, instruction],
-    ...input.system === undefined ? {} : { system: input.system },
-    ...input.tools === undefined ? {} : { tools: [...input.tools] },
-    maxTokens: config.maxTokens,
-    sessionId: agent.session.id,
-    purpose: 'compaction',
-    ...signal === undefined ? {} : { signal },
-  }
-  for await (const chunk of ctx.llm.stream(options)) {
-    signal?.throwIfAborted()
-    assembler.push(chunk)
-  }
-  const error = finishError(assembler.finish)
-  if (error !== undefined) throw error
+    const assembler = new BlockAssembler()
+    const options: GenerateOptions = {
+      ...call.config,
+      messages: [...input.messages, instruction],
+      ...input.system === undefined ? {} : { system: input.system },
+      ...input.tools === undefined ? {} : { tools: [...input.tools] },
+      maxTokens: config.maxTokens,
+      sessionId: agent.session.id,
+      purpose: 'compaction',
+      ...signal === undefined ? {} : { signal },
+    }
+    for await (const chunk of call.stream(options)) {
+      signal?.throwIfAborted()
+      assembler.push(chunk)
+    }
+    const error = finishError(assembler.finish)
+    if (error !== undefined) {
+      const errorCode = (error as Error & { code?: string }).code
+      const routeChanged = options.provider !== call.config.provider
+        || options.model !== call.config.model
+      if (errorCode === 'INVALID_PREPARED_CALL' && routeChanged && !rerouted) {
+        rerouted = true
+        call = await prepareSummarizerCall(ctx, config, {
+          provider: options.provider,
+          model: options.model,
+        }, signal)
+        continue
+      }
+      throw error
+    }
 
-  const rawOutput = assembler.blocks()
-  const summary = summaryText(rawOutput)
-  if (!summary.some(block => block.text.trim().length > 0)) {
-    throw new Error('summarization produced no text summary content')
-  }
-  return {
-    summary,
-    rawOutput,
-    llmStreamCall: true,
-    provider: options.provider,
-    model: options.model,
-    maxTokens: config.maxTokens,
-    strategy: 'one-shot',
-    summaryCallCount: 1,
-    summaryInputTokens: budget.totalEstimatedInputTokens,
-    summaryOutputTokens: estimateSummaryOutput(summary),
-    summarizerContextWindow: budget.contextWindow,
-    summarizerSafeInputLimit: budget.safeInputLimit,
-    ...(assembler.usage === undefined ? {} : { usage: assembler.usage }),
+    const rawOutput = assembler.blocks()
+    const summary = summaryText(rawOutput)
+    if (!summary.some(block => block.text.trim().length > 0)) {
+      throw new Error('summarization produced no text summary content')
+    }
+    return {
+      summary,
+      rawOutput,
+      llmStreamCall: true,
+      provider: options.provider,
+      model: options.model,
+      maxTokens: config.maxTokens,
+      strategy: 'one-shot',
+      summaryCallCount: 1,
+      summaryInputTokens: budget.totalEstimatedInputTokens,
+      summaryOutputTokens: estimateSummaryOutput(summary),
+      summarizerContextWindow: budget.contextWindow,
+      summarizerSafeInputLimit: budget.safeInputLimit,
+      ...(assembler.usage === undefined ? {} : { usage: assembler.usage }),
+    }
   }
 }
 
@@ -337,6 +371,7 @@ async function summarizeHierarchically(
   signal: AbortSignal | undefined,
   target: Pick<LlmCallConfig, 'provider' | 'model'>,
   fullBudget: ContextBudget,
+  initialPrepared: PreparedLlmCall,
 ): Promise<SummaryResult> {
   if (input.messages.some(messageHasImage)) {
     // The fixed estimator prices image references conservatively, but provider
@@ -350,22 +385,27 @@ async function summarizeHierarchically(
   }
   const available = availableMessageTokens(fullBudget)
   if (available <= 0) throw inputTooLarge(fullBudget)
-  const chunkCapacity = Math.max(
-    1,
-    Math.min(
-      available,
-      Math.max(config.minChunkTokens, Math.floor(available * config.hierarchicalChunkRatio)),
-    ),
-  )
-  let level = partitionMessages(input.messages, chunkCapacity, Number.MAX_SAFE_INTEGER, true)
-  if (level.length < 2) throw inputTooLarge(fullBudget)
+  const plan = planHierarchicalCompaction(input.messages, {
+    availableMessageTokens: available,
+    hierarchicalChunkRatio: config.hierarchicalChunkRatio,
+    minChunkTokens: config.minChunkTokens,
+    maxHierarchyChunks: config.maxHierarchyChunks,
+    maxHierarchyDepth: config.maxHierarchyDepth,
+    maxHierarchyFanIn: config.maxHierarchyFanIn,
+    maxHierarchyCalls: config.maxHierarchyCalls,
+  })
+  const chunkCapacity = plan.chunkCapacity
+  let level = plan.sourceChunks.map(chunk => [...chunk.messages])
 
   let calls = 0
   const sourceChunkCount = level.length
   const summaries: Message[][] = []
   const streamCalls: LlmStreamCallRecord[] = []
-  for (const chunk of level) {
+  for (const [index, chunk] of level.entries()) {
     signal?.throwIfAborted()
+    if (calls >= config.maxHierarchyCalls) {
+      throw hierarchyCallLimit(calls + 1, config.maxHierarchyCalls)
+    }
     const result = await summarizeOneShot(
       ctx,
       config,
@@ -373,6 +413,7 @@ async function summarizeHierarchically(
       agent,
       signal,
       target,
+      index === 0 ? initialPrepared : undefined,
     )
     calls += result.summaryCallCount ?? 1
     if (result.llmStreamCall !== true) {
@@ -403,10 +444,14 @@ async function summarizeHierarchically(
         { depth, chunks: level.length },
       )
     }
-    const groups = partitionMessages(level.flat(), chunkCapacity, config.maxHierarchyFanIn, false)
+    const groups = planMessagePartitions(level.flat(), chunkCapacity, config.maxHierarchyFanIn)
+      .map(group => [...group.messages])
     const next: Message[][] = []
     for (const group of groups) {
       signal?.throwIfAborted()
+      if (calls >= config.maxHierarchyCalls) {
+        throw hierarchyCallLimit(calls + 1, config.maxHierarchyCalls)
+      }
       const result = await summarizeOneShot(
         ctx,
         config,
@@ -463,84 +508,6 @@ async function summarizeHierarchically(
   }
 }
 
-/** Partition messages at maximal budget-fitting balanced boundaries. */
-function partitionMessages(
-  messages: readonly Message[],
-  capacity: number,
-  maxCount: number,
-  requireToolBalance: boolean,
-): Message[][] {
-  if (capacity <= 0) throw new CompactionFailure(
-    'SUMMARIZER_INPUT_TOO_LARGE',
-    'summarizer envelope leaves no capacity for a message',
-    { capacity },
-  )
-  const chunks: Message[][] = []
-  let start = 0
-  while (start < messages.length) {
-    let tokens = 0
-    let balance = 0
-    let lastBalanced = -1
-    for (let index = start; index < messages.length; index += 1) {
-      const message = messages[index]
-      /* v8 ignore next -- arrays are created from the known message list. */
-      if (message === undefined) throw new Error('hierarchical partition lost a message')
-      const nextTokens = tokens + messageTokenCount(message)
-      const nextBalance = balance + toolBalanceDelta(message)
-      if (nextBalance < 0) throw new CompactionFailure(
-        'NO_SAFE_COMPACTION_BOUNDARY',
-        'hierarchical input contains an unmatched tool result',
-        { index },
-      )
-      if (nextTokens > capacity && lastBalanced < start) {
-        throw new CompactionFailure(
-          'SUMMARIZER_INPUT_TOO_LARGE',
-          'one indivisible message exceeds the safe summarizer input budget',
-          { messageTokens: nextTokens, capacity },
-        )
-      }
-      if (nextTokens > capacity) break
-      tokens = nextTokens
-      balance = nextBalance
-      if (!requireToolBalance || balance === 0) lastBalanced = index
-      if (index - start + 1 >= maxCount) break
-    }
-    if (lastBalanced < start) {
-      throw new CompactionFailure(
-        'NO_SAFE_COMPACTION_BOUNDARY',
-        'hierarchical compaction could not find a balanced chunk boundary',
-        { start },
-      )
-    }
-    const chunk = messages.slice(start, lastBalanced + 1)
-    if (sumMessageTokens(chunk) > capacity) {
-      throw new CompactionFailure(
-        'SUMMARIZER_INPUT_TOO_LARGE',
-        'a balanced chunk exceeds the safe summarizer input budget',
-        { chunkTokens: sumMessageTokens(chunk), capacity },
-      )
-    }
-    chunks.push(chunk)
-    start = lastBalanced + 1
-  }
-  return chunks
-}
-
-/** Estimate one message without rescanning a chunk more than the planner needs. */
-function messageTokenCount(message: Message): number {
-  return sumMessageTokens([message])
-}
-
-/** Track open tool calls so a source chunk cannot end between call and result. */
-function toolBalanceDelta(message: Message): number {
-  let delta = 0
-  for (const block of message.content) {
-    if (block.type === 'tool-call') delta += 1
-    if (block.type === 'tool-result') delta -= 1
-  }
-  return delta
-}
-
 /** Keep intermediate summaries as ordinary untrusted conversation text. */
 function intermediateSummaryMessage(summary: readonly ContentBlock[]): Message {
   return createUserMessage({
@@ -591,6 +558,16 @@ function hierarchyDidNotConverge(sourceTokens: number, resultTokens: number, dep
     { sourceTokens, resultTokens, depth },
   )
 }
+
+/** Refuse another local call before hierarchy provenance can grow unbounded. */
+function hierarchyCallLimit(requested: number, limit: number): CompactionFailure {
+  return new CompactionFailure(
+    'HIERARCHICAL_COMPACTION_LIMIT',
+    `hierarchical compaction summarizer call count ${requested} exceeds configured limit ${limit}`,
+    { requested, limit },
+  )
+}
+
 
 /**
  * Wrap raw summary blocks in the durable checkpoint framing.

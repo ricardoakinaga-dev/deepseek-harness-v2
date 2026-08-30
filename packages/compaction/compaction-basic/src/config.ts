@@ -29,6 +29,10 @@ const DEFAULT_HIERARCHICAL_CHUNK_RATIO = 0.75
 const DEFAULT_MAX_HIERARCHY_DEPTH = 8
 /** Default maximum merge fan-in. */
 const DEFAULT_MAX_HIERARCHY_FAN_IN = 8
+/** Default maximum source chunks retained by one hierarchy. */
+const DEFAULT_MAX_HIERARCHY_CHUNKS = 1024
+/** Default maximum local summarizer calls retained by one hierarchy. */
+const DEFAULT_MAX_HIERARCHY_CALLS = 4096
 /** Default minimum useful source chunk target. */
 const DEFAULT_MIN_CHUNK_TOKENS = 256
 
@@ -49,6 +53,8 @@ const POLICY_CONFIG_KEYS = [
   'hierarchicalChunkRatio',
   'maxHierarchyDepth',
   'maxHierarchyFanIn',
+  'maxHierarchyChunks',
+  'maxHierarchyCalls',
   'minChunkTokens',
   'emergencyPrune',
   'transitionPreflight',
@@ -119,6 +125,8 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     hierarchicalChunkRatio: config.hierarchicalChunkRatio ?? DEFAULT_HIERARCHICAL_CHUNK_RATIO,
     maxHierarchyDepth: config.maxHierarchyDepth ?? DEFAULT_MAX_HIERARCHY_DEPTH,
     maxHierarchyFanIn: config.maxHierarchyFanIn ?? DEFAULT_MAX_HIERARCHY_FAN_IN,
+    maxHierarchyChunks: config.maxHierarchyChunks ?? DEFAULT_MAX_HIERARCHY_CHUNKS,
+    maxHierarchyCalls: config.maxHierarchyCalls ?? DEFAULT_MAX_HIERARCHY_CALLS,
     minChunkTokens: config.minChunkTokens ?? DEFAULT_MIN_CHUNK_TOKENS,
     emergencyPrune: config.emergencyPrune ?? true,
     transitionPreflight: config.transitionPreflight ?? true,
@@ -159,6 +167,8 @@ export function resolveTargetPolicy(
     hierarchicalChunkRatio: override?.hierarchicalChunkRatio ?? config.hierarchicalChunkRatio,
     maxHierarchyDepth: override?.maxHierarchyDepth ?? config.maxHierarchyDepth,
     maxHierarchyFanIn: override?.maxHierarchyFanIn ?? config.maxHierarchyFanIn,
+    maxHierarchyChunks: override?.maxHierarchyChunks ?? config.maxHierarchyChunks,
+    maxHierarchyCalls: override?.maxHierarchyCalls ?? config.maxHierarchyCalls,
     minChunkTokens: override?.minChunkTokens ?? config.minChunkTokens,
     emergencyPrune: override?.emergencyPrune ?? config.emergencyPrune,
     transitionPreflight: override?.transitionPreflight ?? config.transitionPreflight,
@@ -211,6 +221,8 @@ export function resolveCompactSpec(
     hierarchicalChunkRatio: policy.hierarchicalChunkRatio,
     maxHierarchyDepth: policy.maxHierarchyDepth,
     maxHierarchyFanIn: policy.maxHierarchyFanIn,
+    maxHierarchyChunks: policy.maxHierarchyChunks,
+    maxHierarchyCalls: policy.maxHierarchyCalls,
     minChunkTokens: policy.minChunkTokens,
     emergencyPrune: policy.emergencyPrune,
     transitionPreflight: policy.transitionPreflight,
@@ -292,6 +304,8 @@ function validatePolicy(
   const hierarchicalChunkRatio = config.hierarchicalChunkRatio
   const maxHierarchyDepth = config.maxHierarchyDepth
   const maxHierarchyFanIn = config.maxHierarchyFanIn
+  const maxHierarchyChunks = config.maxHierarchyChunks
+  const maxHierarchyCalls = config.maxHierarchyCalls
   const minChunkTokens = config.minChunkTokens
   const emergencyPrune = config.emergencyPrune
   const transitionPreflight = config.transitionPreflight
@@ -331,6 +345,12 @@ function validatePolicy(
     if (maxHierarchyFanIn < 2) {
       throw new Error(`${name}.maxHierarchyFanIn (${maxHierarchyFanIn}) must be at least 2`)
     }
+  }
+  if (maxHierarchyChunks !== undefined) {
+    assertPositiveInteger(`${name}.maxHierarchyChunks`, maxHierarchyChunks)
+  }
+  if (maxHierarchyCalls !== undefined) {
+    assertPositiveInteger(`${name}.maxHierarchyCalls`, maxHierarchyCalls)
   }
   if (minChunkTokens !== undefined) {
     assertPositiveInteger(`${name}.minChunkTokens`, minChunkTokens)

@@ -381,6 +381,17 @@ describe('normalizeSessionLog', () => {
     expect(out).toContain('"decision":"block"') // the decision is the behavior — kept
   })
 
+  it('zeroes compaction telemetry durationMs while retaining the outcome fields', () => {
+    const ev = JSON.stringify({
+      type: 'compaction/end', seq: 2, time: 5,
+      data: { compactionId: 'c', turn: 1, telemetry: { mode: 'proactive', durationMs: 37, overflowRecovery: 'success' } },
+    })
+    const out = normalizeSessionLog(`${header({})}\n${ev}\n`, ctx)
+    expect(out).toContain('"durationMs":0')
+    expect(out).not.toContain('37')
+    expect(out).toContain('"overflowRecovery":"success"')
+  })
+
   it('preserves a packed chunk row\'s sequence, zeroes time, and zeroes volatile dt gaps', () => {
     const row = JSON.stringify({
       type: 'text-chunks', seq0: 7, time0: 999,

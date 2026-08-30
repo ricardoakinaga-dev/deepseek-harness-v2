@@ -330,6 +330,13 @@ export function normalizeSessionLog(
       const data = record.data as Record<string, unknown>
       if ('durationMs' in data) data.durationMs = 0
     }
+    if ((record.type === 'compaction/start' || record.type === 'compaction/end')
+      && record.data !== null && typeof record.data === 'object') {
+      const telemetry = (record.data as Record<string, unknown>).telemetry
+      if (telemetry !== null && typeof telemetry === 'object' && 'durationMs' in telemetry) {
+        (telemetry as Record<string, unknown>).durationMs = 0
+      }
+    }
     return scrubValue(record, ctx, cwdPathMode) as Record<string, unknown>
   })
   return records.map(r => JSON.stringify(r)).join('\n') + '\n'

@@ -14,7 +14,9 @@
 
 `PruneSessionOptions.maxTokens` 必须是正的安全整数。它用于压缩恢复，不能替代 token meter 对完整请求的测量。
 
-`measureContent(blocks)` 会统计 `text` 块中的 Unicode 码点。`pruneContent(blocks)` 会返回长度受限的替换；如果内容已在阈值内，则返回 `null`。非文本块保持原始相对位置；文本切片绝不会拆分 UTF-16 代理项对，但可能拆分由多个码点组成的字素簇。
+可选的 `signal` 会在处理下一个候选项或追加事件前检查取消；取消的扫描不会留下该扫描产生的替换。加载不变量配套插件后，它会验证每个剪枝标记都立即与确切的 `tool/result` 替换配对，并且替换引用原始事件和调用标识符。
+
+`measureContent(blocks)` 会统计 `tool-result` 块中嵌套文本的 Unicode 码点。`pruneContent(blocks)` 会返回长度受限的替换；如果内容已在阈值内，则返回 `null`。非文本块保持原始相对位置；文本切片绝不会拆分 UTF-16 代理项对，但可能拆分由多个码点组成的字素簇。
 
 每个发出的结果在文本码点上都精确包含已配置的头部预算、固定标记和尾部预算，不大于 `thresholdChars`，且严格小于触发输入。因此第二次扫描不会发出替换。
 

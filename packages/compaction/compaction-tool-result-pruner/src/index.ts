@@ -71,6 +71,7 @@ export class ToolResultPruner extends Service {
     let chars = 0
     for (const block of blocks) {
       if (block.type === 'text') chars += codePointLength(block.text)
+      if (block.type === 'tool-result') chars += this.measureContent(block.content)
     }
     return chars
   }
@@ -103,33 +104,49 @@ export class ToolResultPruner extends Service {
 
     const removedStart = headChars
     const removedEnd = totalChars - tailChars
-    const pruned: ContentBlock[] = []
     let consumed = 0
-    let markerInserted = false
+    let markerCount = 0
 
-    for (const block of blocks) {
-      if (block.type !== 'text') {
-        pruned.push(block)
-        continue
+    const transform = (source: readonly ContentBlock[]): { blocks: ContentBlock[]; changed: boolean } => {
+      const pruned: ContentBlock[] = []
+      let changed = false
+      for (const block of source) {
+        if (block.type === 'tool-result') {
+          const nested = transform(block.content)
+          if (nested.changed) {
+            pruned.push({ ...block, content: nested.blocks })
+            changed = true
+          } else {
+            pruned.push(block)
+          }
+          continue
+        }
+        if (block.type !== 'text') {
+          pruned.push(block)
+          continue
+        }
+
+        const points = Array.from(block.text)
+        const blockStart = consumed
+        const blockEnd = blockStart + points.length
+        const headEnd = Math.min(points.length, Math.max(0, removedStart - blockStart))
+        const tailStart = Math.min(points.length, Math.max(0, removedEnd - blockStart))
+        const intersectsRemoved = blockStart < removedEnd && blockEnd > removedStart
+        const marker = intersectsRemoved && markerCount === 0 ? PRUNE_MARKER : ''
+        if (marker.length > 0) markerCount += 1
+        const text = points.slice(0, headEnd).join('')
+          + marker
+          + points.slice(tailStart).join('')
+        if (text.length > 0) pruned.push({ ...block, text })
+        if (text !== block.text) changed = true
+        consumed = blockEnd
       }
-
-      const points = Array.from(block.text)
-      const blockStart = consumed
-      const blockEnd = blockStart + points.length
-      const headEnd = Math.min(points.length, Math.max(0, removedStart - blockStart))
-      const tailStart = Math.min(points.length, Math.max(0, removedEnd - blockStart))
-      const intersectsRemoved = blockStart < removedEnd && blockEnd > removedStart
-      const marker = intersectsRemoved && !markerInserted ? PRUNE_MARKER : ''
-      if (marker.length > 0) markerInserted = true
-      const text = points.slice(0, headEnd).join('')
-        + marker
-        + points.slice(tailStart).join('')
-      if (text.length > 0) pruned.push({ ...block, text })
-      consumed = blockEnd
+      return { blocks: pruned, changed }
     }
+    const pruned = transform(blocks).blocks
 
     /* v8 ignore next -- totalChars > threshold and valid budgets guarantee a removed text span. */
-    if (!markerInserted) throw new Error('tool-result prune: failed to locate the removed text span')
+    if (markerCount !== 1) throw new Error('tool-result prune: failed to locate the removed text span')
     const charsAfter = this.measureContent(pruned)
     /* v8 ignore next -- config validation fixes the emitted head + marker + tail budget. */
     if (charsAfter > thresholdChars || charsAfter >= totalChars) {
@@ -152,6 +169,7 @@ export class ToolResultPruner extends Service {
    * earlier in the pass remain durable.
    */
   pruneSession(session: Session, options: PruneSessionOptions = {}): PruneResult {
+    options.signal?.throwIfAborted()
     if (options.maxTokens !== undefined
       && (!Number.isSafeInteger(options.maxTokens) || options.maxTokens <= 0)) {
       throw new Error(`tool-result prune: maxTokens (${String(options.maxTokens)}) must be a positive integer`)
@@ -169,6 +187,7 @@ export class ToolResultPruner extends Service {
     const pruned: PrunedEntry[] = []
     let charsRemoved = 0
     for (const { seq, event } of candidates) {
+      options.signal?.throwIfAborted()
       const result = event.data.message.content[0]
       const content = this.pruneContentWithLimits(
         result.content,
@@ -189,6 +208,7 @@ export class ToolResultPruner extends Service {
       // Shadow-price protocol: the metering event and its replacement are
       // appended synchronously adjacent, so pure consumers subtract the
       // shadowed node's heuristic price without retaining per-node state.
+      options.signal?.throwIfAborted()
       session.append('compaction/prune', {
         shadowedRange: { start: seq, end: seq },
         shadowedSeqs: [seq],

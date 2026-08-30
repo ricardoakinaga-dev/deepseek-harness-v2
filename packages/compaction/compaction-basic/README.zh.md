@@ -46,6 +46,8 @@
 | `hierarchicalChunkRatio` | 否（默认 `0.75`） | 分配给每个源分块的安全摘要输入预算比例。 |
 | `maxHierarchyDepth` | 否（默认 `8`） | 报告未收敛前允许的最大层级数。 |
 | `maxHierarchyFanIn` | 否（默认 `8`） | 一次请求最多合并的中间摘要数。 |
+| `maxHierarchyChunks` | 否（默认 `1024`） | 单个有界层级摘要允许的最大源分块数。 |
+| `maxHierarchyCalls` | 否（默认 `4096`） | 单个层级摘要允许的最大本地摘要调用数。 |
 | `minChunkTokens` | 否（默认 `256`） | 用于避免病态微小调用的最小源分块目标。 |
 | `emergencyPrune` | 否（默认 `true`） | 在紧急或迁移压缩前允许无模型的工具结果剪枝。 |
 | `transitionPreflight` | 否（默认 `true`） | 在分派前根据确切目标接纳候选请求。 |

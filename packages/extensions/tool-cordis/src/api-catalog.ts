@@ -3978,7 +3978,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PruneSessionOptions',
-    declaration: 'export interface PruneSessionOptions {\n    maxTokens?: number;\n}',
+    declaration: 'export interface PruneSessionOptions {\n    maxTokens?: number;\n    signal?: AbortSignal;\n}',
   },
   {
     name: 'ReadFileLine',

@@ -5,6 +5,7 @@
  * @module @deepseek-ai/dsh-compaction/tool-pairing
  */
 
+import type { CallId } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 
 /** Incremental balance state for one session surface generation. */
@@ -19,21 +20,28 @@ interface BalanceCache {
   cutBalanced: readonly boolean[]
   /** Current surface position of each event seq, indexing {@link cutBalanced}. */
   indexBySeq: Map<number, number>
-  /** In-progress tool-call count after the processed surface tail. */
-  inProgressToolCalls: number
+  /** Exact call ids that have no matching result after the processed tail. */
+  openToolCalls: ReadonlySet<CallId>
 }
 
 const balanceCacheBySession = new WeakMap<Session, BalanceCache>()
 
-/** Return how one surface event changes the in-progress tool-call count. */
-function eventDelta(event: SessionEvent): number {
-  switch (event.type) {
-    case 'assistant/message':
-      return event.data.message.content.filter(block => block.type === 'tool-call').length
-    case 'tool/result':
-      return -1
-    default:
-      return 0
+/** Apply one event to exact tool-call identities, rejecting mismatched results. */
+function applyEventPairing(event: SessionEvent, openToolCalls: Set<CallId>): void {
+  if (event.type === 'assistant/message') {
+    for (const block of event.data.message.content) {
+      if (block.type !== 'tool-call') continue
+      if (openToolCalls.has(block.id)) {
+        throw new Error(`tool-pairing balance: duplicate tool-call id ${String(block.id)} (corrupt surface)`)
+      }
+      openToolCalls.add(block.id)
+    }
+    return
+  }
+  if (event.type !== 'tool/result') return
+  const callId = event.data.message.source.callId
+  if (!openToolCalls.delete(callId)) {
+    throw new Error(`tool-pairing balance: tool/result id ${String(callId)} has no matching tool-call (corrupt surface)`)
   }
 }
 
@@ -58,18 +66,15 @@ function extendCache(
   // append cannot leave a partially advanced state behind.
   const events = session.events
   const pendingCuts: boolean[] = []
-  let inProgressToolCalls = cache.inProgressToolCalls
+  const openToolCalls = new Set(cache.openToolCalls)
   for (const seq of tail) {
-    inProgressToolCalls += eventDelta(eventForSeq(events, seq))
-    if (inProgressToolCalls < 0) {
-      throw new Error(`tool-pairing balance: tool/result at surface seq ${seq} has no matching tool-call (corrupt surface)`)
-    }
-    pendingCuts.push(inProgressToolCalls === 0)
+    applyEventPairing(eventForSeq(events, seq), openToolCalls)
+    pendingCuts.push(openToolCalls.size === 0)
   }
 
   tail.forEach((seq, offset) => cache.indexBySeq.set(seq, processed + offset))
   cache.cutBalanced = cache.cutBalanced.concat(pendingCuts)
-  cache.inProgressToolCalls = inProgressToolCalls
+  cache.openToolCalls = openToolCalls
   return cache
 }
 
@@ -87,7 +92,7 @@ function balanceCache(session: Session): BalanceCache {
       generation,
       cutBalanced: [true],
       indexBySeq: new Map(),
-      inProgressToolCalls: 0,
+      openToolCalls: new Set(),
     }, seqs)
     balanceCacheBySession.set(session, rebuilt)
     return rebuilt

@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import BasicCompactionEngine, {
   createContextBudget,
+  planHierarchicalCompaction,
   summarizationRequestBudget,
 } from '@deepseek-ai/dsh-compaction-basic'
 import type { BasicCompactionConfig } from '@deepseek-ai/dsh-compaction-basic'
@@ -107,6 +108,17 @@ function promptInput(text: string): SummarizationInput {
     content: [{ type: 'text', text }],
     source: { kind: 'plugin', plugin: 'test' },
   })] }
+}
+
+/** Build deterministic text history at an approximate fixed-meter token scale. */
+function syntheticHistory(estimatedTokens: number): Message[] {
+  const tokensPerMessage = 1_000
+  const messageCount = Math.ceil(estimatedTokens / tokensPerMessage)
+  const text = 'synthetic context '.repeat(tokensPerMessage * 4 / 18)
+  return Array.from({ length: messageCount }, (_, index) => createUserMessage({
+    content: [{ type: 'text', text: `${text}#${index}` }],
+    source: { kind: 'plugin', plugin: 'scale-test' },
+  }))
 }
 
 /** Closed two-message turns followed by one open turn for durable compaction events. */
@@ -303,6 +315,8 @@ describe('compact configuration and defaults', () => {
       hierarchicalChunkRatio: 0.75,
       maxHierarchyDepth: 8,
       maxHierarchyFanIn: 8,
+      maxHierarchyChunks: 1024,
+      maxHierarchyCalls: 4096,
       minChunkTokens: 256,
       emergencyPrune: true,
       transitionPreflight: true,
@@ -428,6 +442,8 @@ describe('compact configuration and defaults', () => {
       [{ maxOverflowRetries: -1 }, /maxOverflowRetries/],
       [{ maxHierarchyDepth: Number.MAX_SAFE_INTEGER + 1 }, /positive safe integer/],
       [{ maxHierarchyFanIn: 1 }, /maxHierarchyFanIn .*at least 2/],
+      [{ maxHierarchyChunks: 0 }, /maxHierarchyChunks/],
+      [{ maxHierarchyCalls: Number.MAX_SAFE_INTEGER + 1 }, /maxHierarchyCalls/],
       [{ auto: 'yes' }, /auto must be a boolean/],
       [{ summarizationProvider: 1 }, /summarizationProvider must be a string/],
       [{ summarizationModel: 1 }, /summarizationModel must be a string/],
@@ -1133,6 +1149,7 @@ class ScriptedAdapter extends LlmAdapter {
     private readonly blocks: readonly ContentBlock[],
     private readonly finish: (StreamChunk & { type: 'finish' })['reason'] = { kind: 'stop' },
     private readonly contextWindow = 128_000,
+    private readonly rejectOversized = false,
   ) {
     super()
   }
@@ -1142,6 +1159,27 @@ class ScriptedAdapter extends LlmAdapter {
   }
 
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    if (this.rejectOversized) {
+      const instruction = options.messages.at(-1)
+      if (instruction === undefined) throw new Error('summarizer request has no instruction')
+      const budget = summarizationRequestBudget({
+        target: { provider: options.provider, model: options.model },
+        contextWindow: this.contextWindow,
+        ...options.system === undefined ? {} : { system: options.system },
+        ...options.tools === undefined ? {} : { tools: options.tools },
+        messages: options.messages.slice(0, -1),
+        instruction,
+        reservedOutputTokens: options.maxTokens ?? 0,
+        providerOverheadTokens: 0,
+        safetyMarginTokens: 0,
+      })
+      if (!budget.fits) {
+        throw new LlmError(
+          `fake provider rejected ${budget.totalEstimatedInputTokens} tokens over ${budget.safeInputLimit}`,
+          CONTEXT_WINDOW_EXCEEDED_CODE,
+        )
+      }
+    }
     this.lastOptions = options
     this.optionsHistory.push(options)
     this.streamCalls += 1
@@ -1157,6 +1195,65 @@ class ScriptedAdapter extends LlmAdapter {
     }
     if (this.usage !== undefined) yield { type: 'usage', usage: this.usage }
     yield { type: 'finish', reason: this.finish }
+  }
+}
+
+/** Adapter whose model capacity changes between generations; prepared calls must bind one. */
+class GenerationSwitchAdapter extends LlmAdapter {
+  readonly preparedContexts: number[] = []
+  readonly resolvedContexts: number[] = []
+  readonly dispatchedContexts: number[] = []
+  private prepareIndex = 0
+  private resolveIndex = 0
+
+  constructor(private readonly contexts: readonly number[]) {
+    super()
+  }
+
+  override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    const contextWindow = this.contexts[this.resolveIndex++] ?? this.contexts.at(-1) ?? 1
+    this.resolvedContexts.push(contextWindow)
+    return Promise.resolve(contextModelInfo(provider, model, contextWindow))
+  }
+
+  override async prepareCall(provider: string, model: string): Promise<{
+    model: LlmResolvedModelInfo
+    stream: (options: GenerateOptions) => AsyncIterable<StreamChunk>
+  }> {
+    const contextWindow = this.contexts[this.prepareIndex++] ?? this.contexts.at(-1) ?? 1
+    this.preparedContexts.push(contextWindow)
+    return {
+      model: contextModelInfo(provider, model, contextWindow),
+      stream: options => this.streamFor(options, contextWindow),
+    }
+  }
+
+  override async * stream(): AsyncIterable<StreamChunk> {
+    throw new Error('unbound generation stream should not be used')
+  }
+
+  private async * streamFor(options: GenerateOptions, contextWindow: number): AsyncIterable<StreamChunk> {
+    this.dispatchedContexts.push(contextWindow)
+    const instruction = options.messages.at(-1)
+    if (instruction === undefined) throw new Error('summarizer request has no instruction')
+    const budget = summarizationRequestBudget({
+      target: { provider: options.provider, model: options.model },
+      contextWindow,
+      messages: options.messages.slice(0, -1),
+      instruction,
+      reservedOutputTokens: options.maxTokens ?? 0,
+      providerOverheadTokens: 0,
+      safetyMarginTokens: 0,
+    })
+    if (!budget.fits) {
+      throw new LlmError(
+        `fake generation rejected ${budget.totalEstimatedInputTokens} tokens over ${budget.safeInputLimit}`,
+        CONTEXT_WINDOW_EXCEEDED_CODE,
+      )
+    }
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: 'bound summary' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
 
@@ -1176,11 +1273,12 @@ async function summarizerHarness(
   model = MODEL,
   config: BasicCompactionConfig = { auto: false },
   contextWindow = 128_000,
+  rejectOversized = false,
 ): Promise<{ ctx: Context; adapter: ScriptedAdapter; compact: ExposedCompactionEngine }> {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   void new TokenMeter(ctx)
-  const adapter = new ScriptedAdapter(blocks, finish, contextWindow)
+  const adapter = new ScriptedAdapter(blocks, finish, contextWindow, rejectOversized)
   ctx.llm.registerAdapter([model], adapter)
   const compact = new ExposedCompactionEngine(ctx, config)
   return { ctx, adapter, compact }
@@ -1311,6 +1409,32 @@ describe('default one-shot summarizer', () => {
     expect(adapter.streamCalls).toBe(0)
   })
 
+  it('binds summarizer capacity to the generation that actually dispatches', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    void new TokenMeter(ctx)
+    const adapter = new GenerationSwitchAdapter([128_000, 100])
+    ctx.llm.registerAdapter([MODEL], adapter)
+    const compact = new ExposedCompactionEngine(ctx, {
+      auto: false,
+      maxTokens: 1,
+      safetyMarginTokens: 0,
+      hierarchicalCompaction: false,
+    })
+
+    await expect(compact.runSummarize(
+      promptInput('history '.repeat(800)),
+      agent(conversation(1), MODEL),
+    )).resolves.toMatchObject({
+      provider: MODEL,
+      model: MODEL,
+      llmStreamCall: true,
+    })
+    expect(adapter.preparedContexts).toEqual([128_000])
+    expect(adapter.resolvedContexts).toEqual([])
+    expect(adapter.dispatchedContexts).toEqual([128_000])
+  })
+
   it('reduces an oversized text transcript hierarchically with every auxiliary call inside budget', async () => {
     const contextWindow = 1_200
     const maxTokens = 100
@@ -1358,6 +1482,111 @@ describe('default one-shot summarizer', () => {
       })
       expect(budget.fits).toBe(true)
     }
+  })
+
+  it('plans hierarchy boundaries before dispatch and preserves the complete source list', () => {
+    const messages = Array.from({ length: 5 }, (_, index) => createUserMessage({
+      content: [{ type: 'text', text: `source-${index} `.repeat(100) }],
+      source: { kind: 'plugin', plugin: 'test' },
+    }))
+    const plan = planHierarchicalCompaction(messages, {
+      availableMessageTokens: 500,
+      hierarchicalChunkRatio: 0.75,
+      minChunkTokens: 32,
+      maxHierarchyChunks: 10,
+      maxHierarchyDepth: 8,
+      maxHierarchyFanIn: 8,
+      maxHierarchyCalls: 64,
+    })
+
+    expect(plan.strategy).toBe('hierarchical')
+    expect(plan.sourceChunks.length).toBeGreaterThan(1)
+    expect(plan.sourceChunks.flatMap(chunk => chunk.messages)).toEqual(messages)
+    expect(plan.sourceChunks[0]?.start).toBe(0)
+    expect(plan.sourceChunks.at(-1)?.end).toBe(messages.length - 1)
+    expect(plan.sourceChunks.every(chunk => chunk.estimatedTokens <= plan.chunkCapacity)).toBe(true)
+  })
+
+  it('stops hierarchy execution at the configured call limit before another stream', async () => {
+    const { adapter, compact } = await summarizerHarness(
+      [{ type: 'text', text: 'small summary' }],
+      undefined,
+      MODEL,
+      {
+        auto: false,
+        maxTokens: 100,
+        safetyMarginTokens: 0,
+        minChunkTokens: 32,
+        hierarchicalChunkRatio: 0.75,
+        maxHierarchyCalls: 1,
+      },
+      1_200,
+      true,
+    )
+    const messages = Array.from({ length: 5 }, (_, index) => createUserMessage({
+      content: [{ type: 'text', text: `history-${index} `.repeat(100) }],
+      source: { kind: 'plugin', plugin: 'test' },
+    }))
+
+    await expect(compact.runSummarize({ messages }, agent(conversation(1), MODEL)))
+      .rejects.toMatchObject({ name: 'CompactionFailure', code: 'HIERARCHICAL_COMPACTION_LIMIT' })
+    expect(adapter.streamCalls).toBe(1)
+  })
+
+  it('keeps a 70k-token envelope in one checked summarizer call', async () => {
+    const { adapter, compact } = await summarizerHarness(
+      [{ type: 'text', text: 'scale summary' }],
+      undefined,
+      MODEL,
+      {
+        auto: false,
+        maxTokens: 1_024,
+        safetyMarginTokens: 0,
+        hierarchicalCompaction: true,
+      },
+      128_000,
+      true,
+    )
+    const input: SummarizationInput = { messages: [createUserMessage({
+      content: [{ type: 'text', text: '70k '.repeat(56_000) }],
+      source: { kind: 'plugin', plugin: 'scale-test' },
+    })] }
+
+    await expect(compact.runSummarize(input, agent(conversation(1), MODEL)))
+      .resolves.toMatchObject({ strategy: 'one-shot', summaryCallCount: 1 })
+    expect(adapter.streamCalls).toBe(1)
+    expect(adapter.optionsHistory).toHaveLength(1)
+  })
+
+  it.each([
+    { label: '350k-to-128k', tokens: 350_000 },
+    { label: '1m-synthetic', tokens: 1_000_000 },
+  ])('reduces $label without opening an oversized auxiliary request', async ({ tokens }) => {
+    const { adapter, compact } = await summarizerHarness(
+      [{ type: 'text', text: 'scale summary' }],
+      undefined,
+      MODEL,
+      {
+        auto: false,
+        maxTokens: 1_024,
+        safetyMarginTokens: 0,
+        minChunkTokens: 256,
+        hierarchicalChunkRatio: 0.75,
+        maxHierarchyChunks: 1_024,
+        maxHierarchyCalls: 4_096,
+      },
+      128_000,
+      true,
+    )
+    const input: SummarizationInput = { messages: syntheticHistory(tokens) }
+
+    const output = await compact.runSummarize(input, agent(conversation(1), MODEL))
+
+    expect(output.strategy).toBe('hierarchical')
+    expect(output.hierarchyChunkCount).toBeGreaterThan(1)
+    expect(output.summaryCallCount).toBe(adapter.streamCalls)
+    expect(adapter.optionsHistory).toHaveLength(adapter.streamCalls)
+    expect(adapter.streamCalls).toBeLessThan(4_096)
   })
 
   it('rejects image-bearing input when hierarchy would need to split it', async () => {
@@ -1824,7 +2053,7 @@ describe('automatic listener and loader composition', () => {
   })
 
   it('continues overflow recovery with summarization on the pruned surface', async () => {
-    const ctx = createContext(10_000)
+    const ctx = createContext(4_000)
     void new ToolResultPruner(ctx, {
       thresholdChars: 100,
       headChars: 20,
@@ -1843,7 +2072,7 @@ describe('automatic listener and loader composition', () => {
   })
 
   it('retries from a durable prune when later overflow summarization throws', async () => {
-    const ctx = createContext(10_000)
+    const ctx = createContext(1_000)
     const warnings: string[] = []
     ctx.logger.warn = ((message: string) => void warnings.push(message)) as typeof ctx.logger.warn
     void new ToolResultPruner(ctx, {
@@ -1867,7 +2096,7 @@ describe('automatic listener and loader composition', () => {
   })
 
   it('lets cancellation win when summary throws after a durable prune', async () => {
-    const ctx = createContext(10_000)
+    const ctx = createContext(1_000)
     const controller = new AbortController()
     void new ToolResultPruner(ctx, {
       thresholdChars: 100,

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-08-30-oversized-compaction-recovery.md
-2026-08-30-oversized-compaction-recovery.md: 654cb61a444cd9b55b757426859735628ce964ed
-2026-08-30-oversized-compaction-recovery.zh.md: 412f24cd53bd824b744971aab9a4433c37fc1d7c
+2026-08-30-oversized-compaction-recovery.md: 5d63f688fc79a477d7526e2fb5d862551343e1ae
+2026-08-30-oversized-compaction-recovery.zh.md: 9a8880bfeff05c3de5219aecad5c5bca349bd6ec

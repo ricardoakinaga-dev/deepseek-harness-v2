@@ -331,9 +331,13 @@ function isCompletedCompactionSummary(
   index: number,
   summary: SessionEvent<'compaction/summary'>,
 ): boolean {
+  const starting = events[index - 1]
   const replacement = events[index + 1]
   const ending = events[index + 2]
-  if (replacement === undefined
+  if (starting === undefined
+    || starting.type !== 'compaction/start'
+    || starting.data.compactionId !== summary.data.compactionId
+    || replacement === undefined
     || replacement.type !== 'user/message'
     || !isReplacementSurfaceEvent(replacement)
     || !isCompactCheckpointSource(replacement.data.source)

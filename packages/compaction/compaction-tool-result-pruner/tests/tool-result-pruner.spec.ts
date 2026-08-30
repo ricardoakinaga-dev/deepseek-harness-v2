@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { CallId , createMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { CallId, createMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import SessionStore, {
   Session,
@@ -8,6 +8,7 @@ import SessionStore, {
 } from '@deepseek-ai/dsh-session'
 import type { SurfaceEvent } from '@deepseek-ai/dsh-session'
 import * as SessionInvariant from '@deepseek-ai/dsh-session/invariant'
+import * as PrunerInvariant from '@deepseek-ai/dsh-compaction-tool-result-pruner/invariant'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import ToolResultPruner, {
@@ -146,6 +147,22 @@ describe('ToolResultPruner content transform', () => {
     expect(prune.measureContent(result!)).toBeLessThanOrEqual(50)
   })
 
+  it('measures and prunes text nested inside rich tool-result blocks', () => {
+    const prune = service()
+    const result = prune.pruneContent([{
+      type: 'tool-result',
+      toolCallId: CallId('inner'),
+      content: [{ type: 'text', text: 'nested '.repeat(30) }],
+    }])
+
+    expect(result).toHaveLength(1)
+    const nested = result![0]
+    expect(nested?.type).toBe('tool-result')
+    if (nested?.type !== 'tool-result') throw new Error('nested result was removed')
+    expect(prune.measureContent(nested.content)).toBeLessThanOrEqual(50)
+    expect(nested.content.some(block => block.type === 'text' && block.text.includes(PRUNE_MARKER))).toBe(true)
+  })
+
   it('supports zero-sized head and tail while still shrinking', () => {
     const prune = service({
       thresholdChars: codePointLength(PRUNE_MARKER),
@@ -243,6 +260,18 @@ describe('ToolResultPruner session transaction', () => {
     expect(second).toEqual({ pruned: [], charsRemoved: 0 })
   })
 
+  it('honors cancellation before publishing any replacement', () => {
+    const session = Session.create(SessionId('cancelled'))
+    appendToolStep(session, 1, 'cancelled', [{ type: 'text', text: 'x'.repeat(100) }])
+    session.append('turn/start', { turn: 2 })
+    const before = session.events
+    const controller = new AbortController()
+    controller.abort()
+
+    expect(() => service().pruneSession(session, { signal: controller.signal })).toThrow()
+    expect(session.events).toEqual(before)
+  })
+
   it('replays to the identical pruned model messages', () => {
     const session = Session.create(SessionId('replay'))
     appendToolStep(session, 1, 'a', [{ type: 'text', text: 'A'.repeat(100) }])
@@ -262,12 +291,41 @@ describe('ToolResultPruner session transaction', () => {
     await ctx.plugin(SessionInvariant)
     await ctx.plugin(TokenMeter)
     const prune = new ToolResultPruner(ctx, SMALL)
+    const outside = ctx.sessions.create(SessionId('invariants-outside'))
+    appendToolStep(outside, 1, 'outside', [{ type: 'text', text: 'A'.repeat(100) }])
+    expect(() => prune.pruneSession(outside)).toThrow(/outside any open turn/)
     const session = ctx.sessions.create(SessionId('invariants'))
     appendToolStep(session, 1, 'a', [{ type: 'text', text: 'A'.repeat(100) }])
-    expect(() => prune.pruneSession(session)).toThrow(/outside any open turn/)
     session.append('turn/start', {
       turn: 2,
     })
     expect(() => prune.pruneSession(session)).not.toThrow()
+  })
+
+  it('rejects an interrupted marker instead of allowing a partial prune protocol', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(InvariantRegistry)
+    await ctx.plugin(SessionInvariant)
+    await ctx.plugin(PrunerInvariant)
+    await ctx.plugin(TokenMeter)
+    const valid = ctx.sessions.create(SessionId('valid-prune'))
+    appendToolStep(valid, 1, 'valid', [{ type: 'text', text: 'x'.repeat(100) }])
+    valid.append('turn/start', { turn: 2 })
+    expect(() => new ToolResultPruner(ctx, SMALL).pruneSession(valid)).not.toThrow()
+
+    const session = ctx.sessions.create(SessionId('partial-prune'))
+    const originalSeq = appendToolStep(session, 1, 'partial', [{ type: 'text', text: 'x'.repeat(100) }])
+    session.append('turn/start', { turn: 2 })
+    session.append('compaction/prune', {
+      shadowedRange: { start: originalSeq, end: originalSeq },
+      shadowedSeqs: [originalSeq],
+      shadowedTokenCount: 1,
+    })
+
+    expect(() => session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'interposed' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })).toThrow(/must be followed immediately/)
   })
 })

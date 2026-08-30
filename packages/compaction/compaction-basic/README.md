@@ -46,6 +46,8 @@ Every setting is optional. Top-level policy fields are defaults for every routed
 | `hierarchicalChunkRatio` | no (default `0.75`) | Fraction of the safe summarizer input budget assigned to each source chunk. |
 | `maxHierarchyDepth` | no (default `8`) | Maximum hierarchy levels before reporting non-convergence. |
 | `maxHierarchyFanIn` | no (default `8`) | Maximum intermediate summaries merged by one request. |
+| `maxHierarchyChunks` | no (default `1024`) | Maximum source chunks admitted to one bounded hierarchy. |
+| `maxHierarchyCalls` | no (default `4096`) | Maximum local summarizer calls admitted to one hierarchy. |
 | `minChunkTokens` | no (default `256`) | Minimum source chunk target used to avoid pathological tiny calls. |
 | `emergencyPrune` | no (default `true`) | Allow model-free tool-result pruning before an emergency or transition compaction. |
 | `transitionPreflight` | no (default `true`) | Admit candidate requests against the exact target before dispatch. |

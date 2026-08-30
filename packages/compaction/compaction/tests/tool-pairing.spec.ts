@@ -118,6 +118,32 @@ describe('tool-pairing boundaries', () => {
     expect(after(session, 'tool/result', 1)).toBe(true)
   })
 
+  it('rejects a result whose call id differs from every open call', () => {
+    const session = Session.create(SessionId('mismatched-call-id'))
+    const openCall = CallId('open-call')
+    session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'tool-call', id: openCall, name: 'one', arguments: '{}' }],
+        source: { kind: 'model', ...{ provider: 'mock', model: 'mock' } },
+      }),
+    }, SURFACE)
+    session.append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({
+        callId: CallId('different-call'),
+        content: [],
+        isError: false,
+      }),
+    }, SURFACE)
+
+    expect(() => toolPairingBalancedAfter(session, session.surface.nodes[0]!))
+      .toThrow(/different-call has no matching tool-call/)
+  })
+
   it('keeps neutral nodes inside an open pair unbalanced and free nodes balanced', () => {
     const midStep = Session.create(SessionId('neutral-mid-step'))
     midStep.append('assistant/message', {
