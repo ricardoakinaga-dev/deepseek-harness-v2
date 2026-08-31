@@ -42,12 +42,12 @@ Custom origin inventory 覆盖 security 和 CLI policy、runtime audit controls�
 
 ## POLICY INPUTS
 
-Current patch ledger 明确将 compaction/session recovery 以及 fail-closed security/CLI policy 标记为 active custom decisions。Custom invariant manifest 有 9 个 active entries，migration manifest 标识 durable session schema paths，protected-path policy 覆盖 critical agent-loop、session、compaction、workflow、sandbox、credential、CLI、package、lock 和 control-plane paths。
+Refined patch ledger 有 8 个 active entries，覆盖 compaction/session recovery、fail-closed security/CLI policy、durable session 和 replay data、workflow 和 jobs、readiness evidence、credentials 和 OAuth、persistent bash 以及 updater control plane。Custom invariant manifest 有 9 个 active entries，migration manifest 标识 durable session schema paths，protected-path policy 覆盖 critical agent-loop、session、compaction、workflow、sandbox、credential、CLI、package、lock 和 control-plane paths。
 
-这些 documents 的 hashes 位于 audit artifact 中。U2.3 会在 initialization 前 refine ledger；任何 policy digest 变化都要求 initialization 使用 refinement 后的 source tuple 和 fresh analysis。
+这些 documents 的 hashes 位于 audit artifact 中。Ledger refinement 记录在 `86a73d4d8e`，SHA-256 为 `6d2235a0e428e91cb7cee497235de385e1edaadb57ad8c2d69c4425fb01c18ce`；initialization 和 fresh analysis 必须使用该 policy change 之后的 clean source tuple。
 
 ## ACCEPTANCE FENCE
 
 Base disposition 允许从 clean isolated branch 执行 explicit initialization command。它不允许导入 1,313 个 upstream commits、自动解决 protected paths、创建 verified candidate 或改变 `master`。
 
-下一项 required record 是 custom-origin 和 patch-ledger refinement。该 record 完成且 source 保持 clean 之前，base initialization 仍然 blocked。
+Custom-origin reconstruction 和 patch-ledger refinement 已完成。重新读取 post-refinement source、确认其 clean，并将其传给 explicit initialization command 之前，base initialization 仍然 blocked。

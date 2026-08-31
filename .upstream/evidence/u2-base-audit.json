@@ -288,6 +288,15 @@
     "migrations": "c128e4ddc90982afd69d3eb7d796a3711dd9a6ecee210b91bc7108ed1753becb",
     "protectedPaths": "93d7d073f7ec9b7ceccba9c62cfb5a1eb2178b337f52138dde2d7f59f90c09d5"
   },
+  "ledgerRefinement": {
+    "status": "COMPLETE",
+    "commit": "86a73d4d8efdc0a9172be59ddd2794ce2d7b5c9c",
+    "entries": 8,
+    "previousEntries": 2,
+    "digest": "6d2235a0e428e91cb7cee497235de385e1edaadb57ad8c2d69c4425fb01c18ce",
+    "coveredAreas": ["COMPACTION", "SECURITY", "SESSION", "WORKFLOW", "RELEASE", "credentials", "persistent bash", "upstream control plane"],
+    "initializationSource": "the clean source must be re-read after this policy change and before initialization"
+  },
   "decision": {
     "reasons": [
       "The proposed base is the exact live common ancestor of the clean custom source and fetched upstream target.",

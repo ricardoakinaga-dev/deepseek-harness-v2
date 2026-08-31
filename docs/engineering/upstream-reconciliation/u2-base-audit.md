@@ -42,12 +42,12 @@ The first custom commits `6454e327…` and `bd45b8dc…` are parallel direct chi
 
 ## POLICY INPUTS
 
-The current patch ledger explicitly marks compaction/session recovery and fail-closed security/CLI policy as active custom decisions. The custom invariant manifest has nine active entries, the migration manifest identifies the durable session schema paths, and the protected-path policy covers critical agent-loop, session, compaction, workflow, sandbox, credential, CLI, package, lock, and control-plane paths.
+The refined patch ledger contains eight active entries covering compaction/session recovery, fail-closed security/CLI policy, durable session and replay data, workflow and jobs, readiness evidence, credentials and OAuth, persistent bash, and the updater control plane. The custom invariant manifest has nine active entries, the migration manifest identifies the durable session schema paths, and the protected-path policy covers critical agent-loop, session, compaction, workflow, sandbox, credential, CLI, package, lock, and control-plane paths.
 
-These documents are hashed in the audit artifact. U2.3 refines the ledger before initialization; any resulting policy digest change requires the post-refinement source tuple to be used for initialization and fresh analysis.
+These documents are hashed in the audit artifact. The ledger refinement is recorded at `86a73d4d8e` with SHA-256 `6d2235a0e428e91cb7cee497235de385e1edaadb57ad8c2d69c4425fb01c18ce`; initialization and fresh analysis must use the clean source tuple after that policy change.
 
 ## ACCEPTANCE FENCE
 
 The base disposition permits the explicit initialization command from the clean isolated branch. It does not permit importing the 1,313 upstream commits, resolving protected paths automatically, creating a verified candidate, or changing `master`.
 
-The next required record is custom-origin and patch-ledger refinement. Base initialization remains blocked until that record is complete and the source is clean.
+Custom-origin reconstruction and patch-ledger refinement are complete. Base initialization remains blocked only until the post-refinement source is re-read, confirmed clean, and passed to the explicit initialization command.
