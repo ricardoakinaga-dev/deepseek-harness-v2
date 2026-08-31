@@ -523,6 +523,13 @@ export function parseMergeSimulationConflictPaths(output: string): string[] {
     )?.[1]
     if (structuralPaths !== undefined && structuralPaths !== '') {
       paths.push(...structuralPaths.split(' and ').filter(Boolean))
+      continue
+    }
+    const invalidRecordPath = line.match(
+      /^merge-translation-pairing: (?:ancestor|current|other) (.+) is not a valid two-hash pairing record$/u,
+    )?.[1]
+    if (invalidRecordPath !== undefined && invalidRecordPath !== '') {
+      paths.push(invalidRecordPath)
     }
   }
   return [...new Set(paths)].sort()
