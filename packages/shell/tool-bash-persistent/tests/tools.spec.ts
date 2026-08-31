@@ -375,7 +375,11 @@ describe('tool-bash-persistent', () => {
     expect(text(await call(ctx, owner, 'large'))).toContain('<response clipped>')
 
     session.mode = 'nonzero'
-    expect(text(await call(ctx, owner, 'false'))).toBe('[exit code: 7]')
+    const nonzero = await call(ctx, owner, 'false')
+    expect(text(nonzero)).toBe('[exit code: 7]')
+    expect(nonzero.execution?.executionStatus).toBe('failed')
+    expect(nonzero.execution?.exitCode).toBe(7)
+    expect(nonzero.execution?.semanticStatus).toBe('failure')
 
     session.mode = 'exit'
     const exited = text(await call(ctx, owner, 'exit'))
@@ -496,6 +500,8 @@ describe('tool-bash-persistent', () => {
     expect(text(result)).toContain('partial output')
     expect(text(result)).toContain('next bash call starts from the workspace')
     expect(stub.sessions[0]?.closed).toContain('persistent bash command timed out')
+    expect(result.execution?.executionStatus).toBe('timed-out')
+    expect(result.execution?.failureCategory).toBe('TIMEOUT')
   })
 
   it.each(['wait-for-abort', 'end-on-abort'] as const)(

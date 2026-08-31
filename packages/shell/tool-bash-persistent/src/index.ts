@@ -10,6 +10,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { TerminalReadResult, TerminalSessionId } from '@deepseek-ai/dsh-terminal'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { executionResultValueSchema, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
+import type { ExecutionFacts, ExecutionResult, ExecutionStart } from '@deepseek-ai/dsh-execution-result'
 
 // TODO: Replace the file-search advice; arbitrary command output need not come from a searchable file.
 const TRUNCATED_MESSAGE = '<response clipped><NOTE>To save on context only part of this file has been shown to you. You should retry this tool after you have searched inside the file with `grep -n` in order to find the line numbers of what you are looking for.</NOTE>'
@@ -44,6 +46,11 @@ interface CapturedOutput {
   text: string
   incomplete: boolean
   exitCode?: number
+}
+
+interface PersistentBashValue {
+  text: string
+  execution: ExecutionResult
 }
 
 interface PersistentShells {
@@ -173,6 +180,36 @@ function appendStatusMarker(content: string, marker: string | undefined): string
   return content.length === 0 ? marker : `${content}\n${marker}`
 }
 
+/** Materialize the persistent command's text and structured terminal facts together. */
+function persistentResult(
+  start: ExecutionStart,
+  text: string,
+  facts: ExecutionFacts,
+  truncated = false,
+): PersistentBashValue {
+  return {
+    text,
+    execution: finishExecution(start, {
+      ...facts,
+      stdout: { text, truncated },
+      stderr: '',
+    }),
+  }
+}
+
+/** Attach terminal facts to a thrown provider error before the registry normalizes it. */
+function errorWithExecution(error: unknown, execution: ExecutionResult): Error {
+  const target = error instanceof Error ? error : new Error(String(error), { cause: error })
+  try {
+    Object.defineProperty(target, 'execution', { configurable: true, value: execution })
+    return target
+  } catch {
+    // A frozen provider error cannot carry the diagnostic; preserve the failure
+    // and use a wrapper whose execution property is writable by construction.
+    return Object.assign(new Error(target.message, { cause: target }), { execution })
+  }
+}
+
 function renderShellExitStatus(
   content: string,
   exitCode: number | null,
@@ -203,10 +240,11 @@ async function respondToSessionExit(
   fallback: string,
   fallbackTruncated: boolean,
   config: ResolvedConfig,
-): Promise<string> {
+  executionStart: ExecutionStart,
+): Promise<PersistentBashValue> {
   const snapshot = retainedScrollback(ctx, owner, id)
   await shells.reset(owner, 'persistent bash shell exited')
-  return [
+  const text = [
     renderShellExitStatus(
       renderCaptured(partialOutput(snapshot, marker, fallback, fallbackTruncated), config.maxOutputChars),
       status.exitCode,
@@ -214,6 +252,14 @@ async function respondToSessionExit(
     ),
     SHELL_RESET_MESSAGE,
   ].filter(part => part.length > 0).join('\n')
+  const facts: ExecutionFacts = status.signal !== null
+    ? { signal: status.signal }
+    : status.exitCode !== null
+      ? status.exitCode === 0
+        ? { exitCode: 0, semanticStatus: 'partial', failureCategory: 'RUNTIME_FAILURE' }
+        : { exitCode: status.exitCode }
+      : { semanticStatus: 'failure', failureCategory: 'RUNTIME_FAILURE' }
+  return persistentResult(executionStart, text, facts, snapshot.truncated || fallbackTruncated)
 }
 
 function persistentShells(ctx: Context, config: ResolvedConfig): PersistentShells {
@@ -297,83 +343,104 @@ async function executeCommand(
   command: string,
   config: ResolvedConfig,
   upstream: AbortSignal,
-): Promise<string> {
+  executionStart: ExecutionStart,
+): Promise<PersistentBashValue> {
   using commandDeadline = deadline(upstream, config.timeoutMs, TIMEOUT_CODE)
-  const id = await shells.get(owner, commandDeadline.signal)
-  const marker = markers()
-  const wrapped = wrapCommand(command, marker)
-  let first = true
-  let fallback = ''
-  let fallbackTruncated = false
+  try {
+    const id = await shells.get(owner, commandDeadline.signal)
+    const marker = markers()
+    const wrapped = wrapCommand(command, marker)
+    let first = true
+    let fallback = ''
+    let fallbackTruncated = false
 
-  while (true) {
+    while (true) {
     // The shell may flip to exited between iterations (a fast `exit` can
     // settle the previous send while its exit event is still in flight);
     // re-observing status before the next send closes that gap.
-    const status = ctx.terminals.list(owner).find(session => session.sessionId === id)?.status
-    if (status?.kind === 'exited') {
-      return await respondToSessionExit(
-        ctx, shells, owner, id, status, marker, fallback, fallbackTruncated, config,
-      )
-    }
-    let operation
-    let result
-    try {
-      operation = ctx.terminals.startSend(owner, id, {
-        text: first ? wrapped : '',
-        submit: first,
-        signal: commandDeadline.signal,
-      })
-      first = false
-      result = await operation.done
-    } catch (error: unknown) {
-      await shells.reset(owner, 'persistent bash send failed')
-      throw error
-    }
-    const incremental = operation.readOutput()
-    fallback = incremental.delta.length > 0 ? fallback + incremental.delta : result.viewport
-    fallbackTruncated ||= incremental.truncated || result.truncated
-    const latest = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
-    const timedOut = timeoutOf(commandDeadline.signal, TIMEOUT_CODE)
-    if (timedOut !== undefined) {
-      const snapshot = retainedScrollback(ctx, owner, id, latest)
-      const partial = renderCaptured(
-        partialOutput(snapshot, marker, fallback, fallbackTruncated),
-        config.maxOutputChars,
-      )
-      await shells.reset(owner, 'persistent bash command timed out')
-      return [
+      const status = ctx.terminals.list(owner).find(session => session.sessionId === id)?.status
+      if (status?.kind === 'exited') {
+        return await respondToSessionExit(
+          ctx, shells, owner, id, status, marker, fallback, fallbackTruncated, config, executionStart,
+        )
+      }
+      let operation
+      let result
+      try {
+        operation = ctx.terminals.startSend(owner, id, {
+          text: first ? wrapped : '',
+          submit: first,
+          signal: commandDeadline.signal,
+        })
+        first = false
+        result = await operation.done
+      } catch (error: unknown) {
+        await shells.reset(owner, 'persistent bash send failed')
+        throw error
+      }
+      const incremental = operation.readOutput()
+      fallback = incremental.delta.length > 0 ? fallback + incremental.delta : result.viewport
+      fallbackTruncated ||= incremental.truncated || result.truncated
+      const latest = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
+      const timedOut = timeoutOf(commandDeadline.signal, TIMEOUT_CODE)
+      if (timedOut !== undefined) {
+        const snapshot = retainedScrollback(ctx, owner, id, latest)
+        const partial = renderCaptured(
+          partialOutput(snapshot, marker, fallback, fallbackTruncated),
+          config.maxOutputChars,
+        )
+        await shells.reset(owner, 'persistent bash command timed out')
+        const text = [
         // TODO: Report a timeout only; this signal does not establish an OOM.
-        `Your command timed out after ${Math.round(timedOut.timeoutMs / 1000)} seconds or experienced an OOM error. Below is partial output:`,
-        partial,
-        SHELL_RESET_MESSAGE,
-      ].join('\n')
+          `Your command timed out after ${Math.round(timedOut.timeoutMs / 1000)} seconds or experienced an OOM error. Below is partial output:`,
+          partial,
+          SHELL_RESET_MESSAGE,
+        ].join('\n')
+        return persistentResult(executionStart, text, { timedOut: true, failureCategory: 'TIMEOUT' }, latest.truncated || fallbackTruncated)
+      }
+      if (commandDeadline.signal.aborted) {
+        await shells.reset(owner, 'persistent bash command aborted')
+        commandDeadline.signal.throwIfAborted()
+      }
+      if (latest.text.includes(marker.end)) {
+        const snapshot = retainedScrollback(ctx, owner, id, latest)
+        const complete = commandOutput(snapshot, marker)
+        if (complete !== undefined) {
+          const text = renderCaptured(complete, config.maxOutputChars)
+          return persistentResult(executionStart, text, { exitCode: complete.exitCode ?? 0 },
+            snapshot.truncated || complete.incomplete || complete.text.length > config.maxOutputChars)
+        }
+      }
+      if (result.sessionStatus.kind === 'exited') {
+        return await respondToSessionExit(
+          ctx, shells, owner, id, result.sessionStatus, marker, fallback, fallbackTruncated, config, executionStart,
+        )
+      }
+      // The shell reads stdin again (its prompt, or a foreground child's own
+      // read) without having printed the end marker — e.g. `exec`, an interrupt,
+      // or an interactive child. Return what was captured instead of spinning
+      // until the command deadline.
+      if (result.waitReason === 'stdin_read') {
+        const snapshot = retainedScrollback(ctx, owner, id, latest)
+        const text = renderCaptured(
+          partialOutput(snapshot, marker, fallback, fallbackTruncated),
+          config.maxOutputChars,
+        )
+        return persistentResult(executionStart, text, {
+          semanticStatus: 'partial',
+          failureCategory: 'TOOL_EXECUTION_ERROR',
+        }, snapshot.truncated || fallbackTruncated)
+      }
+      await pause()
     }
-    if (commandDeadline.signal.aborted) {
-      await shells.reset(owner, 'persistent bash command aborted')
-      commandDeadline.signal.throwIfAborted()
-    }
-    if (latest.text.includes(marker.end)) {
-      const complete = commandOutput(retainedScrollback(ctx, owner, id, latest), marker)
-      if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
-    }
-    if (result.sessionStatus.kind === 'exited') {
-      return await respondToSessionExit(
-        ctx, shells, owner, id, result.sessionStatus, marker, fallback, fallbackTruncated, config,
-      )
-    }
-    // The shell reads stdin again (its prompt, or a foreground child's own
-    // read) without having printed the end marker — e.g. `exec`, an interrupt,
-    // or an interactive child. Return what was captured instead of spinning
-    // until the command deadline.
-    if (result.waitReason === 'stdin_read') {
-      const snapshot = retainedScrollback(ctx, owner, id, latest)
-      return renderCaptured(
-        partialOutput(snapshot, marker, fallback, fallbackTruncated),
-        config.maxOutputChars,
-      )
-    }
-    await pause()
+  } catch (error: unknown) {
+    const timedOut = timeoutOf(commandDeadline.signal, TIMEOUT_CODE) !== undefined
+    const execution = finishExecution(executionStart, timedOut
+      ? { timedOut: true, failureCategory: 'TIMEOUT' }
+      : commandDeadline.signal.aborted
+        ? { cancelled: true, failureCategory: 'CANCELLED' }
+        : { semanticStatus: 'failure', failureCategory: 'TOOL_EXECUTION_ERROR' })
+    throw errorWithExecution(error, execution)
   }
 }
 
@@ -409,8 +476,15 @@ function registerPersistentBash(ctx: Context, config: ResolvedConfig): void {
       },
     },
     output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: value }],
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          text: { type: 'string', required: true },
+          execution: executionResultValueSchema,
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: value.text }],
     },
     async execute(args, exec) {
       if (args.command.trim().length === 0) throw new Error('command must be a non-empty string')
@@ -418,7 +492,8 @@ function registerPersistentBash(ctx: Context, config: ResolvedConfig): void {
       if (owner === undefined) throw new Error('bash requires an owning agent session')
       return serialized(owner, async () => {
         exec.signal.throwIfAborted()
-        return executeCommand(ctx, shells, owner, args.command, config, exec.signal)
+        const executionStart = startExecution('tool:bash-persistent')
+        return executeCommand(ctx, shells, owner, args.command, config, exec.signal, executionStart)
       })
     },
     presentCall: args => ({ card: 'terminal', title: args.command }),
