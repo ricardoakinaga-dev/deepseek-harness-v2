@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "phase": "U2.6-U2.8",
+  "waveId": "W9",
+  "source": {
+    "customHead": "597e71472371ad3082997eacdf9d78b6f3de4f43",
+    "customTree": "423387193a5130e8fe12149aabeb96f5ffd7ca9f",
+    "baseCommit": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "upstreamTarget": "0a53fb55bea101816fa226bb964ae2bed71c343b",
+    "integrationId": "upstream-20260831145210-0a53fb55-6a9b510b"
+  },
+  "label": "docs/tests/release/other",
+  "categories": ["DOCS", "TESTS", "RELEASE", "OTHER"],
+  "pathCount": 3396,
+  "customChangedPathCount": 291,
+  "overlapPathCount": 291,
+  "criticalPathCount": 207,
+  "highPathCount": 296,
+  "protectedPathCount": 429,
+  "impactedPackageScopes": ["documentation", "Python SDK", "examples", "tests", "release records", "remaining packages"],
+  "conflictPaths": ["python/sdk/README.md", "packages/util/time/README.md", "packages/util/atomic-write/README.md", "packages/util/README.md", "packages/subagent/README.md", "packages/skill/skill/README.md", "packages/skill/skill-filesystem/README.md", "packages/shell/shell/README.md", "packages/shell/pwsh-local/README.md", "packages/shell/bash-local/README.md", "packages/settings/settings-file/README.md", "packages/sdk/client/README.md", "packages/llm/llm-pi-ai/README.md", "packages/jobs/tool-jobs/README.md", "packages/jobs/jobs/README.md", "packages/jobs/jobs-local/README.md", "packages/goal/goal-round-driver/README.md", "packages/extensions/cordis-host-runner/README.md", "packages/extensions/cordis-client-runner/README.md", "packages/examples/agent-spine-demo/README.md", "packages/core/tools/README.md", "packages/core/agent/README.md", "packages/bundle/README.md", "packages/boot/app-boot/README.md", "packages/README.md", "docs/testing.md", "docs/subsystems/web.md", "docs/subsystems/jobs.md", "docs/subsystems/README.md", "docs/subsystems/README.zh.md", "packages/runtime-diagnostics/README.i18n.yaml"],
+  "decision": "Resolve documentation and release evidence only after code-wave decisions; generated catalogs and bilingual records must be regenerated from the reconciled source.",
+  "tests": {"status": "NOT_RUN_FOR_WAVE", "planned": ["pnpm run doc-sync", "pnpm run test:snapshot", "pnpm run check:ci:artifacts", "pnpm run release:check"]},
+  "evidence": ["../delta.json#waves.W9", "../impact.json", "../conflicts/conflicts.json", "../manifest.json"],
+  "status": "BLOCKED"
+}

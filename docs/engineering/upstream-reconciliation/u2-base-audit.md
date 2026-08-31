@@ -12,7 +12,7 @@ The machine-readable audit is [`u2-base-audit.json`](../../../.upstream/evidence
 
 ## OBJECT IDENTITY
 
-The configured upstream URL is [`ricardoakinaga-dev/deepseek-harness`](https://github.com/ricardoakinaga-dev/deepseek-harness), ref `refs/heads/master`, and the live target is `0a53fb55bea101816fa226bb964ae2bed71c343b`. The clean isolated source is `u2/foundation` at `fbd1c4ad89c098920276e7a27a42520b694afb0c` with tree `5110568a431cb01a7ba64e00e741ab241d87dbc7`.
+The configured upstream URL is [`ricardoakinaga-dev/deepseek-harness`](https://github.com/ricardoakinaga-dev/deepseek-harness), ref `refs/heads/master`, and the live target is `0a53fb55bea101816fa226bb964ae2bed71c343b`. The clean isolated source is `u2/foundation` at `597e71472371ad3082997eacdf9d78b6f3de4f43` with tree `423387193a5130e8fe12149aabeb96f5ffd7ca9f`.
 
 The proposed base is a commit with parents `272ffffddd1efd541b7f5f5f16dfb2762dec69e5` and `aa6c361a972c8369148dea7380bb5c21c24e07ec`. Its tree is `53915efe4e2126cc7779b73dfc8a3bcec5318c44`, equal to the second-parent tree; the first-parent tree is `250af22971bc6d02926eb549f3c22adb9aa2fb11`.
 
@@ -30,15 +30,15 @@ This topology confirms that the target is a large release lineage with parallel 
 
 ## PATH AND PATCH COMPARISON
 
-With rename detection disabled, the current custom source changes 1,631 paths from the proposed base, the upstream target changes 7,202 paths, and 743 path names are shared. The counts select review scope; they do not decide behavioral equivalence.
+With rename detection disabled, the current custom source changes 1,641 paths from the proposed base, the upstream target changes 7,202 paths, and 743 path names are shared. The counts select review scope; they do not decide behavioral equivalence.
 
-The histories contain 14 custom commits after the base, including 13 non-merge commits, and 1,313 upstream commits, including 953 non-merge commits. `git rev-list --cherry-pick --no-merges` marks 0 equivalent patches. Custom changes therefore remain explicit origin material rather than being assumed to exist upstream.
+The histories contain 21 custom commits after the base, including 20 non-merge commits, and 1,313 upstream commits, including 953 non-merge commits. `git rev-list --cherry-pick --no-merges` marks 0 equivalent patches. Custom changes therefore remain explicit origin material rather than being assumed to exist upstream.
 
 ## CUSTOM ORIGIN
 
 The custom origin inventory covers security and CLI policy, runtime audit controls, session and durable data, compaction and replay, workflow, credentials and OAuth, readiness, persistent bash, updater state, and U2 evidence. Each commit record includes changed-file counts, path groups, semantic area, related invariant or evidence references, risk, and classification in the JSON artifact.
 
-The first custom commits `6454e327…` and `bd45b8dc…` are parallel direct children of the base. Commit `87eae4ba…` merges those branches, and the later first-parent chain carries phase controls, provider credentials, compaction, runtime diagnostics, persistent bash, the updater fix, and this U2 evidence. Protected security, durable-data, workflow, and control-plane areas remain manual-reconciliation material.
+The first custom commits `6454e327…` and `bd45b8dc…` are parallel direct children of the base. Commit `87eae4ba…` merges those branches, and the later first-parent chain carries phase controls, provider credentials, compaction, runtime diagnostics, persistent bash, the updater fixes, and this U2 evidence through `597e7147…`. Protected security, durable-data, workflow, and control-plane areas remain manual-reconciliation material.
 
 ## POLICY INPUTS
 
@@ -50,4 +50,4 @@ These documents are hashed in the audit artifact. The ledger refinement is recor
 
 The base disposition permits the explicit initialization command from the clean isolated branch. It does not permit importing the 1,313 upstream commits, resolving protected paths automatically, creating a verified candidate, or changing `master`.
 
-Custom-origin reconstruction and patch-ledger refinement are complete. Base initialization remains blocked only until the post-refinement source is re-read, confirmed clean, and passed to the explicit initialization command.
+Custom-origin reconstruction, patch-ledger refinement, base initialization, and the follow-up evidence fixes are recorded. The accepted base remains limited to analytical initialization; candidate integration and promotion remain blocked by the later U2 risk and verification gates.

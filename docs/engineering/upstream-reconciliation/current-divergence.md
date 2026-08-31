@@ -2,21 +2,21 @@
 
 English | [中文](current-divergence.zh.md)
 
-- Generated at: 2026-08-31T02:28:04.315Z
-- Custom HEAD: `0031f8902e21fa8cca8ff2b63c4aed44a7ee730a`
+- Generated at: 2026-08-31T14:54:12.538Z
+- Custom HEAD: `597e71472371ad3082997eacdf9d78b6f3de4f43`
 - Upstream target: `0a53fb55bea101816fa226bb964ae2bed71c343b` (https://github.com/ricardoakinaga-dev/deepseek-harness.git refs/heads/master)
 - Comparison base: `b150a551b8d465e31e418e1b2eaf5e79bbb7d28e`
-- Integrated base: not initialized
+- Integrated base: `b150a551b8d465e31e418e1b2eaf5e79bbb7d28e`
 
 This file is generated from the exact Git objects recorded in the report. Upstream is input only; it is not an authority over custom code or policy.
 
 ## Delta
 
-- Custom-only commits: 10
+- Custom-only commits: 21
 - Upstream-only commits: 1313
-- Custom changed files: 1124
+- Custom changed files: 1641
 - Upstream changed files: 7202
-- Overlapping paths: 563
+- Overlapping paths: 743
 - Upstream additions/deletions/modifications/renames: 2149/985/3537/260
 
 ## Impact and risk
@@ -73,4 +73,4 @@ This file is generated from the exact Git objects recorded in the report. Upstre
 
 ## Gate
 
-Initialization is required. The comparison base above is an analytical common ancestor, not an accepted integrated base.
+The non-mutating merge-tree simulation reported conflicts in 58 path(s).

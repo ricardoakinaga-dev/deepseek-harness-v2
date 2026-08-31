@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "phase": "U2.6-U2.8",
+  "waveId": "W7",
+  "source": {
+    "customHead": "597e71472371ad3082997eacdf9d78b6f3de4f43",
+    "customTree": "423387193a5130e8fe12149aabeb96f5ffd7ca9f",
+    "baseCommit": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "upstreamTarget": "0a53fb55bea101816fa226bb964ae2bed71c343b",
+    "integrationId": "upstream-20260831145210-0a53fb55-6a9b510b"
+  },
+  "label": "workflow/subagents",
+  "categories": ["WORKFLOW"],
+  "pathCount": 54,
+  "customChangedPathCount": 13,
+  "overlapPathCount": 13,
+  "criticalPathCount": 27,
+  "highPathCount": 27,
+  "protectedPathCount": 27,
+  "impactedPackageScopes": ["workflow", "jobs", "goal", "subagent", "terminal"],
+  "conflictPaths": ["packages/workflow/workflow/README.md", "packages/workflow/tool-workflow/README.md", "packages/workflow/README.md"],
+  "decision": "Review workflow, job recovery, goal, delegation, and terminal lifecycle behavior as one dependency group; no partial acceptance is recorded.",
+  "tests": {"status": "NOT_RUN_FOR_WAVE", "planned": ["pnpm run custom-invariants:check", "workflow and jobs tests", "pnpm run test:snapshot"]},
+  "evidence": ["../delta.json#waves.W7", "../risk.json", "../conflicts/conflicts.json", "../manifest.json"],
+  "status": "BLOCKED"
+}

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/engineering/upstream-reconciliation/u2-final-audit.md
-u2-final-audit.md: ab6df665a1b28f53214986b796aca67ee2adce3c
-u2-final-audit.zh.md: c08898d50dbf8e84a65be8e347e18f461948780d
+u2-final-audit.md: a5afe675af6d1afcb490347504c2d85e95005375
+u2-final-audit.zh.md: f8ed525f6beb442429074e8be963fa7726bf4eb9

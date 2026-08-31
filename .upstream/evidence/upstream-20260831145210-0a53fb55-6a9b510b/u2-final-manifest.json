@@ -1,0 +1,243 @@
+{
+  "schemaVersion": 1,
+  "phase": "U2.11",
+  "finalStatus": "BLOCKED",
+  "eligibility": "NOT_ELIGIBLE_FOR_PROMOTION",
+  "generatedAt": "2026-08-31T12:13:48-03:00",
+  "integrationId": "upstream-20260831145210-0a53fb55-6a9b510b",
+  "sourceTuple": {
+    "customBranch": "u2/foundation",
+    "customHeadAtCandidateAttempt": "597e71472371ad3082997eacdf9d78b6f3de4f43",
+    "customTreeAtCandidateAttempt": "423387193a5130e8fe12149aabeb96f5ffd7ca9f",
+    "integratedBase": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "upstreamUrl": "https://github.com/ricardoakinaga-dev/deepseek-harness.git",
+    "upstreamRef": "refs/heads/master",
+    "upstreamTarget": "0a53fb55bea101816fa226bb964ae2bed71c343b"
+  },
+  "policyDigests": {
+    "config": "f5cda5436371f316a6b160d5d11a0e17f43fce5ff258d9f0e1952a43368b9c29",
+    "invariants": "10d644978d832484cdbd6028489310e02d99592863da86967315ee1e258e9956",
+    "ledger": "e8cce2b565f8ab5bb2e4607628fb3d79d10663ef1ff018e254e7a060857f8a52",
+    "protectedPaths": "68315d35dbe57a4c9c13b282e695870c24fc832c1f5e719ad807f7d27ec0bea0",
+    "migrations": "f6f54271bae54651cbb0c478c8e75f6c4ebcfce478e3653956de89250afd25a5"
+  },
+  "repositoryFileSha256": {
+    ".upstream/config.json": "30ec562d3f0440c5bd155d0dffe39c0c0ec0159aaebc244d5896a886e140464c",
+    ".upstream/patch-ledger.json": "6d2235a0e428e91cb7cee497235de385e1edaadb57ad8c2d69c4425fb01c18ce",
+    ".upstream/custom-invariants.json": "c982dee15075ec83954e233c3a44970bbed5356ca31f9f9e704b858818fdad7f",
+    ".upstream/migrations.json": "c128e4ddc90982afd69d3eb7d796a3711dd9a6ecee210b91bc7108ed1753becb",
+    ".upstream/protected-paths.json": "93d7d073f7ec9b7ceccba9c62cfb5a1eb2178b337f52138dde2d7f59f90c09d5",
+    ".upstream/base.json": "0fb0fc2b73c4696c271819c19695ac5597f8c84c9aa6635a9002e71edf0b88a0"
+  },
+  "baselineClosure": {
+    "artifact": "../u2-baseline-closure.json",
+    "sha256": "b34c382f5f3d12f4c3aed7a78d063dddd54d00eb985888206e66c7dd4ccffe19",
+    "phase": "U2.1",
+    "verdict": "BASELINE_CLOSED_WITH_SCOPED_FINDINGS",
+    "classification": {
+      "SAT003_SCOPED": 187,
+      "GENERATED": 49,
+      "PRE_EXISTING": 0,
+      "UPSTREAM_RECONCILIATION": 0,
+      "UNKNOWN": 0
+    },
+    "originalDirtyPathCount": 236,
+    "originalStagedPathCount": 0
+  },
+  "baseAudit": {
+    "artifact": "../u2-base-audit.json",
+    "sha256": "7925ed89ce04719e853b2550934781f266d318ae49cf480f28c7acadfbbf8fac",
+    "acceptedBase": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "reboundToSourceHead": "597e71472371ad3082997eacdf9d78b6f3de4f43",
+    "reboundToSourceTree": "423387193a5130e8fe12149aabeb96f5ffd7ca9f",
+    "customCommitsAfterBase": 21,
+    "customNonMergeCommitsAfterBase": 20,
+    "ledgerDigest": "6d2235a0e428e91cb7cee497235de385e1edaadb57ad8c2d69c4425fb01c18ce"
+  },
+  "analysis": {
+    "manifest": "manifest.json",
+    "manifestSha256": "eff64c1c23270b24e5bb3460f8b2c9d0de31e6dfef3811494ea7d77cd114ac61",
+    "delta": "delta.json",
+    "deltaSha256": "72259a9a5ce2baa7cad0b7e4409c1ccffbb61b5e55733045ba90d10a0ad95ceb",
+    "risk": "risk.json",
+    "riskSha256": "fb440bead61bac1e1f47b7820a464d9faed98b769f19d7f7e3e0fbd76ad166d3",
+    "impact": "impact.json",
+    "impactSha256": "64b070ca15f80f7dbfd40032762af47ae1c1ea39e9e6626f91c81051c8b1d321",
+    "conflicts": "conflicts/conflicts.json",
+    "conflictsSha256": "297bca605f60714434627c24b93c5800577bf3e0f59e024907e7d942b696b4da",
+    "waveReview": "u2-wave-review.json",
+    "waveReviewSha256": "8586ee9ceed357ecfb64f783276d0e4e543d28cbe655b486fc4bbf1a25c975b5",
+    "postInitDryRun": {
+      "integrationId": "upstream-20260831142353-0a53fb55-b1b3456b",
+      "manifest": "../upstream-20260831142353-0a53fb55-b1b3456b/manifest.json",
+      "manifestSha256": "ed135e80d77044d8a32f2a984ecd2280b214d6c3bfa627069747c397c516f561"
+    }
+  },
+  "deltaSummary": {
+    "customOnlyCommits": 21,
+    "upstreamOnlyCommits": 1313,
+    "customChangedFiles": 1641,
+    "upstreamChangedFiles": 7202,
+    "overlappingFiles": 743,
+    "durableSchemaPaths": 1102,
+    "publicApiPaths": 407,
+    "affectedPackages": 232,
+    "riskLevel": "CRITICAL",
+    "criticalPaths": 1780,
+    "highPaths": 746,
+    "semanticOverlapPaths": 506,
+    "mergeSimulationClean": false,
+    "gitConflictPaths": 0,
+    "translationPairConflictPaths": 58
+  },
+  "candidateAttempt": {
+    "command": "pnpm exec tsx apps/cli/src/bin.ts update-v2 --json --root /tmp/dsh-u2-20260831-clean",
+    "cliExitCode": 8,
+    "status": "REJECTED",
+    "message": "critical or above-policy risk prevents automatic candidate creation",
+    "candidateBranch": null,
+    "candidateWorktree": null,
+    "candidateMergeCommit": null,
+    "candidateCommit": null,
+    "stateStatus": "REJECTED",
+    "stateEvidenceDirectory": "/tmp/dsh-u2-20260831-clean/.upstream/evidence/upstream-20260831145210-0a53fb55-6a9b510b",
+    "evidenceDirectory": ".upstream/evidence/upstream-20260831145210-0a53fb55-6a9b510b/",
+    "candidateResourcesCreated": false
+  },
+  "mergeSimulation": {
+    "clean": false,
+    "gitConflictPaths": 0,
+    "mergeDriverConflictPaths": 58,
+    "conflictBundlePaths": 58,
+    "simulationOutputPersisted": true
+  },
+  "verification": {
+    "status": "NOT_RUN",
+    "reason": "No candidate commit or candidate worktree exists; full validation cannot be represented as a candidate result.",
+    "requiredProfile": "full",
+    "requiredGateCount": 22,
+    "sat003FindingsRemainScoped": true,
+    "controlResults": [
+      {"command": "pnpm exec vitest run packages/runtime-diagnostics/upstream-reconciliation/tests/upstream-reconciliation.spec.ts", "result": "12 passed"},
+      {"command": "pnpm exec vitest run packages/runtime-diagnostics/upstream-reconciliation/tests/lifecycle.spec.ts", "result": "6 passed"},
+      {"command": "pnpm run custom-invariants:check", "result": "9 of 9 passed on the clean control source"},
+      {"command": "pnpm exec vitest run scripts/engineering/phase5-readiness.spec.ts", "result": "5 of 5 passed on the clean control source"}
+    ],
+    "scopedChecks": [
+      {"command": "pnpm run verify-translation-pairing", "result": "FAIL: four SAT-003-scoped documentation pairs remain out of sync", "classification": "SAT003_SCOPED"},
+      {"command": "pnpm run verify-md-links", "result": "FAIL: phase4/phase5 artifact links are missing in SAT-003-scoped documentation", "classification": "SAT003_SCOPED"}
+    ],
+    "unrunCandidateGates": ["constraints", "verify-package-paths", "verify-cordis-catalog", "duplication", "lint", "check:ci:static", "test:affected", "test", "test:coverage", "test:snapshot", "test:e2e", "build", "hygiene", "doc-sync", "check:ci:artifacts", "check:ci:linux-primary", "security:check", "phase5:readiness", "phase5:recovery", "phase5:isolation", "phase5:data-security", "release:check"]
+  },
+  "behavioralDifferential": {
+    "status": "NOT_RUN",
+    "artifact": "behavior-differential.json",
+    "sha256": "bf1adee97206ce88281cb2ee7131ff047962a483cffa1846e02005313a8aa7f9",
+    "reason": "No candidate branch, worktree, merge commit, or candidate commit exists after fail-closed rejection.",
+    "requiredSurfaces": ["session and replay", "agent-loop and tools", "workflow and subagents", "provider and credential behavior", "TypeScript and Python SDK projections"],
+    "candidateResources": {"branch": null, "worktree": null, "mergeCommit": null, "commit": null},
+    "candidateComparison": null
+  },
+  "waveEvidence": {
+    "artifact": "u2-wave-review.json",
+    "sha256": "8586ee9ceed357ecfb64f783276d0e4e543d28cbe655b486fc4bbf1a25c975b5",
+    "status": "COMPLETE_FOR_BLOCKED_ANALYSIS",
+    "waveCount": 9,
+    "allWaveStatuses": "BLOCKED",
+    "pathCoverage": "100% of 6,942 analyzer path entries",
+    "conflictPathCount": 58,
+    "perWaveSha256": {
+      "W1": "5ea28823f5591acf43e91c176e22e5f6885359b8fdac99d7c2c6081a3c465112",
+      "W2": "bec1c5cfdc967ece9e8ebacd35564f5c8e4b83d268f7b22afe8993fa7386cc39",
+      "W3": "5461e271fede568b867654368ccde3b9ec255875153b73cb532a73b5f3bb27cf",
+      "W4": "27f3c24fcdd83bbcac2233b5936f1db9c206427c5cb79a00aa3f16555faa75cb",
+      "W5": "d1437f7916077e03c60ad4d5dd10ce1cab724177fd1ea19070e13297f9101b5f",
+      "W6": "189b481f7b7465eadc5163d683c112757192626b04991e817991a91ebf8f0055",
+      "W7": "2c4360cc20f88c4ec3204ea870480da05dd129c5c60685aea8bcd40ab474873a",
+      "W8": "5ced0fbb0caf1729e290defa51b8347f99437ea0c0648037d202897b851ebb27",
+      "W9": "ba14b20c26a16bec9a98080c42b1c2ced76dad553cd356f1bc6f35b7403df42a"
+    },
+    "perWaveArtifacts": {
+      "W1": "waves/W1.json",
+      "W2": "waves/W2.json",
+      "W3": "waves/W3.json",
+      "W4": "waves/W4.json",
+      "W5": "waves/W5.json",
+      "W6": "waves/W6.json",
+      "W7": "waves/W7.json",
+      "W8": "waves/W8.json",
+      "W9": "waves/W9.json"
+    },
+    "perWaveArtifactSha256": {
+      "W1": "0f3621df006f9769f1fcfd0f06d6a0933298c35e0358bcf889f536918f1b5595",
+      "W2": "f1654a82e9b4bb7bf52999015861d6606e8a9d87c8e740b02584ede98d381173",
+      "W3": "3abe36c829fc1f2e4831eb6806eb3e20d1f012c5b9ca929466da000e5561eb09",
+      "W4": "e979f13570ba6ae6f006b9acfb48d076a01823ef5adfaaac397ba273f15ef0fe",
+      "W5": "acae30a52124805131580cccfeadd09c7d5507913a7bb7c9f7c83d3f2b61cf3e",
+      "W6": "821bc8f345e609931518c86304160cfbb6dbc9c10e17258e9738742dbdb6957c",
+      "W7": "575c83bc7f3f3bbf188b01e670313db5a1c702aa5fcbec35f7df467c3cbb9b4c",
+      "W8": "3b60c536d8b81d2ac171fb7636ae122f1b470dec4cee861ff7b3d5de0280ea2c",
+      "W9": "38c97d72d65aaf0f05308d826bbe41c59ad53daac72c27a7f48785f2a1de0f2d"
+    }
+  },
+  "selfHosting": {
+    "statusCommand": "pnpm exec tsx apps/cli/src/bin.ts update-v2 --status --json --root /tmp/dsh-u2-20260831-clean",
+    "statusCommandExitCode": 8,
+    "statusResponse": "REJECTED",
+    "statusIntegrationId": "upstream-20260831145210-0a53fb55-6a9b510b",
+    "reportCommand": "pnpm exec tsx apps/cli/src/bin.ts update-v2 --report --json --root /tmp/dsh-u2-20260831-clean",
+    "reportCommandExitCode": 8,
+    "reportResponse": "REJECTED",
+    "reportEvidenceAddressable": true,
+    "candidateSelfHosting": {
+      "status": "NOT_RUN",
+      "reason": "No candidate branch, worktree, merge commit, or candidate commit was created; source launcher checks cannot substitute for candidate self-hosting.",
+      "requiredCommands": [
+        "dsh update-v2 --status --json --root <candidate-worktree>",
+        "dsh update-v2 --check --json --root <candidate-worktree>",
+        "dsh update-v2 --dry-run --json --root <candidate-worktree>"
+      ],
+      "candidateResources": null
+    }
+  },
+  "recovery": {
+    "rollbackDrill": "PASS",
+    "rollbackDrillCommand": "pnpm exec vitest run packages/runtime-diagnostics/upstream-reconciliation/tests/lifecycle.spec.ts",
+    "rollbackDrillEvidence": "The 6-test lifecycle run includes verified promotion, exact rollback, failed-gate retention, explicit abort, lock ownership, control-plane rejection, source reinitialization, and large-history checks.",
+    "realCandidateRollback": "NOT_APPLICABLE",
+    "masterMutation": false
+  },
+  "masterProtection": {
+    "branch": "master",
+    "head": "3a7f0ca778b606b484fe2961d2a6ff764d17d201",
+    "tree": "d9f68b27aa7d4c53aaf5167c5a74f0e29dfc1d70",
+    "finalObservedDirtyPathCount": 240,
+    "finalObservedStatusHash": "2676261fb7f5d1e1382a5719bf2108344275564cbc0bbb013ebf5897421dc386",
+    "promotionAttempted": false,
+    "originalCheckoutModified": false
+  },
+  "adversarialReview": {
+    "status": "COMPLETE",
+    "reviewer": "Arendt",
+    "reviewedAt": "2026-08-31T12:13:48-03:00",
+    "artifact": "adversarial-findings.json",
+    "sha256": "b72f3aea190b36aa8eb8e99349879daef1c9448e610db1c598df345b42dfd296",
+    "requiredBeforeClosure": false,
+    "verdict": "BLOCKED_NO_ELIGIBILITY_CLAIM",
+    "findingsSummary": {"openCritical": 1, "openHigh": 1, "openMedium": 0, "resolved": 5, "notApplicable": 1}
+  },
+  "decision": {
+    "eligibleForPromotion": false,
+    "promotionAuthorization": "NONE",
+    "noPromotion": true,
+    "blockers": [
+      "CRITICAL aggregate risk: 1,780 critical paths, 746 high-risk paths, and 506 semantic-overlap paths.",
+      "Merge simulation is non-clean and records 58 merge-driver conflict paths, including two structural pair diagnostics and one invalid-record diagnostic.",
+      "The candidate operation was rejected before creating a branch or worktree.",
+      "The complete candidate validation profile was not run and cannot be claimed.",
+      "SAT-003 build, hygiene, documentation, and dirty-readiness findings remain explicitly scoped and are not candidate proof.",
+      "Provider, native-platform, deployment, signing, publication, and production evidence is outside this local authorization."
+    ],
+    "requiredNextAction": "Resolve the recorded wave conflicts and SAT-003 findings in an authorized clean source, rerun fresh analysis and all candidate gates, and repeat adversarial review. Keep master unchanged until a separate explicit promotion decision."
+  }
+}

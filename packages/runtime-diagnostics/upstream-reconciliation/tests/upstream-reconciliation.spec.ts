@@ -138,14 +138,14 @@ describe('upstream reconciliation safety contracts', () => {
     expect(parseMergeSimulationConflictPaths([
       'CONFLICT (content): Merge conflict in packages/core/session/src/types.ts',
       '      packages/core/session/src/types.ts',
-      'merge-translation-pairing: docs/guide.md has content conflicts',
-      'merge-translation-pairing: docs/manual.md and docs/manual.zh.md clean merges diverge structurally: heading count',
-      'merge-translation-pairing: ancestor docs/manual.i18n.yaml is not a valid two-hash pairing record',
+      'merge-translation-pairing: fixtures/merge-guide.txt has content conflicts',
+      'merge-translation-pairing: fixtures/manual.txt and fixtures/manual.zh.txt clean merges diverge structurally: heading count',
+      'merge-translation-pairing: ancestor fixtures/manual.i18n.yaml is not a valid two-hash pairing record',
     ].join('\n'))).toEqual([
-      'docs/guide.md',
-      'docs/manual.i18n.yaml',
-      'docs/manual.md',
-      'docs/manual.zh.md',
+      'fixtures/manual.i18n.yaml',
+      'fixtures/manual.txt',
+      'fixtures/manual.zh.txt',
+      'fixtures/merge-guide.txt',
       'packages/core/session/src/types.ts',
     ])
   })

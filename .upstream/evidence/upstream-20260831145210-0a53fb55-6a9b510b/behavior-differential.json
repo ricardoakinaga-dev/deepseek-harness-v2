@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "phase": "U2.9",
+  "status": "NOT_RUN",
+  "generatedAt": "2026-08-31T12:13:48-03:00",
+  "source": {
+    "customHead": "597e71472371ad3082997eacdf9d78b6f3de4f43",
+    "customTree": "423387193a5130e8fe12149aabeb96f5ffd7ca9f",
+    "baseCommit": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "upstreamUrl": "https://github.com/ricardoakinaga-dev/deepseek-harness.git",
+    "upstreamRef": "refs/heads/master",
+    "upstreamTarget": "0a53fb55bea101816fa226bb964ae2bed71c343b",
+    "integrationId": "upstream-20260831145210-0a53fb55-6a9b510b"
+  },
+  "reason": "No candidate branch, worktree, merge commit, or candidate commit exists after fail-closed rejection.",
+  "requiredSurfaces": [
+    "session and replay",
+    "agent-loop and tools",
+    "workflow and subagents",
+    "provider and credential behavior",
+    "TypeScript and Python SDK projections"
+  ],
+  "candidateResources": {
+    "branch": null,
+    "worktree": null,
+    "mergeCommit": null,
+    "commit": null
+  },
+  "comparison": null
+}

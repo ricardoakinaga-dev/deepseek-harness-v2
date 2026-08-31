@@ -3,4 +3,4 @@
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/engineering/upstream-reconciliation/u2-baseline-closure.md
 u2-baseline-closure.md: 52f8f0ee89b3abc5cae8d642a131dbc044a2305b
-u2-baseline-closure.zh.md: 2737d7a3e9e25f8efc83b5e1085ae53a8be55932
+u2-baseline-closure.zh.md: 58ca199d5077f830a11e7337250f84bf28f7f165

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "phase": "U2.6-U2.8",
+  "waveId": "W1",
+  "source": {
+    "customHead": "597e71472371ad3082997eacdf9d78b6f3de4f43",
+    "customTree": "423387193a5130e8fe12149aabeb96f5ffd7ca9f",
+    "baseCommit": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "upstreamTarget": "0a53fb55bea101816fa226bb964ae2bed71c343b",
+    "integrationId": "upstream-20260831145210-0a53fb55-6a9b510b"
+  },
+  "label": "tooling/build/dependencies",
+  "categories": ["BUILD", "TOOLING", "DEPENDENCIES"],
+  "pathCount": 412,
+  "customChangedPathCount": 69,
+  "overlapPathCount": 69,
+  "criticalPathCount": 58,
+  "highPathCount": 229,
+  "protectedPathCount": 106,
+  "impactedPackageScopes": ["workspace manifests", "package manifests", "tsconfig files", "build configuration", "dependency declarations"],
+  "conflictPaths": [],
+  "decision": "Review package and build declarations against the custom source; automatic acceptance is unavailable while protected and high-risk paths remain.",
+  "tests": {"status": "NOT_RUN_FOR_WAVE", "planned": ["pnpm run typecheck", "pnpm run build", "pnpm run hygiene"]},
+  "evidence": ["../delta.json#waves.W1", "../risk.json", "../manifest.json"],
+  "status": "BLOCKED"
+}

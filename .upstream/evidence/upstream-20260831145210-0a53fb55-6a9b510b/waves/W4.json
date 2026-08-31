@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "phase": "U2.6-U2.8",
+  "waveId": "W4",
+  "source": {
+    "customHead": "597e71472371ad3082997eacdf9d78b6f3de4f43",
+    "customTree": "423387193a5130e8fe12149aabeb96f5ffd7ca9f",
+    "baseCommit": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "upstreamTarget": "0a53fb55bea101816fa226bb964ae2bed71c343b",
+    "integrationId": "upstream-20260831145210-0a53fb55-6a9b510b"
+  },
+  "label": "session/persistence",
+  "categories": ["SESSION", "PERSISTENCE"],
+  "pathCount": 1057,
+  "customChangedPathCount": 184,
+  "overlapPathCount": 184,
+  "criticalPathCount": 1000,
+  "highPathCount": 57,
+  "protectedPathCount": 201,
+  "impactedPackageScopes": ["core/session", "session persistence", "session query", "storage", "telemetry", "durable event records"],
+  "conflictPaths": ["packages/test-support/session-snapshot/README.md", "packages/session/session-telemetry/README.md", "packages/session/session-telemetry-otel/README.md", "packages/session/session-persistence/README.md", "packages/session/session-persistence-sqlite/README.md", "packages/session/session-persistence-jsonl/README.md", "packages/session-query/session-log-export/README.md", "packages/core/session/README.md", "docs/subsystems/session.md", "docs/subsystems/session.zh.md"],
+  "decision": "Preserve custom session events, durable schema, replay, and migration intent until each semantic overlap and translation pair is reviewed.",
+  "tests": {"status": "NOT_RUN_FOR_WAVE", "planned": ["pnpm run custom-invariants:check", "pnpm run test", "pnpm run test:coverage", "session persistence and replay tests"]},
+  "evidence": ["../delta.json#waves.W4", "../impact.json", "../conflicts/conflicts.json", "../manifest.json"],
+  "status": "BLOCKED"
+}

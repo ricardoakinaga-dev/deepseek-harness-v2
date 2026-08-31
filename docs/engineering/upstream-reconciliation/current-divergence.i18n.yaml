@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/engineering/upstream-reconciliation/current-divergence.md
-current-divergence.md: 4b0c35206cc56de742c340f4a486dadf9dd9115d
-current-divergence.zh.md: 718f8b2a967f4d3753992e88d1a5ee1cc414b01b
+current-divergence.md: 4b735d828f4358842861944446a87a3995c8e8aa
+current-divergence.zh.md: 082801b6a8b5aeddc87bb8b6d57fb3d9718f75be

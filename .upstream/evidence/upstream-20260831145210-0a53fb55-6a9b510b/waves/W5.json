@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "phase": "U2.6-U2.8",
+  "waveId": "W5",
+  "source": {
+    "customHead": "597e71472371ad3082997eacdf9d78b6f3de4f43",
+    "customTree": "423387193a5130e8fe12149aabeb96f5ffd7ca9f",
+    "baseCommit": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "upstreamTarget": "0a53fb55bea101816fa226bb964ae2bed71c343b",
+    "integrationId": "upstream-20260831145210-0a53fb55-6a9b510b"
+  },
+  "label": "agent/tool runtime and security",
+  "categories": ["AGENT_LOOP", "SANDBOX", "SECURITY"],
+  "pathCount": 169,
+  "customChangedPathCount": 26,
+  "overlapPathCount": 26,
+  "criticalPathCount": 157,
+  "highPathCount": 12,
+  "protectedPathCount": 108,
+  "impactedPackageScopes": ["agent loop", "sandbox", "credentials", "extensions", "subprocess", "tool runtime"],
+  "conflictPaths": ["packages/credentials/credentials-local/README.md", "packages/credentials/authorization/README.md", "packages/core/agent-loop/README.md"],
+  "decision": "Keep fail-closed security and agent-loop behavior custom-authoritative until protected-path review and invariant evidence are complete.",
+  "tests": {"status": "NOT_RUN_FOR_WAVE", "planned": ["pnpm run custom-invariants:check", "pnpm run security:check", "agent-loop and sandbox tests"]},
+  "evidence": ["../delta.json#waves.W5", "../risk.json", "../conflicts/conflicts.json", "../manifest.json"],
+  "status": "BLOCKED"
+}

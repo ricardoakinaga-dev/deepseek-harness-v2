@@ -12,7 +12,7 @@ Proposed base `b150a551b8d465e31e418e1b2eaf5e79bbb7d28e` 对于在 custom-origin
 
 ## OBJECT IDENTITY
 
-配置的 upstream URL 是 [`ricardoakinaga-dev/deepseek-harness`](https://github.com/ricardoakinaga-dev/deepseek-harness)，ref 为 `refs/heads/master`，live target 是 `0a53fb55bea101816fa226bb964ae2bed71c343b`。clean isolated source 是 `u2/foundation`，位于 `fbd1c4ad89c098920276e7a27a42520b694afb0c`，tree 为 `5110568a431cb01a7ba64e00e741ab241d87dbc7`。
+配置的 upstream URL 是 [`ricardoakinaga-dev/deepseek-harness`](https://github.com/ricardoakinaga-dev/deepseek-harness)，ref 为 `refs/heads/master`，live target 是 `0a53fb55bea101816fa226bb964ae2bed71c343b`。clean isolated source 是 `u2/foundation`，位于 `597e71472371ad3082997eacdf9d78b6f3de4f43`，tree 为 `423387193a5130e8fe12149aabeb96f5ffd7ca9f`。
 
 Proposed base 的 parents 是 `272ffffddd1efd541b7f5f5f16dfb2762dec69e5` 和 `aa6c361a972c8369148dea7380bb5c21c24e07ec`。其 tree 是 `53915efe4e2126cc7779b73dfc8a3bcec5318c44`，与 second-parent tree 相同；first-parent tree 是 `250af22971bc6d02926eb549f3c22adb9aa2fb11`。
 
@@ -30,15 +30,15 @@ Target 有两个 proposed base 的 direct children：merge commit `060070203f168
 
 ## PATH AND PATCH COMPARISON
 
-关闭 rename detection 后，current custom source 相对于 proposed base 修改 1,631 个 paths，upstream target 修改 7,202 个 paths，其中 743 个 path names 共享。这些 counts 用于确定 review scope，不决定 behavioral equivalence。
+关闭 rename detection 后，current custom source 相对于 proposed base 修改 1,641 个 paths，upstream target 修改 7,202 个 paths，其中 743 个 path names 共享。这些 counts 用于确定 review scope，不决定 behavioral equivalence。
 
-Base 之后有 14 个 custom commits，其中 13 个是 non-merge commits；upstream 有 1,313 个 commits，其中 953 个是 non-merge commits。`git rev-list --cherry-pick --no-merges` 标记 0 个 equivalent patches。因此 custom changes 被明确视为 origin material，而不是假定已存在于 upstream。
+Base 之后有 21 个 custom commits，其中 20 个是 non-merge commits；upstream 有 1,313 个 commits，其中 953 个是 non-merge commits。`git rev-list --cherry-pick --no-merges` 标记 0 个 equivalent patches。因此 custom changes 被明确视为 origin material，而不是假定已存在于 upstream。
 
 ## CUSTOM ORIGIN
 
 Custom origin inventory 覆盖 security 和 CLI policy、runtime audit controls、session 和 durable data、compaction 和 replay、workflow、credentials 和 OAuth、readiness、persistent bash、updater state 以及 U2 evidence。JSON artifact 的每个 commit record 都包含 changed-file counts、path groups、semantic area、related invariant 或 evidence references、risk 和 classification。
 
-首批 custom commits `6454e327…` 和 `bd45b8dc…` 是 base 的 parallel direct children。Commit `87eae4ba…` merge 了两条 branches；之后 first-parent chain 携带 phase controls、provider credentials、compaction、runtime diagnostics、persistent bash、updater fix 以及此 U2 evidence。受保护的 security、durable-data、workflow 和 control-plane areas 仍需 manual reconciliation。
+首批 custom commits `6454e327…` 和 `bd45b8dc…` 是 base 的 parallel direct children。Commit `87eae4ba…` merge 了两条 branches；之后 first-parent chain 携带 phase controls、provider credentials、compaction、runtime diagnostics、persistent bash、updater fixes 以及截至 `597e7147…` 的 U2 evidence。受保护的 security、durable-data、workflow 和 control-plane areas 仍需 manual reconciliation。
 
 ## POLICY INPUTS
 
@@ -50,4 +50,4 @@ Refined patch ledger 有 8 个 active entries，覆盖 compaction/session recove
 
 Base disposition 允许从 clean isolated branch 执行 explicit initialization command。它不允许导入 1,313 个 upstream commits、自动解决 protected paths、创建 verified candidate 或改变 `master`。
 
-Custom-origin reconstruction 和 patch-ledger refinement 已完成。重新读取 post-refinement source、确认其 clean，并将其传给 explicit initialization command 之前，base initialization 仍然 blocked。
+Custom-origin reconstruction、patch-ledger refinement、base initialization 和后续 evidence fixes 均已记录。Accepted base 仅限于 analytical initialization；后续 U2 risk 和 verification gates 仍阻止 candidate integration 与 promotion。

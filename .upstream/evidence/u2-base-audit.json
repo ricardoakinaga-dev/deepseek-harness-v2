@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "phase": "U2.2",
   "disposition": "ACCEPT",
-  "generatedAt": "2026-08-31T11:09:17-03:00",
+  "generatedAt": "2026-08-31T11:55:50-03:00",
   "source": {
     "branch": "u2/foundation",
-    "head": "fbd1c4ad89c098920276e7a27a42520b694afb0c",
-    "tree": "5110568a431cb01a7ba64e00e741ab241d87dbc7",
+    "head": "597e71472371ad3082997eacdf9d78b6f3de4f43",
+    "tree": "423387193a5130e8fe12149aabeb96f5ffd7ca9f",
     "upstreamUrl": "https://github.com/ricardoakinaga-dev/deepseek-harness.git",
     "upstreamRef": "refs/heads/master",
     "upstreamTarget": "0a53fb55bea101816fa226bb964ae2bed71c343b"
@@ -40,19 +40,19 @@
   },
   "pathComparison": {
     "comparisonMode": "raw path names, rename detection disabled",
-    "customChangedPaths": 1631,
+    "customChangedPaths": 1641,
     "upstreamChangedPaths": 7202,
     "sharedChangedPaths": 743
   },
   "commitCounts": {
-    "customCommitsAfterBase": 14,
-    "customNonMergeCommitsAfterBase": 13,
+    "customCommitsAfterBase": 21,
+    "customNonMergeCommitsAfterBase": 20,
     "upstreamCommitsAfterBase": 1313,
     "upstreamNonMergeCommitsAfterBase": 953
   },
   "patchEquivalence": {
     "comparison": "git rev-list --left-right --count --cherry-pick --no-merges HEAD...FETCH_HEAD",
-    "customNonEquivalent": 13,
+    "customNonEquivalent": 20,
     "upstreamNonEquivalent": 953,
     "cherryMarkedEquivalent": 0,
     "interpretation": "No non-merge patch in the current custom source is equivalent to an upstream non-merge patch by Git patch identity. This does not prove behavioral equivalence."
@@ -279,11 +279,102 @@
       "relatedEvidence": [".upstream/evidence/u2-baseline-closure.json"],
       "risk": "LOW",
       "classification": "EVIDENCE_ONLY"
+    },
+    {
+      "commit": "fc8caeede2e496c014f6bdd6e02b259ff6494961",
+      "parents": ["fbd1c4ad89c098920276e7a27a42520b694afb0c"],
+      "changedFiles": 4,
+      "insertions": 415,
+      "deletions": 0,
+      "pathGroups": ["U2 evidence", "upstream base documentation"],
+      "semanticArea": "semantic upstream base audit",
+      "relatedInvariants": [],
+      "relatedEvidence": [".upstream/evidence/u2-base-audit.json"],
+      "risk": "LOW",
+      "classification": "EVIDENCE_ONLY"
+    },
+    {
+      "commit": "86a73d4d8efdc0a9172be59ddd2794ce2d7b5c9c",
+      "parents": ["fc8caeede2e496c014f6bdd6e02b259ff6494961"],
+      "changedFiles": 1,
+      "insertions": 80,
+      "deletions": 2,
+      "pathGroups": ["upstream patch ledger"],
+      "semanticArea": "custom-origin ledger refinement",
+      "relatedInvariants": [],
+      "relatedEvidence": [".upstream/patch-ledger.json"],
+      "risk": "LOW",
+      "classification": "EVIDENCE_ONLY"
+    },
+    {
+      "commit": "082cef4c8c7710e3492191416038a9dc33b109e8",
+      "parents": ["86a73d4d8efdc0a9172be59ddd2794ce2d7b5c9c"],
+      "changedFiles": 3,
+      "insertions": 15,
+      "deletions": 6,
+      "pathGroups": ["upstream base audit", "patch ledger binding"],
+      "semanticArea": "bind the base audit to the refined patch ledger",
+      "relatedInvariants": [],
+      "relatedEvidence": [".upstream/evidence/u2-base-audit.json", ".upstream/patch-ledger.json"],
+      "risk": "LOW",
+      "classification": "EVIDENCE_ONLY"
+    },
+    {
+      "commit": "0851a74eaf93b4499a528af941497882b2bd0a71",
+      "parents": ["082cef4c8c7710e3492191416038a9dc33b109e8"],
+      "changedFiles": 1,
+      "insertions": 1,
+      "deletions": 10,
+      "pathGroups": ["upstream base state"],
+      "semanticArea": "explicit integrated upstream base record",
+      "relatedInvariants": [],
+      "relatedEvidence": [".upstream/base.json"],
+      "risk": "LOW",
+      "classification": "EVIDENCE_ONLY"
+    },
+    {
+      "commit": "f86b1755be7cd1d19781e892b217490e1c3a9e95",
+      "parents": ["0851a74eaf93b4499a528af941497882b2bd0a71"],
+      "changedFiles": 10,
+      "insertions": 112,
+      "deletions": 11,
+      "pathGroups": ["upstream reconciliation", "tests", "package README", "Agent Note"],
+      "semanticArea": "bind rejected evidence and merge-driver diagnostics",
+      "relatedInvariants": [],
+      "relatedEvidence": ["packages/runtime-diagnostics/upstream-reconciliation/tests/upstream-reconciliation.spec.ts", ".agents/notes/implemented/bug-fix/2026-08-31-upstream-rejection-evidence-binding.md"],
+      "risk": "HIGH",
+      "classification": "UPR_FIX"
+    },
+    {
+      "commit": "a5fc43a50cb46af631afb9cec198f5983dffc769",
+      "parents": ["f86b1755be7cd1d19781e892b217490e1c3a9e95"],
+      "changedFiles": 3,
+      "insertions": 188,
+      "deletions": 0,
+      "pathGroups": ["U2 final audit"],
+      "semanticArea": "record the blocked U2 candidate decision",
+      "relatedInvariants": [],
+      "relatedEvidence": ["docs/engineering/upstream-reconciliation/u2-final-audit.md"],
+      "risk": "LOW",
+      "classification": "EVIDENCE_ONLY"
+    },
+    {
+      "commit": "597e71472371ad3082997eacdf9d78b6f3de4f43",
+      "parents": ["a5fc43a50cb46af631afb9cec198f5983dffc769"],
+      "changedFiles": 2,
+      "insertions": 9,
+      "deletions": 0,
+      "pathGroups": ["upstream reconciliation", "tests"],
+      "semanticArea": "parse merge-driver diagnostic paths",
+      "relatedInvariants": [],
+      "relatedEvidence": ["packages/runtime-diagnostics/upstream-reconciliation/tests/upstream-reconciliation.spec.ts"],
+      "risk": "HIGH",
+      "classification": "UPR_FIX"
     }
   ],
   "policyDigests": {
     "config": "30ec562d3f0440c5bd155d0dffe39c0c0ec0159aaebc244d5896a886e140464c",
-    "patchLedger": "772de80c0177ff874f92ad02a32d05090718a8edd3a92d98f16d0b70a516255a",
+    "patchLedger": "6d2235a0e428e91cb7cee497235de385e1edaadb57ad8c2d69c4425fb01c18ce",
     "customInvariants": "c982dee15075ec83954e233c3a44970bbed5356ca31f9f9e704b858818fdad7f",
     "migrations": "c128e4ddc90982afd69d3eb7d796a3711dd9a6ecee210b91bc7108ed1753becb",
     "protectedPaths": "93d7d073f7ec9b7ceccba9c62cfb5a1eb2178b337f52138dde2d7f59f90c09d5"
@@ -295,7 +386,7 @@
     "previousEntries": 2,
     "digest": "6d2235a0e428e91cb7cee497235de385e1edaadb57ad8c2d69c4425fb01c18ce",
     "coveredAreas": ["COMPACTION", "SECURITY", "SESSION", "WORKFLOW", "RELEASE", "credentials", "persistent bash", "upstream control plane"],
-    "initializationSource": "the clean source must be re-read after this policy change and before initialization"
+      "initializationSource": "the clean source was re-read after this policy change and before initialization"
   },
   "decision": {
     "reasons": [

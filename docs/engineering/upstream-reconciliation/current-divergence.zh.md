@@ -2,21 +2,21 @@
 
 [English](current-divergence.md) | 中文
 
-- 生成时间：2026-08-31T02:28:04.315Z
-- Custom HEAD：`0031f8902e21fa8cca8ff2b63c4aed44a7ee730a`
+- 生成时间：2026-08-31T14:54:12.538Z
+- Custom HEAD：`597e71472371ad3082997eacdf9d78b6f3de4f43`
 - Upstream target：`0a53fb55bea101816fa226bb964ae2bed71c343b`（https://github.com/ricardoakinaga-dev/deepseek-harness.git refs/heads/master）
 - Comparison base：`b150a551b8d465e31e418e1b2eaf5e79bbb7d28e`
-- Integrated base：未初始化
+- Integrated base：`b150a551b8d465e31e418e1b2eaf5e79bbb7d28e`
 
 此文件根据 report 中记录的精确 Git object 生成。Upstream 仅作为输入，不是 custom code 或 policy 的权威来源。
 
 ## Delta
 
-- Custom-only commits：10
+- Custom-only commits：21
 - Upstream-only commits：1313
-- Custom changed files：1124
+- Custom changed files：1641
 - Upstream changed files：7202
-- Overlapping paths：563
+- Overlapping paths：743
 - Upstream additions/deletions/modifications/renames：2149/985/3537/260
 
 ## Impact and risk
@@ -73,4 +73,4 @@
 
 ## Gate
 
-需要初始化。上面的 comparison base 是分析用 common ancestor，不是已接受的 integrated base。
+不改变状态的 merge-tree simulation 在 58 个路径中报告了 conflict。

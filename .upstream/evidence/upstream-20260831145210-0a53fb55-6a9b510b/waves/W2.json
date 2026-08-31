@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "phase": "U2.6-U2.8",
+  "waveId": "W2",
+  "source": {
+    "customHead": "597e71472371ad3082997eacdf9d78b6f3de4f43",
+    "customTree": "423387193a5130e8fe12149aabeb96f5ffd7ca9f",
+    "baseCommit": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "upstreamTarget": "0a53fb55bea101816fa226bb964ae2bed71c343b",
+    "integrationId": "upstream-20260831145210-0a53fb55-6a9b510b"
+  },
+  "label": "types/contracts/schema",
+  "categories": ["TYPES", "SCHEMA", "PUBLIC_API"],
+  "pathCount": 221,
+  "customChangedPathCount": 32,
+  "overlapPathCount": 32,
+  "criticalPathCount": 72,
+  "highPathCount": 119,
+  "protectedPathCount": 86,
+  "impactedPackageScopes": ["API", "client", "core", "SDK", "session", "storage", "Typert", "public contracts"],
+  "conflictPaths": [],
+  "decision": "Review type, public API, and durable-schema changes with the session format and migration records; automatic acceptance is unavailable.",
+  "tests": {"status": "NOT_RUN_FOR_WAVE", "planned": ["pnpm run typecheck", "pnpm run test:coverage", "pnpm run check:ci:static"]},
+  "evidence": ["../delta.json#waves.W2", "../impact.json", "../manifest.json"],
+  "status": "BLOCKED"
+}

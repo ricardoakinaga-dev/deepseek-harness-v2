@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "phase": "U2.11",
+  "finalStatus": "BLOCKED",
+  "eligibility": "NOT_ELIGIBLE_FOR_PROMOTION",
+  "generatedAt": "2026-08-31T14:29:55.902Z",
+  "integrationId": "upstream-20260831142752-0a53fb55-f83d0bd2",
+  "sourceTuple": {
+    "customBranch": "u2/foundation",
+    "customHeadAtCandidateAttempt": "0851a74eaf93b4499a528af941497882b2bd0a71",
+    "customTreeAtCandidateAttempt": "5a986db7e4df869437cfcbaf4f5d1ce7d462c491",
+    "integratedBase": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "upstreamUrl": "https://github.com/ricardoakinaga-dev/deepseek-harness.git",
+    "upstreamRef": "refs/heads/master",
+    "upstreamTarget": "0a53fb55bea101816fa226bb964ae2bed71c343b"
+  },
+  "policyDigests": {
+    "config": "f5cda5436371f316a6b160d5d11a0e17f43fce5ff258d9f0e1952a43368b9c29",
+    "invariants": "10d644978d832484cdbd6028489310e02d99592863da86967315ee1e258e9956",
+    "ledger": "e8cce2b565f8ab5bb2e4607628fb3d79d10663ef1ff018e254e7a060857f8a52",
+    "protectedPaths": "68315d35dbe57a4c9c13b282e695870c24fc832c1f5e719ad807f7d27ec0bea0",
+    "migrations": "f6f54271bae54651cbb0c478c8e75f6c4ebcfce478e3653956de89250afd25a5"
+  },
+  "repositoryFileSha256": {
+    ".upstream/config.json": "30ec562d3f0440c5bd155d0dffe39c0c0ec0159aaebc244d5896a886e140464c",
+    ".upstream/patch-ledger.json": "6d2235a0e428e91cb7cee497235de385e1edaadb57ad8c2d69c4425fb01c18ce",
+    ".upstream/custom-invariants.json": "c982dee15075ec83954e233c3a44970bbed5356ca31f9f9e704b858818fdad7f",
+    ".upstream/migrations.json": "c128e4ddc90982afd69d3eb7d796a3711dd9a6ecee210b91bc7108ed1753becb",
+    ".upstream/protected-paths.json": "93d7d073f7ec9b7ceccba9c62cfb5a1eb2178b337f52138dde2d7f59f90c09d5",
+    ".upstream/base.json": "0fb0fc2b73c4696c271819c19695ac5597f8c84c9aa6635a9002e71edf0b88a0"
+  },
+  "analysis": {
+    "manifest": "manifest.json",
+    "manifestSha256": "3706e965fc96037a89a644e257fb13e8d8ac05b74a18edf09f31dd8b7a8dace2",
+    "delta": "delta.json",
+    "deltaSha256": "452c89ef2192d2130f17962ee01bccb70eec1eecb80bf49d46d13420a3b38a5d",
+    "risk": "risk.json",
+    "riskSha256": "fb440bead61bac1e1f47b7820a464d9faed98b769f19d7f7e3e0fbd76ad166d3",
+    "impact": "impact.json",
+    "impactSha256": "64b070ca15f80f7dbfd40032762af47ae1c1ea39e9e6626f91c81051c8b1d321",
+    "conflicts": "conflicts/conflicts.json",
+    "conflictsSha256": "4d8b882967d6c049eb10dc2ac9c056e99cabf03f0635ab276e61636aaabe793f",
+    "waveReview": "u2-wave-review.json",
+    "waveReviewSha256": "09952cabf3bdca57ee07d2846b1b07ceb96d56b42848bc111ed6a063bede3aac",
+    "postInitDryRun": {
+      "integrationId": "upstream-20260831142353-0a53fb55-b1b3456b",
+      "manifest": "../upstream-20260831142353-0a53fb55-b1b3456b/manifest.json",
+      "manifestSha256": "ed135e80d77044d8a32f2a984ecd2280b214d6c3bfa627069747c397c516f561"
+    }
+  },
+  "deltaSummary": {
+    "customOnlyCommits": 18,
+    "upstreamOnlyCommits": 1313,
+    "customChangedFiles": 1635,
+    "upstreamChangedFiles": 7202,
+    "overlappingFiles": 743,
+    "durableSchemaPaths": 1102,
+    "publicApiPaths": 407,
+    "affectedPackages": 232,
+    "riskLevel": "CRITICAL",
+    "criticalPaths": 1780,
+    "highPaths": 746,
+    "semanticOverlapPaths": 506,
+    "mergeSimulationClean": false,
+    "gitConflictPaths": 0,
+    "translationPairConflictPaths": 57
+  },
+  "candidateAttempt": {
+    "command": "pnpm exec tsx apps/cli/src/bin.ts update-v2 --json --root /tmp/dsh-u2-20260831-clean",
+    "cliExitCode": 8,
+    "status": "REJECTED",
+    "message": "critical or above-policy risk prevents automatic candidate creation",
+    "candidateBranch": null,
+    "candidateWorktree": null,
+    "candidateMergeCommit": null,
+    "candidateCommit": null,
+    "stateStatus": "REJECTED",
+    "stateEvidenceDirectory": null,
+    "evidenceDirectory": ".upstream/evidence/upstream-20260831142752-0a53fb55-f83d0bd2/",
+    "candidateResourcesCreated": false
+  },
+  "verification": {
+    "status": "NOT_RUN",
+    "reason": "No candidate commit or candidate worktree exists; full validation cannot be represented as a candidate result.",
+    "requiredProfile": "full",
+    "requiredGateCount": 22,
+    "sat003FindingsRemainScoped": true,
+    "controlResults": [
+      {"command": "pnpm exec vitest run packages/runtime-diagnostics/upstream-reconciliation/tests/upstream-reconciliation.spec.ts packages/runtime-diagnostics/upstream-reconciliation/tests/lifecycle.spec.ts", "result": "17 passed"},
+      {"command": "pnpm exec vitest run packages/runtime-diagnostics/upstream-reconciliation/tests/lifecycle.spec.ts", "result": "6 passed"},
+      {"command": "pnpm run custom-invariants:check", "result": "9 of 9 passed on the clean control source"},
+      {"command": "pnpm exec vitest run scripts/engineering/phase5-readiness.spec.ts", "result": "5 of 5 passed on the clean control source"}
+    ],
+    "unrunCandidateGates": ["constraints", "verify-package-paths", "verify-cordis-catalog", "duplication", "lint", "check:ci:static", "test:affected", "test", "test:coverage", "test:snapshot", "test:e2e", "build", "hygiene", "doc-sync", "check:ci:artifacts", "check:ci:linux-primary", "security:check", "phase5:readiness", "phase5:recovery", "phase5:isolation", "phase5:data-security", "release:check"]
+  },
+  "recovery": {
+    "rollbackDrill": "PASS",
+    "rollbackDrillCommand": "pnpm exec vitest run packages/runtime-diagnostics/upstream-reconciliation/tests/lifecycle.spec.ts",
+    "rollbackDrillEvidence": "The 6-test lifecycle run includes verified promotion, exact rollback, failed-gate retention, explicit abort, lock ownership, control-plane rejection, source reinitialization, and large-history checks.",
+    "realCandidateRollback": "NOT_APPLICABLE",
+    "masterMutation": false
+  },
+  "masterProtection": {
+    "branch": "master",
+    "head": "3a7f0ca778b606b484fe2961d2a6ff764d17d201",
+    "tree": "d9f68b27aa7d4c53aaf5167c5a74f0e29dfc1d70",
+    "finalObservedDirtyPathCount": 240,
+    "finalObservedStatusHash": "2676261fb7f5d1e1382a5719bf2108344275564cbc0bbb013ebf5897421dc386",
+    "promotionAttempted": false,
+    "originalCheckoutModified": false
+  },
+  "adversarialReview": {
+    "status": "PENDING",
+    "reviewer": "Godel",
+    "requiredBeforeClosure": true
+  },
+  "decision": {
+    "eligibleForPromotion": false,
+    "promotionAuthorization": "NONE",
+    "noPromotion": true,
+    "blockers": [
+      "CRITICAL aggregate risk: 1,780 critical paths, 746 high-risk paths, and 506 semantic-overlap paths.",
+      "Merge simulation is non-clean and records 57 translation-pair conflict paths.",
+      "The candidate operation was rejected before creating a branch or worktree.",
+      "The complete candidate validation profile was not run and cannot be claimed.",
+      "SAT-003 build, hygiene, documentation, and dirty-readiness findings remain explicitly scoped and are not candidate proof.",
+      "Provider, native-platform, deployment, signing, publication, and production evidence is outside this local authorization."
+    ],
+    "requiredNextAction": "Resolve the recorded wave conflicts and SAT-003 findings in an authorized clean source, rerun fresh analysis and all candidate gates, and repeat adversarial review. Keep master unchanged until a separate explicit promotion decision."
+  }
+}

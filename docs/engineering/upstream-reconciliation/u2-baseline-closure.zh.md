@@ -40,4 +40,4 @@ Original dirty source 重现 SAT-003 readiness timeout signature。Canonical bui
 
 Baseline 足以从 isolated source 审计 proposed base，但不足以声称 verified candidate。每个 SAT-003 finding 及其 owner 和 candidate impact 都保留在 machine record 中。
 
-下一份记录是 [`u2-base-audit.md`](u2-base-audit.md) 的 semantic base audit。该 baseline closure 不写入 integrated base。
+下一份记录是 [`u2-base-audit.zh.md`](u2-base-audit.zh.md) 的 semantic base audit。该 baseline closure 不写入 integrated base。
