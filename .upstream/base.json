@@ -1,10 +1,1 @@
-{
-  "schemaVersion": 1,
-  "repository": "ricardoakinaga-dev/deepseek-harness-v2",
-  "branch": "master",
-  "integratedCommit": null,
-  "integratedAt": null,
-  "integrationCommit": null,
-  "customHeadAtIntegration": null,
-  "upstream": null
-}
+{"branch":"master","customHeadAtIntegration":"082cef4c8c7710e3492191416038a9dc33b109e8","integratedAt":"2026-08-31T14:23:25.650Z","integratedCommit":"b150a551b8d465e31e418e1b2eaf5e79bbb7d28e","integrationCommit":null,"repository":"ricardoakinaga-dev/deepseek-harness-v2","schemaVersion":1,"upstream":{"ref":"refs/heads/master","url":"https://github.com/ricardoakinaga-dev/deepseek-harness.git"}}
