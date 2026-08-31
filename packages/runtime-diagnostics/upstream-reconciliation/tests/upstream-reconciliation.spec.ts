@@ -18,6 +18,7 @@ import {
 import { gitText, runGit } from '../src/git.ts'
 import { UpdateV2Error } from '../src/errors.ts'
 import { safeGateEnvironment } from '../src/invariants.ts'
+import { writeJsonFile } from '../src/state.ts'
 import type { CustomInvariantManifest, FetchedTarget, ProtectedPathPolicy } from '../src/types.ts'
 
 const roots: string[] = []
@@ -68,6 +69,56 @@ describe('upstream reconciliation safety contracts', () => {
     const linkedRoot = join(root, 'linked-repository')
     await symlink(realRoot, linkedRoot, 'dir')
     await expect(loadDocuments(linkedRoot)).rejects.toMatchObject({ code: 'UPSTREAM_CONFIG_INVALID' })
+  })
+
+  it('rebases owned state paths when a checked-in record comes from another worktree', async () => {
+    const root = await fixtureRoot('dsh-upstream-relocated-state-')
+    await writeDefaultDocuments(root)
+    await writeJsonFile(join(root, '.upstream', 'state.json'), {
+      schemaVersion: 1,
+      integrationId: 'relocated-test',
+      status: 'ANALYZED',
+      customHead: null,
+      baseCommit: null,
+      upstream: null,
+      mergeBase: null,
+      candidateBranch: 'integration/upstream/relocated-test',
+      candidateWorktree: '/old-worktree/.worktrees/upstream-v2/relocated-test',
+      candidateMergeCommit: null,
+      candidateCommit: null,
+      evidenceDirectory: '/old-worktree/.upstream/evidence/relocated-test',
+      conflicts: [],
+      staleReason: null,
+      updatedAt: new Date().toISOString(),
+    })
+
+    const documents = await loadDocuments(root)
+    expect(documents.state?.evidenceDirectory).toBe(join(root, '.upstream', 'evidence', 'relocated-test'))
+    expect(documents.state?.candidateWorktree).toBe(join(root, '.worktrees', 'upstream-v2', 'relocated-test'))
+  })
+
+  it('continues rejecting state paths that do not identify an owned relocation', async () => {
+    const root = await fixtureRoot('dsh-upstream-invalid-state-path-')
+    await writeDefaultDocuments(root)
+    await writeJsonFile(join(root, '.upstream', 'state.json'), {
+      schemaVersion: 1,
+      integrationId: 'invalid-path-test',
+      status: 'ANALYZED',
+      customHead: null,
+      baseCommit: null,
+      upstream: null,
+      mergeBase: null,
+      candidateBranch: null,
+      candidateWorktree: null,
+      candidateMergeCommit: null,
+      candidateCommit: null,
+      evidenceDirectory: '/outside/not-evidence/invalid-path-test',
+      conflicts: [],
+      staleReason: null,
+      updatedAt: new Date().toISOString(),
+    })
+
+    await expect(loadDocuments(root)).rejects.toMatchObject({ code: 'UPSTREAM_CONFIG_INVALID' })
   })
 
   it('passes argv data without shell interpretation', async () => {

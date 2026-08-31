@@ -12,7 +12,7 @@ import { runUpdateV2 } from '@deepseek-ai/dsh-upstream-reconciliation'
 const result = await runUpdateV2({ operation: 'dry-run', root: '/work/deepseek-harness-v2' })
 ```
 
-`status` 只读取本地状态。`check` 获取配置的完整 ref，并记录精确分析但不 merge。`dry-run` 还会执行不改变状态的 merge-tree 模拟。`initialize` 提议 common ancestor，只有显式确认后才接受。`run`、`resume`、`verify-candidate`、`promote`、`abort` 和 `rollback` 使用持久化状态机、所有权检查、protected-path policy 和 evidence hash。
+`status` 只读取本地状态。`check` 获取配置的完整 ref，并记录精确分析但不 merge。`dry-run` 还会执行不改变状态的 merge-tree 模拟。`initialize` 提议 common ancestor，只有显式确认后才接受。`run`、`resume`、`verify-candidate`、`promote`、`abort` 和 `rollback` 使用持久化状态机、所有权检查、protected-path policy 和 evidence hash。将状态记录复制到另一个 worktree 后，只有当 integration identifier 能识别出配置目录时，系统才会把受管理的 evidence 和 candidate path 重新锚定到当前 checkout；无关的绝对路径仍然无效。
 
 分析会为大型 delta 生成确定性的 subsystem wave，并按精确 SHA-256 identity 缓存相同的 commit/policy 比较。full validation profile 会记录 repository、static、affected、invariant、regression、coverage、snapshot、E2E、build、hygiene、documentation、artifact、Linux、security、readiness、recovery、isolation、data-security 和 release gate；不可用的 gate 会记录为 `MISSING`。
 

@@ -12,7 +12,7 @@ import { runUpdateV2 } from '@deepseek-ai/dsh-upstream-reconciliation'
 const result = await runUpdateV2({ operation: 'dry-run', root: '/work/deepseek-harness-v2' })
 ```
 
-`status` reads only local state. `check` fetches the configured full ref and records an exact analysis without merging. `dry-run` also performs a non-mutating merge-tree simulation. `initialize` proposes the common ancestor and accepts it only with explicit confirmation. `run`, `resume`, `verify-candidate`, `promote`, `abort`, and `rollback` use the durable state machine, ownership checks, protected-path policy, and evidence hashes.
+`status` reads only local state. `check` fetches the configured full ref and records an exact analysis without merging. `dry-run` also performs a non-mutating merge-tree simulation. `initialize` proposes the common ancestor and accepts it only with explicit confirmation. `run`, `resume`, `verify-candidate`, `promote`, `abort`, and `rollback` use the durable state machine, ownership checks, protected-path policy, and evidence hashes. State records copied between worktrees re-anchor owned evidence and candidate paths to the active checkout only when their integration identifier identifies the configured directory; unrelated absolute paths remain invalid.
 
 Analysis emits deterministic subsystem waves for large deltas and caches identical commit/policy comparisons by an exact SHA-256 identity. A full validation profile records repository, static, affected, invariant, regression, coverage, snapshot, E2E, build, hygiene, documentation, artifact, Linux, security, readiness, recovery, isolation, data-security, and release gates; an unavailable gate is recorded as `MISSING`.
 

@@ -4,7 +4,7 @@ import { randomBytes, createHash } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { hostname } from 'node:os'
 import { access, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { UpdateV2Error } from './errors.ts'
 import { currentCommit, gitText, isAncestor, resolveCommit, runProcess } from './git.ts'
@@ -452,8 +452,8 @@ export async function loadDocuments(root: string, configOverride?: UpdateV2Confi
   )
   const migrations = validateMigrations(await readJsonFile(resolve(stateDirectory, config.migrations), config.migrations))
   const rawState = await readOptionalJson(resolve(stateDirectory, 'state.json'), 'state.json')
-  const state = rawState === null ? null : validateState(rawState)
-  if (state !== null) validateStateOwnership(configuredRoot, config, stateDirectory, state)
+  const parsedState = rawState === null ? null : validateState(rawState)
+  const state = parsedState === null ? null : validateStateOwnership(configuredRoot, config, stateDirectory, parsedState)
   await assertNoSymlinkPath(configuredRoot, resolve(stateDirectory, 'evidence'), 'evidence directory')
   await assertNoSymlinkPath(configuredRoot, resolve(stateDirectory, 'history'), 'history directory')
   return {
@@ -852,28 +852,63 @@ function isNullableCommit(value: unknown): value is string | null {
   return value === null || isCommit(value)
 }
 
-function validateStateOwnership(root: string, config: UpdateV2Config, stateDirectory: string, state: IntegrationState): void {
+/**
+ * Validate owned state paths and rebase them when a record is read from another worktree.
+ * @param root - repository root that owns the current worktree.
+ * @param config - updater configuration naming the owned worktree tree.
+ * @param stateDirectory - resolved control-plane directory for the current worktree.
+ * @param state - parsed integration state.
+ * @returns the state with owned paths anchored to the current worktree.
+ */
+function validateStateOwnership(root: string, config: UpdateV2Config, stateDirectory: string, state: IntegrationState): IntegrationState {
   if (state.integrationId === null) {
     if (state.candidateBranch !== null || state.candidateWorktree !== null || state.evidenceDirectory !== null) {
       throw new UpdateV2Error('UPSTREAM_CONFIG_INVALID', 'state.json has candidate paths without an integrationId')
     }
-    return
+    return state
   }
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/u.test(state.integrationId)) {
     throw new UpdateV2Error('UPSTREAM_CONFIG_INVALID', 'state.json integrationId is not safe')
   }
   const expectedEvidence = resolve(stateDirectory, 'evidence', state.integrationId)
-  if (state.evidenceDirectory !== null && resolve(state.evidenceDirectory) !== expectedEvidence) {
-    throw new UpdateV2Error('UPSTREAM_CONFIG_INVALID', 'state.json evidenceDirectory is outside the updater evidence tree')
+  let normalized = state
+  if (state.evidenceDirectory !== null) {
+    const evidenceDirectory = rebaseOwnedStatePath(
+      state.evidenceDirectory,
+      expectedEvidence,
+      resolve(stateDirectory, 'evidence'),
+      state.integrationId,
+    )
+    if (evidenceDirectory === null) {
+      throw new UpdateV2Error('UPSTREAM_CONFIG_INVALID', 'state.json evidenceDirectory is outside the updater evidence tree')
+    }
+    normalized = { ...normalized, evidenceDirectory }
   }
   const expectedWorktree = resolve(resolveWorktreePath(root, config), state.integrationId)
-  if (state.candidateWorktree !== null && resolve(state.candidateWorktree) !== expectedWorktree) {
-    throw new UpdateV2Error('UPSTREAM_CONFIG_INVALID', 'state.json candidateWorktree is outside the configured worktree tree')
+  if (state.candidateWorktree !== null) {
+    const candidateWorktree = rebaseOwnedStatePath(
+      state.candidateWorktree,
+      expectedWorktree,
+      resolveWorktreePath(root, config),
+      state.integrationId,
+    )
+    if (candidateWorktree === null) {
+      throw new UpdateV2Error('UPSTREAM_CONFIG_INVALID', 'state.json candidateWorktree is outside the configured worktree tree')
+    }
+    normalized = { ...normalized, candidateWorktree }
   }
-  if (state.candidateBranch !== null
-    && state.candidateBranch !== `${config.integrationBranchPrefix}/${state.integrationId}`) {
+  if (normalized.candidateBranch !== null
+    && normalized.candidateBranch !== `${config.integrationBranchPrefix}/${state.integrationId}`) {
     throw new UpdateV2Error('UPSTREAM_CONFIG_INVALID', 'state.json candidateBranch is not owned by the configured prefix')
   }
+  return normalized
+}
+
+function rebaseOwnedStatePath(value: string, expected: string, parent: string, integrationId: string): string | null {
+  const resolved = resolve(value)
+  if (resolved === expected) return expected
+  if (isAbsolute(value) && resolved.endsWith(`${sep}${basename(parent)}${sep}${integrationId}`)) return expected
+  return null
 }
 
 function validateRelativeSpec(value: unknown, label: string): asserts value is string {
