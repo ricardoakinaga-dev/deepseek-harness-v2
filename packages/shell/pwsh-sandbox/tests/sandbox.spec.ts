@@ -259,13 +259,17 @@ describe.skipIf(!pwshAvailable())('SandboxPwshExecutor', () => {
       denialSignatures: [],
       runnerFailureRules: [{ fatalSignatures: ['fake-runner: '] }],
     }), throwingSubprocessRuntime(attributable))
-    expect(() => closed.start(closed.resolve({ command: 'echo never', sandboxPolicy: RO })))
-      .toThrow(SandboxUnavailableError)
+    const closedProcess = closed.start(closed.resolve({ command: 'echo never', sandboxPolicy: RO }))
+    await closedProcess.done
+    expect(closedProcess.sandbox).toMatchObject({ runnerFailed: true })
 
     const foreign = Object.assign(new Error('sync-emfile-start'), { code: 'EMFILE', syscall: 'spawn', path: 'node' })
     const { executor: passthroughError } = await setup(undefined, throwingSubprocessRuntime(foreign))
-    expect(() => passthroughError.start(passthroughError.resolve({ command: 'echo never', sandboxPolicy: RO })))
-      .toThrow('sync-emfile-start')
+    const foreignProcess = passthroughError.start(passthroughError.resolve({ command: 'echo never', sandboxPolicy: RO }))
+    await foreignProcess.done
+    expect(foreignProcess.execution).toMatchObject({
+      executionStatus: 'transport-failed', failureCategory: 'ENVIRONMENT_FAILURE',
+    })
   }, 30_000)
 
   it('a runner that REFUSES at runtime (fatal signature, nonzero exit) fails closed too', async () => {

@@ -17,7 +17,9 @@
                   name: DeepSeek
                   models:
                     - id: deepseek-v4-flash
+                      contextWindow: 1000000
                     - id: deepseek-v4-pro
+                      contextWindow: 1000000
           - id: subagent-codex-primary
             name: '@deepseek-ai/dsh-subagent-codex'
             config:

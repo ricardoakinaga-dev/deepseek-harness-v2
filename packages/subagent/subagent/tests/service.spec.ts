@@ -9,6 +9,7 @@ import SubagentRuntime, {
   snapshotSubagentDescriptor,
   SUBAGENT_DESCRIPTOR_VERSION,
   SubagentError,
+  awaitAgent,
   assertSubagentMaxDepth,
   type ResolvedSubagentStartRequest,
   type SubagentCapabilities,
@@ -216,6 +217,39 @@ describe('SubagentRuntime', () => {
     expect(events).toEqual(['start', 'end'])
     expect(keys).toEqual([parent, parent])
     expect(runIds[0]).toBe(runIds[1])
+  })
+
+  it('awaits a published run without disposing it or polling its status', async () => {
+    const result = Promise.withResolvers<SubagentResult>()
+    let disposed = 0
+    const run: SubagentRun = {
+      id: SessionId('await-child'),
+      localAgent: undefined,
+      result: result.promise,
+      async dispose() { disposed += 1 },
+    }
+
+    const waiting = awaitAgent(run, 5_000)
+    result.resolve({ output: [{ type: 'text', text: 'done' }], stopReason: 'completed' })
+    await expect(waiting).resolves.toMatchObject({ stopReason: 'completed' })
+    expect(disposed).toBe(0)
+  })
+
+  it('distinguishes bounded await timeout and caller cancellation from child results', async () => {
+    const result = Promise.withResolvers<SubagentResult>()
+    const run: SubagentRun = {
+      id: SessionId('await-timeout'),
+      localAgent: undefined,
+      result: result.promise,
+      async dispose() {},
+    }
+    await expect(awaitAgent(run, 1)).rejects.toMatchObject({ code: 'TIMEOUT' })
+    result.resolve({ output: [], stopReason: 'completed' })
+
+    const controller = new AbortController()
+    const cancelled = awaitAgent({ ...run, result: new Promise<SubagentResult>(() => {}) }, 5_000, controller.signal)
+    controller.abort()
+    await expect(cancelled).rejects.toMatchObject({ code: 'CANCELLED' })
   })
 
   it('mints distinct lifecycle identities when provider and child ids repeat', async () => {

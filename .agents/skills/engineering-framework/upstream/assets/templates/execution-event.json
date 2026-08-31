@@ -1,0 +1,11 @@
+{
+  "event_id": "EVT-REPLACE",
+  "timestamp": "0001-01-01T00:00:00Z",
+  "type": "INIT",
+  "task": "TASK-REPLACE",
+  "action": "Replace with the observed material action",
+  "result": "NOT_RUN",
+  "verification": "Replace with an exact evidence reference or explicit absence",
+  "decision": "Replace with the evidence-backed decision",
+  "next_state": "Replace with the resulting state or next action"
+}

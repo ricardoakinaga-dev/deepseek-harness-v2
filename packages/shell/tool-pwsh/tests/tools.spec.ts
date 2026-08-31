@@ -16,6 +16,7 @@ import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve as resolvePath } from 'node:path'
 import { CallId } from '@deepseek-ai/dsh-llm'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH } from '@deepseek-ai/dsh-tools'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
@@ -495,6 +496,21 @@ describe('execution through the bash seam', () => {
     const result = await call(ctx, 'pwsh', { command: 'Start-Sleep -Seconds 60', description: 'sleep' })
     expect(result.isError).toBe(true)
     expect(result.error).toMatchObject({ info: { name: 'AbortError', code: TOOL_ABORTED } })
+  })
+
+  it('persists structured execution metadata alongside the PowerShell result', async () => {
+    const { ctx, bash } = await setup()
+    const execution = finishExecution(startExecution('pwsh', 100, ExecutionId('pwsh-execution')), {
+      finishedAt: 110,
+      exitCode: 7,
+      stdout: 'failure wording that is not parsed',
+    })
+    bash.handler = () => runResult('failure wording that is not parsed', { exitCode: 7, execution })
+    const result = await call(ctx, 'pwsh', { command: 'exit 7', description: 'fail' })
+    expect(result.isError).toBe(false)
+    expect(result.meta).toMatchObject({
+      execution: { tool: 'pwsh', executionStatus: 'failed', semanticStatus: 'failure', failureCategory: 'COMMAND_FAILURE' },
+    })
   })
 })
 
@@ -1042,6 +1058,17 @@ describe('processOutcome', () => {
   it('maps a killed process without a recorded signal (kill raced exit / spawn failure)', () => {
     expect(processOutcome(settled({ status: 'killed', exitCode: null })))
       .toEqual({ status: 'killed', detail: 'killed before exit' })
+  })
+
+  it('maps a transport-failed process to a failed job without changing command exits', () => {
+    const execution = finishExecution(startExecution('pwsh', 10, ExecutionId('spawn-failure')), {
+      finishedAt: 11,
+      transportStatus: 'failed',
+      failureCategory: 'ENVIRONMENT_FAILURE',
+    })
+    expect(processOutcome(settled({ status: 'killed', execution }))).toEqual({
+      status: 'failed', detail: 'execution: ENVIRONMENT_FAILURE', execution,
+    })
   })
 
   it('maps a completed process to its exit code', () => {

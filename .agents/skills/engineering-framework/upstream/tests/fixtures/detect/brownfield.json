@@ -1,0 +1,7 @@
+{
+  "repository": {"has_application_code": true},
+  "request": {"work_mode": "FEATURE", "work_mode_overlays": [], "engineering_tier": "T2_FEATURE"},
+  "documentation": {"lifecycle_stage": "BUILD"},
+  "execution": {"activity": "INSPECT", "status": "READY"},
+  "risk": {"level": "MEDIUM", "blast_radius": "MODULE"}
+}

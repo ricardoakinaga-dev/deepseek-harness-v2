@@ -9,6 +9,7 @@ import { performance } from 'node:perf_hooks'
 import type { Browser, CDPSession, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import {
   CallId,
@@ -84,6 +85,13 @@ const STREAM_DELTAS = Array.from({ length: STREAM_DELTA_COUNT }, (_, index) => {
   if (index === STREAM_DELTA_COUNT - 1) return `${STREAM_DONE_MARKER}.`
   return `chunk-${String(index).padStart(3, '0')} ${'response'.repeat(3)} `
 })
+
+function fixtureExecution(id: string) {
+  return finishExecution(startExecution('web:complex-history', 1, ExecutionId(`complex-history-${id}`)), {
+    finishedAt: 2,
+    exitCode: 0,
+  })
+}
 
 interface ChromiumMetrics {
   readonly [name: string]: number
@@ -290,6 +298,7 @@ function appendToolStep(
         ),
         isError: false,
       }),
+      execution: fixtureExecution(`${String(turn)}-${String(call.index)}`),
     }, { surfaceOp: 'append', sourceEventSeqs: [source.seq] })
   }
 }

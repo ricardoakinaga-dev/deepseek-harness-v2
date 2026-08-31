@@ -37,8 +37,11 @@
                   name: DeepSeek
                   models:
                     - id: deepseek-v4-flash
+                      contextWindow: 1000000
                       inputModalities: [text]
                     - id: deepseek-v4-pro
+                      contextWindow: 1000000
                       inputModalities: [text]
                     - id: deepseek-v4-flash-vision-exp
+                      contextWindow: 1000000
                       inputModalities: [text, image]

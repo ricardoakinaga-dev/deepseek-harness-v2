@@ -21,6 +21,12 @@
       "path": "../../core/session"
     },
     {
+      "path": "../../runtime-diagnostics/quality"
+    },
+    {
+      "path": "../../runtime-diagnostics/quality-local"
+    },
+    {
       "path": "../protocol"
     },
     {

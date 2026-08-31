@@ -1,0 +1,17 @@
+{
+  "id": "VER-REPLACE",
+  "task": null,
+  "timestamp": "0001-01-01T00:00:00Z",
+  "scope": "Replace with the exact verification scope",
+  "procedure": "Replace with the procedure actually executed",
+  "procedure_status": "NOT_EXECUTED",
+  "evidence_kind": "EXPLANATION",
+  "environment": "Replace with the observed environment",
+  "result": "NOT_RUN",
+  "exit_status": null,
+  "evidence": "No PASS is claimed by this record template",
+  "artifacts": [],
+  "limitations": "Replace all REPLACE markers before appending this object to the target ledger",
+  "observed_at": "0001-01-01T00:00:00Z",
+  "freshness": "UNKNOWN"
+}

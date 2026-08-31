@@ -26,3 +26,4 @@
                   name: DeepSeek
                   models:
                     - id: deepseek-v4-flash
+                      contextWindow: 1000000

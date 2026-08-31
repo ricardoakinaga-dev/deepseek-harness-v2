@@ -30,9 +30,14 @@ import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { agentEvents, type Agent, type RequestErrorAction } from '@deepseek-ai/dsh-agent'
 import ToolResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 
 const SIGNAL = new AbortController().signal
 const MODEL = 'test-model'
+
+function resultExecution(id: string) {
+  return finishExecution(startExecution('tool:test', 100, ExecutionId(`compaction-${id}`)), { finishedAt: 101, exitCode: 0 })
+}
 
 function contextModelInfo(provider: string, model: string, contextWindow: number): LlmResolvedModelInfo {
   return {
@@ -198,6 +203,7 @@ function toolConversation(): Session {
         content: [{ type: 'text', text: `result ${turn} `.repeat(300) }],
         isError: false,
       }),
+      execution: resultExecution(`conversation-${turn}`),
     }, { surfaceOp: 'append' })
     session.append('step/end', { turn, step: 1 })
     session.append('turn/end', { turn, reason: { kind: 'completed' } })
@@ -243,6 +249,7 @@ function oversizedToolResult(chars = 3_000, withCompactablePrompt = false): Sess
       content: [{ type: 'text', text: 'X'.repeat(chars) }],
       isError: false,
     }),
+    execution: resultExecution(`oversized-${chars}`),
     meta: { presentation: 'preserved' },
   }, { surfaceOp: 'append' })
   session.append('step/end', { turn: 1, step: 1 })
@@ -626,6 +633,7 @@ describe('pressure measurement and retention', () => {
         content: [{ type: 'text', text: 'result' }],
         isError: false,
       }),
+      execution: resultExecution('single-pair'),
     }, { surfaceOp: 'append' })
     session.append('step/end', { turn: 1, step: 1 })
     const generation = session.surface.replaceGeneration
@@ -788,6 +796,7 @@ describe('pressure measurement and retention', () => {
         content: [{ type: 'text', text: 'result' }],
         isError: false,
       }),
+      execution: resultExecution('below-pressure'),
     }, { surfaceOp: 'append' })
     session.append('step/end', { turn: 1, step: 1 })
 
@@ -1150,12 +1159,16 @@ class ScriptedAdapter extends LlmAdapter {
     private readonly finish: (StreamChunk & { type: 'finish' })['reason'] = { kind: 'stop' },
     private readonly contextWindow = 128_000,
     private readonly rejectOversized = false,
+    private readonly inputModalities?: readonly ('text' | 'image')[],
   ) {
     super()
   }
 
   override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
-    return Promise.resolve(contextModelInfo(provider, model, this.contextWindow))
+    return Promise.resolve({
+      ...contextModelInfo(provider, model, this.contextWindow),
+      ...this.inputModalities === undefined ? {} : { inputModalities: [...this.inputModalities] },
+    })
   }
 
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
@@ -1274,11 +1287,12 @@ async function summarizerHarness(
   config: BasicCompactionConfig = { auto: false },
   contextWindow = 128_000,
   rejectOversized = false,
+  inputModalities?: readonly ('text' | 'image')[],
 ): Promise<{ ctx: Context; adapter: ScriptedAdapter; compact: ExposedCompactionEngine }> {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   void new TokenMeter(ctx)
-  const adapter = new ScriptedAdapter(blocks, finish, contextWindow, rejectOversized)
+  const adapter = new ScriptedAdapter(blocks, finish, contextWindow, rejectOversized, inputModalities)
   ctx.llm.registerAdapter([model], adapter)
   const compact = new ExposedCompactionEngine(ctx, config)
   return { ctx, adapter, compact }
@@ -1589,13 +1603,15 @@ describe('default one-shot summarizer', () => {
     expect(adapter.streamCalls).toBeLessThan(4_096)
   })
 
-  it('rejects image-bearing input when hierarchy would need to split it', async () => {
+  it('retains image-bearing input while hierarchy splits it', async () => {
     const { adapter, compact } = await summarizerHarness(
       [{ type: 'text', text: 'unused' }],
       undefined,
       MODEL,
       { auto: false, maxTokens: 100, safetyMarginTokens: 0, minChunkTokens: 32 },
       1_200,
+      false,
+      ['text', 'image'],
     )
     const image = {
       type: 'image' as const,
@@ -1615,16 +1631,50 @@ describe('default one-shot summarizer', () => {
       })),
     ]
 
-    await expect(compact.runSummarize({ messages }, agent(conversation(1), MODEL)))
-      .rejects.toMatchObject({
-        name: 'CompactionFailure',
-        code: 'MULTIMODAL_COMPACTION_UNSUPPORTED',
-      })
-    expect(adapter.streamCalls).toBe(0)
+    const output = await compact.runSummarize({ messages }, agent(conversation(1), MODEL))
+    expect(output.strategy).toBe('hierarchical')
+    expect(adapter.streamCalls).toBeGreaterThan(0)
+    expect(adapter.optionsHistory.some(options => options.messages.some(message =>
+      message.content.some(block => block.type === 'image')))).toBe(true)
+  })
+
+  it('rejects image-bearing compaction when the route does not advertise image support', async () => {
+    const { compact } = await summarizerHarness(
+      [{ type: 'text', text: 'unused' }],
+      undefined,
+      MODEL,
+      { auto: false, maxTokens: 100, safetyMarginTokens: 0 },
+      1_200,
+      false,
+      ['text'],
+    )
+    const image = {
+      type: 'image' as const,
+      attachment: {
+        attachmentId: AttachmentId(`sha256:${'e'.repeat(64)}`),
+        mediaType: 'image/png' as const,
+        bytes: 1,
+        width: 1,
+        height: 1,
+      },
+    }
+    await expect(compact.runSummarize({
+      messages: [createUserMessage({ content: [image], source: { kind: 'plugin', plugin: 'test' } })],
+    }, agent(conversation(1), MODEL))).rejects.toMatchObject({
+      code: 'MULTIMODAL_COMPACTION_UNSUPPORTED',
+    })
   })
 
   it('replays the conversation prefix and appends the instruction as the final message', async () => {
-    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
+    const { adapter, compact } = await summarizerHarness(
+      [{ type: 'text', text: 'summary' }],
+      undefined,
+      MODEL,
+      undefined,
+      undefined,
+      false,
+      ['text', 'image'],
+    )
     const tools = [{ name: 'do_thing', description: 'd', parameters: { type: 'object' } }]
     const prefix: Message = createUserMessage({
       content: [

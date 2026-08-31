@@ -18,6 +18,11 @@ import {
   CallId,
   MessageId,
 } from '@deepseek-ai/dsh-llm'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
+
+function resultExecution(id: string) {
+  return finishExecution(startExecution('tool:test', 100, ExecutionId(`surface-${id}`)), { finishedAt: 101, exitCode: 0 })
+}
 
 /** Build a minimal session with turn boundaries and a single user message. */
 function surfaceSession(): Session {
@@ -72,6 +77,7 @@ function toolResultEvent(
         content: [{ type: 'text', text: `result ${seq}` }],
         isError: false,
       }),
+      execution: resultExecution(`event-${seq}`),
     },
     surfaceOp,
     ...sourceEventSeqs === undefined ? {} : { sourceEventSeqs },
@@ -207,6 +213,7 @@ describe('foldSurface tool-result rewrites', () => {
         data: {
           ...data,
           message: freezeMessage({ ...data.message, id: MessageId('meta-message') }),
+          execution: resultExecution('meta'),
           meta,
         },
       } as SessionEvent
@@ -464,6 +471,7 @@ describe('SurfaceManager', () => {
         content: [{ type: 'text', text: 'ok' }],
         isError: false,
       }),
+      execution: resultExecution('incremental'),
     }, { surfaceOp: 'append' })
     expect(s.surface.nodes.length).toBe(3)
     expect(s.surface.nodes[2]!).toBe(4) // seq 4: after turn/end at seq 3
@@ -478,6 +486,7 @@ describe('SurfaceManager', () => {
         content: [{ type: 'text', text: 'ok' }],
         isError: false,
       }),
+      execution: resultExecution('replay'),
     }, { surfaceOp: 'append' })
     const replayed = Session.create(SessionId('replay'), [...original.events])
     expect(replayed.surface.nodes).toEqual([1, 2, 4])

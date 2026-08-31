@@ -68,8 +68,9 @@ interface ShellExecRequest {
 ```ts type-equiv
 /**
  * A resolved execution spec. {@link ShellExecutor.resolve} fills and caps the
- * required fields; {@link ShellExecutor.start} ignores `timeoutMs` because
- * background processes have no executor timeout.
+ * required fields; both {@link ShellExecutor.run} and {@link ShellExecutor.start}
+ * apply the resolved timeout, with background settlement recording a timeout
+ * in {@link ShellProcess.execution}.
  */
 interface ShellExecSpec {
   command: string
@@ -133,6 +134,8 @@ interface ShellRunResult {
   stderr: CollectedOutput
   /** Sandbox execution facts, absent for an unsandboxed executor. */
   sandbox?: ShellSandboxInfo
+  /** Structured lifecycle and semantic facts for this foreground execution. */
+  execution?: ExecutionResult
 }
 ```
 
@@ -186,6 +189,8 @@ interface ShellProcess {
   readonly done: Promise<void>
   /** Sandbox facts, stamped once a confined process settles. */
   sandbox?: ShellSandboxInfo
+  /** Structured lifecycle and semantic facts, available after {@link done} settles. */
+  execution?: ExecutionResult
   /**
    * Read output produced since the previous read (consuming — consecutive
    * reads never re-deliver). Reads that lost data flag `lossy` and point at
@@ -237,7 +242,7 @@ Abstract bash execution service. Subclass, implement the abstract methods, and l
 Implementations must honor these semantics:
 
 - run rejects only for infrastructure failures. Nonzero exits, timeout kills, and abort kills resolve with a ShellRunResult.
-- start returns immediately; no timeout applies to background processes. `done` settles at process close and never rejects; spawn failures settle as `killed` with the error on stderr.
+- start returns immediately; the resolved `timeoutMs` applies to background processes and is recorded in their execution facts. `done` settles at process close and never rejects; spawn failures settle as `killed` with the error on stderr.
 - ShellProcess.readOutput is incremental: consecutive reads never repeat output. Lossy reads report truncation and available spill files.
 - A still-running background process is stopped and awaited when its owning composition tears down. With the subprocess seam that boundary is `ctx.subprocess` disposal, so a background process survives an executor-only reload.
 
@@ -300,4 +305,29 @@ list(): BashEnvVariableInfo[]
 Types: [DshEnvironment](subprocess.zh.md) · [ToolExecution](tools.zh.md)
 
 Source: [`packages/shell/shell-env/src/index.ts`](../../packages/shell/shell-env/src/index.ts)
+
+<a id="shell-events"></a>
+
+### `shell/*` events
+
+<a id="shellexecution--emit"></a>
+
+#### `shell/execution` — emit
+
+Live diagnostic feed for every foreground or background shell settlement. The event is machine-oriented and is not a substitute for model-visible session events; consumers that persist it must bind it to their own log.
+
+```ts cordis-catalog
+/**
+ * Live diagnostic feed for every foreground or background shell settlement.
+ * The event is machine-oriented and is not a substitute for model-visible
+ * session events; consumers that persist it must bind it to their own log.
+ * @param execution - immutable structured lifecycle and semantic facts.
+ * @mode emit
+ */
+'shell/execution'(execution: ExecutionResult): void
+```
+
+Types: [ExecutionResult](execution.zh.md)
+
+Source: [`packages/shell/shell/src/index.ts`](../../packages/shell/shell/src/index.ts)
 <!-- END GENERATED cordis-surface -->

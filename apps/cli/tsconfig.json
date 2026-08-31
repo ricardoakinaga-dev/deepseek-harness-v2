@@ -45,6 +45,12 @@
       "path": "../../packages/core/session"
     },
     {
+      "path": "../../packages/runtime-diagnostics/quality"
+    },
+    {
+      "path": "../../packages/runtime-diagnostics/quality-local"
+    },
+    {
       "path": "../../packages/core/system-prompt"
     },
     {
@@ -61,6 +67,9 @@
     },
     {
       "path": "../../packages/util/extension-security"
+    },
+    {
+      "path": "../../packages/runtime-diagnostics/upstream-reconciliation"
     },
     {
       "path": "../../packages/fs/fs"

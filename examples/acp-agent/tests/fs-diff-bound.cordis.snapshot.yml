@@ -44,3 +44,4 @@
                       reasoningEfforts: ['off', 'low', 'high', 'max']
                       defaultReasoningEffort: max
                     - id: deepseek-v4-pro
+                      contextWindow: 1000000

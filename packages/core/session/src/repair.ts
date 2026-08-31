@@ -7,6 +7,7 @@
 
 import { MessageId, freezeMessage, type CallId } from '@deepseek-ai/dsh-llm'
 import type { ToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 import type { SessionEvent } from './types.ts'
 
 /** Recovery code for an assistant tool request that never reached a recorded call start. */
@@ -29,7 +30,7 @@ export function interruptedTurnClosers(events: readonly SessionEvent[]): Session
   let openStep: number | null = null
   // Reset at each turn boundary so earlier calls cannot leak into tail repair.
   // Assistant blocks register calls; later `tool/call` events add their seqs to `sourceEventSeqs`.
-  const pendingCalls = new Map<CallId, { step: number; callSeq?: number }>()
+  const pendingCalls = new Map<CallId, { step: number; name: string; callSeq?: number }>()
   for (const event of events) {
     switch (event.type) {
       case 'turn/start':
@@ -53,7 +54,7 @@ export function interruptedTurnClosers(events: readonly SessionEvent[]): Session
         // The assistant message carries the tool-call blocks; each is pending
         // until a tool/result event with the same callId is logged.
         for (const block of event.data.message.content) {
-          if (block.type === 'tool-call') pendingCalls.set(block.id, { step: event.data.step })
+          if (block.type === 'tool-call') pendingCalls.set(block.id, { step: event.data.step, name: block.name })
         }
         break
       case 'tool/call':
@@ -88,8 +89,14 @@ export function interruptedTurnClosers(events: readonly SessionEvent[]): Session
 
   // Close calls before their step: providers reject dangling assistant calls,
   // and Map insertion order preserves their transcript order.
-  for (const [callId, { step, callSeq }] of pendingCalls) {
+  for (const [callId, { step, name, callSeq }] of pendingCalls) {
     const started = callSeq !== undefined
+    const tool = name.trim().length > 0 ? `tool:${name}` : 'tool:unknown'
+    const execution = finishExecution(startExecution(tool, time, ExecutionId(`recovery-${String(callId)}-${seq}`)), {
+      finishedAt: time,
+      semanticStatus: 'unknown',
+      failureCategory: 'UNKNOWN_FAILURE',
+    })
     const message: ToolResultMessage = freezeMessage({
       id: MessageId(`interrupted-tool-result-${callId}-${seq}`),
       role: 'user',
@@ -117,6 +124,7 @@ export function interruptedTurnClosers(events: readonly SessionEvent[]): Session
         error: started
           ? { name: 'ToolOutcomeUnknownError', code: TOOL_OUTCOME_UNKNOWN }
           : { name: 'ToolNotStartedError', code: TOOL_NOT_STARTED },
+        execution,
       },
       surfaceOp: 'append',
       ...started ? { sourceEventSeqs: [callSeq] } : {},

@@ -16,6 +16,8 @@ import type { JsonValue, UserMessage } from '@deepseek-ai/dsh-session'
 import { redactJsonObject, redactJsonObjectText, REDACTED_JSON_OBJECT } from '@deepseek-ai/dsh-redaction'
 import type { ToolProviderResult } from '@deepseek-ai/dsh-system-prompt'
 import type { CodeRuntime } from '@deepseek-ai/dsh-code-runtime'
+import { assertExecutionResult, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
+import type { ExecutionFacts, ExecutionFailureCategory, ExecutionResult, ExecutionStart } from '@deepseek-ai/dsh-execution-result'
 // Type-only: makes `ctx.get('approval')` resolve to the ApprovalService
 // augmentation. The seam stays optional at runtime — see `serviceAsk`.
 import type {} from '@deepseek-ai/dsh-user-approval'
@@ -216,7 +218,7 @@ export interface ToolOutputDefinition {
   /** Pure projection from validated arguments and value to Native/model content. */
   render(args: unknown, value: JsonValue): ContentBlock[]
   /** Pure replayable presentation projection, computed only for top-level calls. */
-  presentationMeta?(args: unknown, value: JsonValue): JsonValue
+  presentationMeta?(args: unknown, value: JsonValue): JsonValue | undefined
 }
 
 /** A registered tool: its schema plus the execution function. */
@@ -312,6 +314,8 @@ export interface ToolResult {
   content: ContentBlock[]
   /** Whether the call failed. */
   isError: boolean
+  /** Structured lifecycle and semantic facts for this complete tool invocation. */
+  execution?: ExecutionResult
   /**
    * The tool-private presentation payload projected by its output declaration
    * and threaded verbatim from the `tool/result` event. Absent when the tool
@@ -384,6 +388,8 @@ export interface CodeDispatchLog {
   readonly name: string
   /** Whether the sub-call settled as an error. */
   readonly isError: boolean
+  /** Structured facts for the nested tool invocation. */
+  readonly execution: ExecutionResult
   /** The sub-call's complete model-facing content (the settle event's default payload). */
   readonly content: ContentBlock[]
 }
@@ -578,6 +584,8 @@ export interface ToolExecutionSuccess {
   readonly value: JsonValue
   readonly content: ContentBlock[]
   readonly error?: never
+  /** Structured lifecycle and semantic facts for this complete tool invocation. */
+  readonly execution?: ExecutionResult
   readonly meta?: JsonValue
   readonly additionalContexts?: UserMessage[]
   /** The agent loop stops after committing this successful result batch. */
@@ -590,6 +598,8 @@ export interface ToolExecutionFailure {
   readonly error: ToolFailure
   readonly value?: never
   readonly content: ContentBlock[]
+  /** Structured lifecycle and semantic facts for this complete tool invocation. */
+  readonly execution?: ExecutionResult
   readonly meta?: JsonValue
   readonly additionalContexts?: UserMessage[]
   readonly concludesTurn?: never
@@ -825,6 +835,8 @@ export class ToolRuntime extends Service {
   private concludingExecutions = new WeakSet<ToolExecution>()
   /** Original caller cancellation, kept outside the wrapper-mutable execution object. */
   private cancellationStates = new WeakMap<ToolRunContext, ToolCancellationState>()
+  /** Start facts retained until the final result receives universal execution facts. */
+  private executionStarts = new WeakMap<ToolRunContext, ExecutionStart>()
   /** Definition-owned final content transform snapshotted before policy begins. */
   private contentFinalizers = new WeakMap<ToolRunContext, ToolDefinition['finalizeContent']>()
   private readonly layers = new ScopedLayers(
@@ -1418,6 +1430,9 @@ export class ToolRuntime extends Service {
     const callId = exec.callId
     const rootCallId = exec.rootCallId ?? callId
     const name = exec.name
+    const executionStart = startExecution(
+      `tool:${typeof name === 'string' && name.trim().length > 0 ? name : 'unknown'}`,
+    )
     const agent = exec.agent
     const parent = exec.parent
     const signal = exec.signal
@@ -1466,6 +1481,7 @@ export class ToolRuntime extends Service {
       }
       const execution: MutableToolRunContext = { ...base, arguments: deepFreeze(detached) }
       this.deferredContexts.set(execution, deferredContexts)
+      this.executionStarts.set(execution, executionStart)
       this.contentFinalizers.set(execution, finalizerFor())
       this.cancellationStates.set(execution, {
         callerSignal: signal,
@@ -1496,6 +1512,7 @@ export class ToolRuntime extends Service {
       return { kind: 'ready', exec: execution }
     } catch (error: unknown) {
       const execution: MutableToolRunContext = { ...base, arguments: undefined }
+      this.executionStarts.set(execution, executionStart)
       this.contentFinalizers.set(execution, finalizerFor())
       return { kind: 'final-result', exec: execution, result: toolErrorResult(error) }
     }
@@ -1680,20 +1697,50 @@ export class ToolRuntime extends Service {
    * @internal
    */
   private finishScheduledExecution(exec: ToolRunContext, result: ToolExecutionResult): ToolExecutionResult {
+    let withExecution: ToolExecutionResult
+    try {
+      withExecution = this.attachExecution(exec, result)
+    } catch (error: unknown) {
+      withExecution = this.attachExecution(exec, toolErrorResult(error))
+    }
     let materializedResult: ToolExecutionResult
     try {
-      materializedResult = this.materializeFinalResult(result)
+      materializedResult = this.materializeFinalResult(withExecution)
     } catch (error: unknown) {
-      materializedResult = this.materializeFinalResult(toolErrorResult(error))
+      materializedResult = this.materializeFinalResult(this.attachExecution(exec, toolErrorResult(error)))
     }
     let finalResult: ToolExecutionResult
     try {
       finalResult = this.materializeFinalResult(this.applyFinalContent(exec, materializedResult))
     } catch (error: unknown) {
-      finalResult = this.materializeFinalResult(toolErrorResult(error))
+      finalResult = this.materializeFinalResult(this.attachExecution(exec, toolErrorResult(error)))
     }
     this.notifyResult(exec, finalResult)
     return finalResult
+  }
+
+  /** Attach one validated result to every tool outcome before publication. */
+  private attachExecution(exec: ToolRunContext, result: ToolExecutionResult): ToolExecutionResult {
+    if (result.execution !== undefined) {
+      assertExecutionResult(result.execution)
+      const owner = this.executionOwners.get(result.execution)
+      if (owner !== undefined && owner !== exec.token) {
+        // A provider may return the same structured object twice by mistake.
+        // Drop the old facts and let this invocation receive its own terminal
+        // result instead of publishing a cross-call execution transplant.
+        const { execution: _execution, ...withoutExecution } = result
+        return this.attachExecution(exec, withoutExecution)
+      }
+      this.executionOwners.set(result.execution, exec.token)
+      return result
+    }
+    const start = this.executionStarts.get(exec)
+    /* v8 ignore next -- only registry-minted executions reach the final stage */
+    if (start === undefined) throw new Error('tool registry execution invariant violated: missing execution start')
+    const execution = finishExecution(start, result.isError
+      ? toolFailureExecutionFacts(result.error)
+      : { exitCode: 0, semanticStatus: 'success' })
+    return this.markCanonical(exec, { ...result, execution })
   }
 
   /** Apply the snapshotted tool-owned content transform without exposing other result fields. */
@@ -1833,6 +1880,8 @@ export class ToolRuntime extends Service {
 
   /** Registry-normalized results and the exact dispatch that validated each value. */
   private readonly canonicalResults = new WeakMap<object, ToolExecutionToken>()
+  /** Execution facts and the exact dispatch that first published them. */
+  private readonly executionOwners = new WeakMap<object, ToolExecutionToken>()
 
   /** Mark one registry-normalized result as canonical only for its owning dispatch. */
   private markCanonical<T extends ToolExecutionResult>(exec: ToolExecution, result: T): T {
@@ -1846,6 +1895,7 @@ export class ToolRuntime extends Service {
     const violations = validateJsonSchemaValue(tool.output.schema, detached, 'value')
     if (violations.length > 0) throw new ToolOutputError(tool.name, violations)
     const value = deepFreeze(detached)
+    const execution = executionFromValue(value)
     let rendered: ContentBlock[]
     try {
       rendered = tool.output.render(exec.arguments, value)
@@ -1855,19 +1905,20 @@ export class ToolRuntime extends Service {
     const content = snapshotProjection(tool.name, 'render', rendered)
     let meta: JsonValue | undefined
     if (exec.parent === undefined && tool.output.presentationMeta !== undefined) {
-      let projected: JsonValue
+      let projected: JsonValue | undefined
       try {
         projected = tool.output.presentationMeta(exec.arguments, value)
       } catch (error: unknown) {
         throw projectionError(tool.name, 'presentationMeta', error)
       }
-      meta = snapshotProjection(tool.name, 'presentationMeta', projected)
+      if (projected !== undefined) meta = snapshotProjection(tool.name, 'presentationMeta', projected)
     }
     const concludesTurn = this.concludingExecutions.has(exec)
     return this.markCanonical(exec, this.materializeFinalResult({
       isError: false,
       value,
       content,
+      ...execution === undefined ? {} : { execution },
       ...meta !== undefined ? { meta } : {},
       ...concludesTurn ? { concludesTurn: true as const } : {},
     }) as ToolExecutionSuccess)
@@ -1876,11 +1927,22 @@ export class ToolRuntime extends Service {
   /** Normalize an around-dispatch wrapper's authored result through the owning output contract. */
   private normalizeDispatchResult(exec: ToolExecution, result: ToolExecutionResult): ToolExecutionResult {
     if (this.canonicalResults.get(result) === exec.token) return result
+    // A registry-canonical result belongs to the dispatch that produced it.
+    // Reusing that object in another dispatch must not transplant process facts
+    // into the second call; the second call receives a fresh registry result
+    // from attachExecution() after its value has been normalized.
+    const resultOwner = this.canonicalResults.get(result)
+    const executionOwner = result.execution === undefined ? undefined : this.executionOwners.get(result.execution)
+    const execution = resultOwner !== undefined && resultOwner !== exec.token
+      || executionOwner !== undefined && executionOwner !== exec.token
+      ? undefined
+      : result.execution
     if (result.isError) {
       return this.markCanonical(exec, {
         isError: true,
         error: result.error,
         content: result.content,
+        ...execution !== undefined ? { execution } : {},
         ...result.meta !== undefined ? { meta: result.meta } : {},
         ...result.additionalContexts !== undefined ? { additionalContexts: result.additionalContexts } : {},
       })
@@ -1890,6 +1952,7 @@ export class ToolRuntime extends Service {
     const normalized = this.createSuccessResult(exec, tool, result.value)
     return this.markCanonical(exec, {
       ...normalized,
+      ...execution !== undefined ? { execution } : {},
       ...result.additionalContexts !== undefined ? { additionalContexts: result.additionalContexts } : {},
     })
   }
@@ -1898,6 +1961,7 @@ export class ToolRuntime extends Service {
   private materializeFinalResult(result: ToolExecutionResult): ToolExecutionResult {
     const presentation = {
       content: result.content,
+      ...result.execution !== undefined ? { execution: result.execution } : {},
       ...result.meta !== undefined ? { meta: result.meta } : {},
       ...result.additionalContexts !== undefined ? { additionalContexts: result.additionalContexts } : {},
     }
@@ -1921,11 +1985,57 @@ function createExecutionToken(): ToolExecutionToken {
 function toolErrorResult(error: unknown): ToolExecutionResult {
   const info = errorInfo(error)
   const message = errorMessage(error)
+  const execution = executionFromError(error)
   return {
     content: [{ type: 'text', text: `Error: ${message}` }],
     isError: true,
     error: { message, ...info ? { info } : {} },
+    ...execution === undefined ? {} : {
+      execution,
+      // Preserve the established shell-tool presentation metadata while the
+      // first-class field gives every caller one common structured location.
+      meta: { execution: execution as unknown as JsonValue } as JsonValue,
+    },
   }
+}
+
+/** Reuse an execution result embedded in a capability value such as shell output. */
+function executionFromValue(value: JsonValue): ExecutionResult | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const candidate = (value as Record<string, unknown>).execution
+  if (candidate === undefined) return undefined
+  assertExecutionResult(candidate as ExecutionResult)
+  return candidate as ExecutionResult
+}
+
+/** Recover structured execution facts attached by a capability error. */
+function executionFromError(error: unknown): ExecutionResult | undefined {
+  if (typeof error !== 'object' || error === null) return undefined
+  try {
+    const candidate = (error as { readonly execution?: unknown }).execution
+    if (candidate === undefined) return undefined
+    assertExecutionResult(candidate as ExecutionResult)
+    return candidate as ExecutionResult
+  } catch {
+    // Error objects are an untrusted provider boundary; a malformed diagnostic
+    // must not prevent the original tool failure from reaching the model.
+    return undefined
+  }
+}
+
+/** Convert a normalized tool failure into terminal facts for the invocation envelope. */
+function toolFailureExecutionFacts(error: ToolFailure): ExecutionFacts {
+  const code = error.info?.code
+  if (code === TOOL_ABORTED || code === TOOL_ABORTED_BEFORE_DISPATCH) {
+    return { cancelled: true, failureCategory: 'CANCELLED' }
+  }
+  // The timeout guard owns this protocol code but the registry owns the
+  // durable execution classification, so keep the cross-plugin mapping here.
+  if (code === 'TOOL_TIMEOUT') return { timedOut: true, failureCategory: 'TIMEOUT' }
+  const failureCategory: ExecutionFailureCategory = code === 'UNKNOWN_TOOL'
+    ? 'TOOL_PROTOCOL_ERROR'
+    : 'TOOL_EXECUTION_ERROR'
+  return { semanticStatus: 'failure', failureCategory }
 }
 
 /** Read live abort state across an await without treating it as synchronously immutable. */

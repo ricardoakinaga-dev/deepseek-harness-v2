@@ -938,6 +938,12 @@ it('packed ACP fixture retains every chunk row kind without changing the logical
         id?: unknown
         inserted?: Array<{ id?: unknown }>
         message?: { id?: unknown }
+        execution?: {
+          executionId?: unknown
+          startedAt?: unknown
+          finishedAt?: unknown
+          durationMs?: unknown
+        }
       }
     }
     delete cloned.time
@@ -948,6 +954,12 @@ it('packed ACP fixture retains every chunk row kind without changing the logical
     if (cloned.type === 'assistant/message'
       || cloned.type === 'tool/result') {
       delete cloned.data?.message?.id
+    }
+    if (cloned.type === 'tool/result' && cloned.data?.execution !== undefined) {
+      cloned.data.execution.executionId = '{{executionId}}'
+      cloned.data.execution.startedAt = 0
+      cloned.data.execution.finishedAt = 0
+      cloned.data.execution.durationMs = 0
     }
     if (cloned.type === 'hook/result') delete cloned.data?.durationMs
     return cloned

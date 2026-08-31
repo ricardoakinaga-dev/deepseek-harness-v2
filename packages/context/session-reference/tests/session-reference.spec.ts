@@ -13,7 +13,15 @@ import SessionReferenceResolver, {
   type Config,
   type SessionReferenceErrorCode,
 } from '@deepseek-ai/dsh-session-reference'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 import { stringifyTagSafeJson } from '../src/serialization.ts'
+
+function fixtureExecution() {
+  return finishExecution(startExecution('session-reference:test', 1, ExecutionId('session-reference-tool')), {
+    finishedAt: 2,
+    exitCode: 0,
+  })
+}
 
 class TestSessionQueryEngine extends SessionQueryEngine {
   override searchSessions(
@@ -126,6 +134,7 @@ function appendConversation(session: Session): void {
         content: [{ type: 'text', text: 'tool output' }],
         isError: false,
       }),
+      execution: fixtureExecution(),
     },
     { surfaceOp: 'append' },
   )

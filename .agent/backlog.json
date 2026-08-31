@@ -143,6 +143,32 @@
       "acceptance_summary": "Validate fresh Phase 5 evidence by target and scope, implement DEFERRED semantics, reject stale/missing/partial/cross-target proof, and expose a read-only readiness CLI surface with bilingual documentation.",
       "evidence_refs": ["scripts/engineering/phase5-readiness.ts", "scripts/engineering/phase5-readiness.spec.ts", "apps/cli/src/readiness.ts", "artifacts/engineering/phase5/readiness.json", "docs/engineering/phase5/final-audit.md"],
       "next_action": "Keep both scopes at MVP until the required partial and deferred dimensions have current approved evidence"
+    },
+    {
+      "id": "SAT-003",
+      "title": "Implement the executable runtime quality, evidence, arbitration, and recovery kernel",
+      "stage": "BUILD",
+      "priority": "critical",
+      "status": "IN_PROGRESS",
+      "origin": "user-program:pasted-text-1.txt",
+      "dependencies": ["P5-001"],
+      "owner": "lead",
+      "acceptance_summary": "Add typed execution outcomes, capability snapshots, quality/evidence/conflict ledgers, authoritative arbitration and attestation, score/convergence signals, guarded edits, artifact/context controls, and event-backed runtime integration with hostile tests and explicit external limits.",
+      "evidence_refs": [".agent/plans/sat3-runtime-modernization.md", ".gauntlet/sat3-state.md", ".agent/authority.jsonl#AUTH-SAT-003-LOCAL"],
+      "next_action": "Implement the zero-dependency execution and guarded-edit contracts, then add the quality service and session event vocabulary"
+    },
+    {
+      "id": "UPR-001",
+      "title": "Build the upstream reconciliation engine and public dsh update-v2 workflow",
+      "stage": "AUDIT",
+      "priority": "critical",
+      "status": "BLOCKED",
+      "origin": "user-program:pasted-text-1.txt",
+      "dependencies": [],
+      "owner": "lead",
+      "acceptance_summary": "Treat upstream as input, analyze the exact 1313-commit divergence, preserve the custom base and invariants, build an isolated durable candidate with deterministic risk/conflict/evidence handling, expose all requested read-only and promotion lifecycle modes, and perform one real non-promoting reconciliation attempt without mutating master.",
+      "evidence_refs": [".agent/plans/upstream-reconciliation.md", ".gauntlet/upstream-reconciliation-state.md", ".agent/authority.jsonl#AUTH-UPR-001-LOCAL", ".agent/verification.jsonl#VER-UPR-001-AUDIT-BLOCKED", ".upstream/state.json", ".upstream/evidence/upstream-20260831022802-0a53fb55-d7c35178", "packages/runtime-diagnostics/upstream-reconciliation/tests/lifecycle.spec.ts", "docs/engineering/upstream-reconciliation/first-reconciliation.md", "docs/engineering/upstream-reconciliation/final-audit.md", "docs/upstream-integration/README.md", "docs/security/upstream-reconciliation-threat-model.md"],
+      "next_action": "Obtain explicit review of the proposed base and a clean authorized checkout before base initialization; keep the first real reconciliation uninitialized and non-promoting"
     }
   ]
 }

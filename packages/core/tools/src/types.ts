@@ -6,6 +6,7 @@
 
 import type { CallId } from '@deepseek-ai/dsh-llm/brand'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
+import type { ExecutionResult } from '@deepseek-ai/dsh-execution-result'
 
 /** Payload recorded when one nested Code Mode Tool dispatch starts. */
 export interface CodeDispatchStartEventData {
@@ -20,6 +21,8 @@ export interface CodeDispatchStartEventData {
 export interface CodeDispatchEventData extends CodeDispatchStartEventData {
   isError: boolean
   content: ContentBlock[]
+  /** Complete structured facts for the nested tool invocation. */
+  execution: ExecutionResult
 }
 
 declare module '@deepseek-ai/dsh-session/types' {

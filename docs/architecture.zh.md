@@ -36,6 +36,8 @@ dsh --profile web --dump-config
 
 组装机制见 [app-boot](../packages/boot/app-boot/README.zh.md#profiles)；配置字段见生成的[配置目录](config-catalog.zh.md)。
 
+运行时诊断与循环主干分离。`dsh-execution-result` 记录传输、生命周期、语义、重试、输出和故障事实；`dsh-quality` 与 `dsh-quality-local` 通过 `ctx.quality` 和 `quality/*` 会话事件记录绑定修订号的 evidence、artifact 分数、收敛、仲裁、恢复状态与完成 attestation。消费方将这些事实附加到各自拥有的工具或任务投影中，因此命令的语义失败不会被误认为 dispatch 失败。
+
 ## 核心包
 
 以下是向 Cordis 树贡献内容的部分核心包。

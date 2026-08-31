@@ -5,7 +5,12 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { contentHasImage, createUserMessage, BlockAssembler, LlmError } from '@deepseek-ai/dsh-llm'
+import {
+  contentHasImage,
+  createUserMessage,
+  BlockAssembler,
+  LlmError,
+} from '@deepseek-ai/dsh-llm'
 import type {
   ContentBlock, FinishReason, GenerateOptions, Message, TokenUsage, ToolSchema,
 } from '@deepseek-ai/dsh-llm'
@@ -206,6 +211,14 @@ export async function summarizeWithLlm(
   }
 
   const prepared = await prepareSummarizerCall(ctx, config, target, signal)
+  if (input.messages.some(message => contentHasImage(message.content))
+    && !prepared.inputModalities?.includes('image')) {
+    throw new CompactionFailure(
+      'MULTIMODAL_COMPACTION_UNSUPPORTED',
+      `summarizer ${target.provider}/${target.model} does not preserve image input; use a vision route or checkpoint before retrying`,
+      { provider: target.provider, model: target.model },
+    )
+  }
   const instruction = compactionInstructionMessage()
   const budget = buildSummaryBudget(
     config,
@@ -296,6 +309,14 @@ async function summarizeOneShot(
 ): Promise<SummaryResult> {
   signal?.throwIfAborted()
   let call = prepared ?? await prepareSummarizerCall(ctx, config, target, signal)
+  if (input.messages.some(message => contentHasImage(message.content))
+    && !call.inputModalities?.includes('image')) {
+    throw new CompactionFailure(
+      'MULTIMODAL_COMPACTION_UNSUPPORTED',
+      `summarizer ${target.provider}/${target.model} does not preserve image input; use a vision route or checkpoint before retrying`,
+      { provider: target.provider, model: target.model },
+    )
+  }
   let rerouted = false
   while (true) {
     const instruction = compactionInstructionMessage()
@@ -373,19 +394,14 @@ async function summarizeHierarchically(
   fullBudget: ContextBudget,
   initialPrepared: PreparedLlmCall,
 ): Promise<SummaryResult> {
-  if (input.messages.some(messageHasImage)) {
-    // The fixed estimator prices image references conservatively, but provider
-    // image tokenization remains route-owned. Hierarchy never guesses by slicing
-    // an image-bearing message; a one-shot route that fits may still proceed.
-    throw new CompactionFailure(
-      'MULTIMODAL_COMPACTION_UNSUPPORTED',
-      'hierarchical compaction cannot partition an image-bearing message safely',
-      { provider: target.provider, model: target.model },
-    )
-  }
+  // A hierarchy partitions messages, not binary payloads. The route capability
+  // summarizeWithLlm has already rejected routes that do not explicitly
+  // advertise image support; retaining the original blocks here prevents a
+  // lossy placeholder from being treated as equivalent to visual semantics.
+  const messages = input.messages
   const available = availableMessageTokens(fullBudget)
   if (available <= 0) throw inputTooLarge(fullBudget)
-  const plan = planHierarchicalCompaction(input.messages, {
+  const plan = planHierarchicalCompaction(messages, {
     availableMessageTokens: available,
     hierarchicalChunkRatio: config.hierarchicalChunkRatio,
     minChunkTokens: config.minChunkTokens,
@@ -514,15 +530,6 @@ function intermediateSummaryMessage(summary: readonly ContentBlock[]): Message {
     content: [...summary],
     source: { kind: 'plugin', plugin: 'dsh-compaction-basic', form: 'recall' },
   })
-}
-
-/** Detect image-bearing messages before a hierarchy attempts to partition them. */
-function messageHasImage(message: Message): boolean {
-  const hasImage = (blocks: readonly ContentBlock[]): boolean => blocks.some(block => (
-    block.type === 'image'
-      || (block.type === 'tool-result' && hasImage(block.content))
-  ))
-  return hasImage(message.content)
 }
 
 /** Estimate text output under the same fixed-density meter. */

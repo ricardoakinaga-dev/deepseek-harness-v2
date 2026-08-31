@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "id": "SESSION-DURABLE-SCHEMA-001",
+      "paths": ["packages/core/session", "packages/session", "packages/storage", "migrations", "schema"],
+      "required": true,
+      "notes": "Any durable event, SQLite, JSONL, or storage schema change requires old-data fixtures and an explicit migration review."
+    }
+  ]
+}

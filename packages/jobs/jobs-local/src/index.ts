@@ -16,6 +16,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { AnonymousEntries, ScopedLayers, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { ScopeLayer } from '@deepseek-ai/dsh-scope'
 import { deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
+import { assertExecutionResult, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
+import type { ExecutionResult, ExecutionStart } from '@deepseek-ai/dsh-execution-result'
 import { JobRegistry, JobId } from '@deepseek-ai/dsh-jobs'
 import type {
   JobDoneListener, JobKind, JobOutcome, JobRead, JobSnapshot, JobStart, JobStatus,
@@ -58,6 +60,8 @@ interface TrackedTask {
   status: JobStatus
   detail: string | undefined
   output: string | undefined
+  execution: JobOutcome['execution']
+  executionStart: ExecutionStart
   startedAt: number
   finishedAt: number | undefined
   reported: boolean
@@ -69,6 +73,31 @@ interface TrackedTask {
   waiters: number
   /** Removable resolvers for live waits; timeout/abort unregister before the job settles. */
   waitResolvers: Set<() => void>
+}
+
+/** Detach a producer-owned result before retaining it in the registry. */
+function detachExecution(execution: ExecutionResult): ExecutionResult {
+  return Object.freeze({
+    ...execution,
+    stdout: Object.freeze({ ...execution.stdout }),
+    stderr: Object.freeze({ ...execution.stderr }),
+  })
+}
+
+/** Create lossless execution facts for a terminal job that supplied none. */
+function synthesizeExecution(start: ExecutionStart, kind: JobKind, status: JobOutcome['status'], finishedAt: number): ExecutionResult {
+  switch (status) {
+    case 'completed':
+      return finishExecution(start, { finishedAt, exitCode: 0 })
+    case 'killed':
+      return finishExecution(start, { finishedAt, cancelled: true })
+    case 'failed':
+      return finishExecution(start, {
+        finishedAt,
+        semanticStatus: 'failure',
+        failureCategory: kind === 'subagent' ? 'SUBAGENT_FAILURE' : 'RUNTIME_FAILURE',
+      })
+  }
 }
 
 /** True for the three terminal {@link JobStatus} values. */
@@ -164,6 +193,8 @@ export class LocalJobRegistry extends JobRegistry {
       )
     }
 
+    const startedAt = new Date().getTime()
+    const executionStart = startExecution(`job:${spec.kind}`, startedAt)
     const hooks = spec.run()
     const count = (this.counters.get(spec.kind) ?? 0) + 1
     this.counters.set(spec.kind, count)
@@ -182,7 +213,9 @@ export class LocalJobRegistry extends JobRegistry {
       status: 'running',
       detail: undefined,
       output: undefined,
-      startedAt: Date.now(),
+      execution: undefined,
+      executionStart,
+      startedAt,
       finishedAt: undefined,
       reported: false,
       settled,
@@ -402,6 +435,7 @@ export class LocalJobRegistry extends JobRegistry {
       ...ownerSession !== undefined ? { ownerSession } : {},
       status: job.status,
       ...job.detail !== undefined ? { detail: job.detail } : {},
+      ...job.execution === undefined ? {} : { execution: job.execution },
       startedAt: job.startedAt,
       ...job.finishedAt !== undefined ? { finishedAt: job.finishedAt } : {},
       reported: job.reported,
@@ -447,10 +481,38 @@ export class LocalJobRegistry extends JobRegistry {
    */
   private settle(job: TrackedTask, outcome: JobOutcome): void {
     if (isTerminal(job.status)) return
-    job.status = outcome.status
-    job.detail = outcome.detail
+    let status = outcome.status
+    let detail = outcome.detail
+    const observedFinishedAt = Math.max(
+      new Date().getTime(),
+      job.executionStart.startedAt,
+      outcome.execution?.finishedAt ?? job.executionStart.startedAt,
+    )
+    let execution: ExecutionResult
+    if (outcome.execution === undefined) {
+      execution = synthesizeExecution(job.executionStart, job.kind, status, observedFinishedAt)
+    } else {
+      try {
+        assertExecutionResult(outcome.execution)
+        execution = detachExecution(outcome.execution)
+      } catch (error: unknown) {
+        status = 'failed'
+        detail = detail === undefined
+          ? `invalid execution result: ${String(error)}`
+          : `${detail}; invalid execution result: ${String(error)}`
+        execution = finishExecution(job.executionStart, {
+          finishedAt: observedFinishedAt,
+          transportStatus: 'failed',
+          failureCategory: 'TOOL_PROTOCOL_ERROR',
+          stderr: String(error),
+        })
+      }
+    }
+    job.status = status
+    job.detail = detail
     job.output = outcome.output
-    job.finishedAt = Date.now()
+    job.execution = execution
+    job.finishedAt = Math.max(observedFinishedAt, execution.finishedAt)
     if (job.waiters > 0) job.reported = true
     const snapshot = this.snapshot(job)
     const waitResolvers = [...job.waitResolvers]

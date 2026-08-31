@@ -33,6 +33,8 @@
                   name: DeepSeek
                   models:
                     - id: deepseek-v4-flash
+                      contextWindow: 1000000
                     - id: deepseek-v4-pro
+                      contextWindow: 1000000
           - id: partial-landlock-sandbox
             name: './tests/fixtures/partial-landlock-sandbox.ts'

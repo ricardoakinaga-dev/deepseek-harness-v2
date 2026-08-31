@@ -10,6 +10,11 @@ import SessionStore, {
   snapshotSessionEvent,
 } from '@deepseek-ai/dsh-session'
 import type { CreateSessionOptions, SessionEventType, SessionHeader, SessionSurface, TodoItem } from '@deepseek-ai/dsh-session'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
+
+function resultExecution(id: string, tool = 'tool:echo') {
+  return finishExecution(startExecution(tool, 100, ExecutionId(`session-${id}`)), { finishedAt: 101, exitCode: 0 })
+}
 
 describe('Session', () => {
   it('exposes one stable readonly surface view', () => {
@@ -48,6 +53,7 @@ describe('Session', () => {
         content: [{ type: 'text', text: 'ok' }],
         isError: false,
       }),
+      execution: resultExecution('derived-history'),
     }, { surfaceOp: 'append' })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
@@ -446,6 +452,7 @@ describe('Session', () => {
         content: [{ type: 'text', text: 'tool out' }],
         isError: false,
       }),
+      execution: resultExecution('mutation'),
     }, { surfaceOp: 'append' })
     const before = structuredClone(session.events)
 

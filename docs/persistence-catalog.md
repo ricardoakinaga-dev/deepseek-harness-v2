@@ -90,7 +90,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }[T]
 ```
 
-Sources: [`packages/core/session/src/types.ts:346`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:353`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:382`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:414`](../packages/core/session/src/types.ts)
+Sources: [`packages/core/session/src/types.ts:349`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:356`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:385`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:417`](../packages/core/session/src/types.ts)
 
 ## Events
 
@@ -219,7 +219,7 @@ Source: [`packages/interaction/user-approval/src/index.ts:67`](../packages/inter
 
 Types: [StreamChunk](subsystems/llm-streaming.md)
 
-Source: [`packages/core/session/src/types.ts:270`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:271`](../packages/core/session/src/types.ts)
 
 <a id="assistantmessage--surface"></a>
 
@@ -243,7 +243,7 @@ Source: [`packages/core/session/src/types.ts:270`](../packages/core/session/src/
 
 Types: [TokenUsage](subsystems/llm-streaming.md)
 
-Source: [`packages/core/session/src/types.ts:283`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:284`](../packages/core/session/src/types.ts)
 
 ### `command/*`
 
@@ -567,6 +567,162 @@ Source: [`packages/interaction/permission-presets/src/index.ts:50`](../packages/
 
 Source: [`packages/plan/plan-mode/src/index.ts:53`](../packages/plan/plan-mode/src/index.ts)
 
+### `quality/*`
+
+<a id="qualityarbitration--log-only"></a>
+
+#### `quality/arbitration` — log-only
+
+```ts persistence-catalog
+/** Records the derived verdict before any completion attestation. */
+'quality/arbitration': QualityArbitrationEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:721`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityartifact-review--log-only"></a>
+
+#### `quality/artifact-review` — log-only
+
+```ts persistence-catalog
+/** Records holistic review of the final artifact. */
+'quality/artifact-review': QualityArtifactReviewEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:719`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityattestation--log-only"></a>
+
+#### `quality/attestation` — log-only
+
+```ts persistence-catalog
+/** Records the append-only final arbiter attestation. */
+'quality/attestation': QualityAttestationEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:725`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityclaim--log-only"></a>
+
+#### `quality/claim` — log-only
+
+```ts persistence-catalog
+/** Records an assertion that still requires verification. */
+'quality/claim': QualityClaimEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:705`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityconflict--log-only"></a>
+
+#### `quality/conflict` — log-only
+
+```ts persistence-catalog
+/** Records an explicit evidence conflict. */
+'quality/conflict': QualityConflictEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:713`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualitycriterion--log-only"></a>
+
+#### `quality/criterion` — log-only
+
+```ts persistence-catalog
+/** Declares or updates a quality criterion. */
+'quality/criterion': QualityCriterionEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:709`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualitycritic--log-only"></a>
+
+#### `quality/critic` — log-only
+
+```ts persistence-catalog
+/** Records an independent or separated critic review. */
+'quality/critic': QualityCriticEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:715`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityevidence--log-only"></a>
+
+#### `quality/evidence` — log-only
+
+```ts persistence-catalog
+/** Records structured, revision-bound evidence. */
+'quality/evidence': QualityEvidenceEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:711`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityobservation--log-only"></a>
+
+#### `quality/observation` — log-only
+
+```ts persistence-catalog
+/** Records structured facts observed before evidence or verdict derivation. */
+'quality/observation': QualityObservationEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:707`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityoperational--log-only"></a>
+
+#### `quality/operational` — log-only
+
+```ts persistence-catalog
+/** Records operational events used by recovery and audit projections. */
+'quality/operational': QualityOperationalEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:727`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityrevision--log-only"></a>
+
+#### `quality/revision` — log-only
+
+```ts persistence-catalog
+/** Changes the current workspace revision and invalidates older evidence. */
+'quality/revision': QualityRevisionEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:723`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityround--log-only"></a>
+
+#### `quality/round` — log-only
+
+```ts persistence-catalog
+/** Records metrics for one improvement round. */
+'quality/round': QualityRoundEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:717`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityrun-start--log-only"></a>
+
+#### `quality/run-start` — log-only
+
+```ts persistence-catalog
+/** Opens a session-scoped quality run. */
+'quality/run-start': QualityRunStartEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:703`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualitystop--log-only"></a>
+
+#### `quality/stop` — log-only
+
+```ts persistence-catalog
+/** Records why a quality loop stopped. */
+'quality/stop': QualityStopEventData
+```
+
+Source: [`packages/runtime-diagnostics/quality/src/types.ts:729`](../packages/runtime-diagnostics/quality/src/types.ts)
+
 ### `request/*`
 
 <a id="requestcontext--log-only"></a>
@@ -581,7 +737,7 @@ Source: [`packages/plan/plan-mode/src/index.ts:53`](../packages/plan/plan-mode/s
 'request/context': RequestContext
 ```
 
-Source: [`packages/core/session/src/types.ts:319`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:322`](../packages/core/session/src/types.ts)
 
 <a id="requestheader--log-only"></a>
 
@@ -595,7 +751,7 @@ Source: [`packages/core/session/src/types.ts:319`](../packages/core/session/src/
 'request/header': { header: EpochHeader; reason: RequestHeaderReason }
 ```
 
-Source: [`packages/core/session/src/types.ts:314`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:317`](../packages/core/session/src/types.ts)
 
 ### `sandbox/*`
 
@@ -670,7 +826,7 @@ Source: [`packages/schedule/schedule/src/types.ts:219`](../packages/schedule/sch
 'session/end-seed': Record<string, never>
 ```
 
-Source: [`packages/core/session/src/types.ts:342`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:345`](../packages/core/session/src/types.ts)
 
 <a id="sessiontitle--log-only"></a>
 
@@ -712,7 +868,7 @@ Source: [`packages/session/session-title-llm/src/index.ts:43`](../packages/sessi
 'step/end': { turn: number; step: number }
 ```
 
-Source: [`packages/core/session/src/types.ts:256`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:257`](../packages/core/session/src/types.ts)
 
 <a id="stepstart--log-only"></a>
 
@@ -723,7 +879,7 @@ Source: [`packages/core/session/src/types.ts:256`](../packages/core/session/src/
 'step/start': { turn: number; step: number }
 ```
 
-Source: [`packages/core/session/src/types.ts:254`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:255`](../packages/core/session/src/types.ts)
 
 ### `subagent/*`
 
@@ -816,7 +972,7 @@ Source: [`packages/experimental/agent-team/src/types.ts:208`](../packages/experi
 
 Types: [TodoItem](subsystems/session.md)
 
-Source: [`packages/core/session/src/types.ts:309`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:312`](../packages/core/session/src/types.ts)
 
 ### `tool/*`
 
@@ -835,7 +991,7 @@ Source: [`packages/core/session/src/types.ts:309`](../packages/core/session/src/
 
 Types: [CallId](subsystems/core.md)
 
-Source: [`packages/core/session/src/types.ts:289`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:290`](../packages/core/session/src/types.ts)
 
 <a id="toolcode-dispatch--log-only"></a>
 
@@ -860,7 +1016,7 @@ Source: [`packages/core/session/src/types.ts:289`](../packages/core/session/src/
 'tool/code-dispatch': CodeDispatchEventData
 ```
 
-Source: [`packages/core/tools/src/types.ts:56`](../packages/core/tools/src/types.ts)
+Source: [`packages/core/tools/src/types.ts:59`](../packages/core/tools/src/types.ts)
 
 <a id="toolcode-dispatch-start--log-only"></a>
 
@@ -883,7 +1039,7 @@ Source: [`packages/core/tools/src/types.ts:56`](../packages/core/tools/src/types
 'tool/code-dispatch-start': CodeDispatchStartEventData
 ```
 
-Source: [`packages/core/tools/src/types.ts:40`](../packages/core/tools/src/types.ts)
+Source: [`packages/core/tools/src/types.ts:43`](../packages/core/tools/src/types.ts)
 
 <a id="toolresult--surface"></a>
 
@@ -906,11 +1062,13 @@ Source: [`packages/core/tools/src/types.ts:40`](../packages/core/tools/src/types
   step: number
   message: ToolResultMessage
   error?: { name: string; code: string }
+  /** Structured lifecycle and semantic facts for the complete tool invocation. */
+  execution?: ExecutionResult
   meta?: JsonValue
 }
 ```
 
-Source: [`packages/core/session/src/types.ts:301`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:302`](../packages/core/session/src/types.ts)
 
 ### `tool-workflow/*`
 
@@ -990,7 +1148,7 @@ Source: [`packages/workflow/tool-workflow/src/types.ts:50`](../packages/workflow
 
 Types: [TurnEndReason](subsystems/session.md)
 
-Source: [`packages/core/session/src/types.ts:252`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:253`](../packages/core/session/src/types.ts)
 
 <a id="turnstart--log-only"></a>
 
@@ -1006,7 +1164,7 @@ Source: [`packages/core/session/src/types.ts:252`](../packages/core/session/src/
 'turn/start': { turn: number }
 ```
 
-Source: [`packages/core/session/src/types.ts:243`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:244`](../packages/core/session/src/types.ts)
 
 ### `user/*`
 
@@ -1025,7 +1183,7 @@ Source: [`packages/core/session/src/types.ts:243`](../packages/core/session/src/
 'user/message': UserMessage
 ```
 
-Source: [`packages/core/session/src/types.ts:264`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:265`](../packages/core/session/src/types.ts)
 
 ### `web/*`
 

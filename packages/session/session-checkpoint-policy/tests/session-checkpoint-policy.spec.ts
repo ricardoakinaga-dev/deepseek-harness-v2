@@ -172,14 +172,17 @@ describe('session-checkpoint-policy tool and step boundaries', () => {
     controller.abort('cancelled during checkpoint')
     gate.resolve(undefined)
 
-    await expect(pending).resolves.toEqual({
-      content: [{ type: 'text', text: 'Error: tool call aborted before dispatch' }],
-      isError: true,
-      error: {
-        message: 'tool call aborted before dispatch',
-        info: { name: 'AbortError', code: TOOL_ABORTED_BEFORE_DISPATCH },
-      },
+    const result = await pending
+    expect(result.content).toEqual([{ type: 'text', text: 'Error: tool call aborted before dispatch' }])
+    expect(result.isError).toBe(true)
+    expect(result.error).toEqual({
+      message: 'tool call aborted before dispatch',
+      info: { name: 'AbortError', code: TOOL_ABORTED_BEFORE_DISPATCH },
     })
+    expect(result.execution?.executionStatus).toBe('cancelled')
+    expect(result.execution?.semanticStatus).toBe('failure')
+    expect(result.execution?.cancelled).toBe(true)
+    expect(result.execution?.failureCategory).toBe('CANCELLED')
     expect(order).toEqual(['flush:start', 'flush:end'])
   })
 

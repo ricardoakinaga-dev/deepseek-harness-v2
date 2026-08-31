@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    { "prefix": "packages/core/agent-loop", "severity": "critical", "reason": "agent-loop lifecycle and model-visible ordering" },
+    { "prefix": "packages/core/session", "severity": "critical", "reason": "durable session log and reconstruction" },
+    { "prefix": "packages/session", "severity": "critical", "reason": "persistence, migration, and session projection" },
+    { "prefix": "packages/compaction", "severity": "critical", "reason": "context retention and summarization safety" },
+    { "prefix": "packages/workflow", "severity": "critical", "reason": "durable workflow ownership and recovery" },
+    { "prefix": "packages/sandbox", "severity": "critical", "reason": "process and filesystem isolation policy" },
+    { "prefix": "packages/credentials", "severity": "high", "reason": "credential references and authorization" },
+    { "prefix": "packages/extensions", "severity": "high", "reason": "extension loading and process execution" },
+    { "prefix": "apps/cli", "severity": "high", "reason": "public command and mutation routing" },
+    { "prefix": ".github/workflows", "severity": "high", "reason": "release and supply-chain automation" },
+    { "prefix": "package.json", "severity": "critical", "reason": "workspace dependency and lifecycle authority" },
+    { "prefix": "pnpm-lock.yaml", "severity": "critical", "reason": "resolved dependency supply chain" },
+    { "prefix": ".upstream", "severity": "critical", "reason": "reconciliation control-plane documents and generated records" },
+    { "prefix": "docs/engineering/upstream-reconciliation/current-divergence.md", "severity": "critical", "reason": "generated reconciliation evidence" },
+    { "prefix": "docs/engineering/upstream-reconciliation/current-divergence.zh.md", "severity": "critical", "reason": "generated reconciliation evidence" }
+  ]
+}

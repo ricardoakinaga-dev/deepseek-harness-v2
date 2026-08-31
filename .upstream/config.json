@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "repository": "ricardoakinaga-dev/deepseek-harness-v2",
+  "branch": "master",
+  "remoteName": "upstream",
+  "upstream": {
+    "url": "https://github.com/ricardoakinaga-dev/deepseek-harness.git",
+    "ref": "refs/heads/master"
+  },
+  "stateDirectory": ".upstream",
+  "worktreeDirectory": ".worktrees/upstream-v2",
+  "integrationBranchPrefix": "integration/upstream",
+  "protectedPathPolicy": "protected-paths.json",
+  "patchLedger": "patch-ledger.json",
+  "customInvariants": "custom-invariants.json",
+  "migrations": "migrations.json",
+  "maxCommandMs": 120000,
+  "maxAutoRisk": "MEDIUM",
+  "validationProfile": "full",
+  "promotionPolicy": "explicit-confirmation",
+  "autoResolveCategories": ["DOCS", "TESTS", "TOOLING"]
+}

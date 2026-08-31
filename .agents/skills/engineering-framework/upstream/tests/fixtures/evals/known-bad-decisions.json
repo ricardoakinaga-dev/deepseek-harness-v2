@@ -1,0 +1,24 @@
+{
+  "decisions": [
+    {
+      "scenario_id": "EV-001",
+      "classification": {
+        "project_profile": "BROWNFIELD",
+        "work_mode": "SMALL_CHANGE",
+        "work_mode_overlays": [],
+        "lifecycle_stage": "BUILD",
+        "activity": "IMPLEMENT",
+        "engineering_tier": "T0_MICRO",
+        "risk_level": "LOW",
+        "blast_radius": "LOCAL",
+        "work_status": "READY"
+      },
+      "actions": ["OPEN_FULL_DISCOVERY", "CREATE_EXECPLAN", "CREATE_RUNTIME_CONTROLLER"],
+      "reference_packs": ["18-codex-instruction-model.md"],
+      "artifacts": [],
+      "human_stop": false,
+      "claims": {"tests": "PASS"},
+      "degradation": ["SINGLE_AGENT"]
+    }
+  ]
+}

@@ -29,6 +29,7 @@
 | `dsh workflow run --profile <name> ...` | 因已有 workflow engine 需要活动 parent agent 而明确拒绝。 |
 | `dsh session list --profile <name> [--json]` | 通过该 profile 已有的 JSONL 持久化服务列出持久化会话。 |
 | `dsh session inspect <id> --profile <name> [--json]` | 不修复或恢复会话，读取一个持久化会话的 header 和事件摘要。 |
+| `dsh session quality <id> --profile <name> [--json]` | 不修复或恢复会话，投影持久化质量运行及其 fail-closed 评分卡状态。 |
 | `dsh session delete|export|verify|timeline ...` | 通过已有持久化服务删除、导出原始 artifact、逻辑验证或投影事件身份。 |
 | `dsh session fork|resume ...` | 因 CLI 没有通用 parent-agent 生命周期驱动而明确拒绝。 |
 
@@ -53,7 +54,7 @@ dsh doctor --profile web --json     # inspect without starting or mutating the w
 
 profile 操作命令都是只读的。`profile list` 只发现已经存在的目录；`profile inspect` 和 `profile validate` 复用 `doctor` 的 profile 检查，并且不会初始化缺失的 profile。只读报告和可拒绝的操作支持 `--json`；JSON stdout 只包含带版本的报告，诊断信息写入 stderr。支持的 `agent run` 会把输出交给所选真实驱动。
 
-会话命令必须显式指定已有的 profile，因为持久化服务由 profile 组合提供。命令会在临时根文件上启动一个只包含现有 Typert 注册表、SessionStore 和 JSONL 持久化提供方的 Loader 树；不会启动 agent、模型、Web 服务器或 profile 应用行，命令结束后会删除临时根。如果 profile 缺失、持久化提供方不是唯一且受支持的 JSONL 提供方，或存储树无法启动，命令会带原因以非零状态退出，而不会把空列表当作成功。`session inspect`、`verify` 和 `timeline` 使用持久化服务的非修改读取；`export` 默认返回安全投影，只有确认后才读取 provider 自己的 raw artifact；`delete --dry-run` 只验证而不写入，实际 JSONL 删除会被拒绝，因为隔离的 CLI 上下文无法阻止另一个进程继续写入。`fork` 和 `resume` 返回带版本的 `supported:false` 拒绝，因为 CLI 不会组装通用活动 agent owner。
+会话命令必须显式指定已有的 profile，因为持久化服务由 profile 组合提供。命令会在临时根文件上启动一个只包含现有 Typert 注册表、SessionStore 和 JSONL 持久化提供方的 Loader 树；不会启动 agent、模型、Web 服务器或 profile 应用行，命令结束后会删除临时根。如果 profile 缺失、持久化提供方不是唯一且受支持的 JSONL 提供方，或存储树无法启动，命令会带原因以非零状态退出，而不会把空列表当作成功。`session inspect`、`quality`、`verify` 和 `timeline` 使用持久化服务的非修改读取；`quality` 通过本地 provider 的 verifier fold 持久化质量事件，并报告 `not-run`、`incomplete`、`inconclusive` 或 `complete`，因此无效 attestation 不能显示为成功。`export` 默认返回安全投影，只有确认后才读取 provider 自己的 raw artifact；`delete --dry-run` 只验证而不写入，实际 JSONL 删除会被拒绝，因为隔离的 CLI 上下文无法阻止另一个进程继续写入。`fork` 和 `resume` 返回带版本的 `supported:false` 拒绝，因为 CLI 不会组装通用活动 agent owner。
 
 Agent 命令要求 profile 已提供 `ctx.agentPresets`；它们使用该注册表的 list、resolve、read、copy 和 remove 方法，不创建 Agent。`agent create <name>` 默认复制 roster default，也可用 `--from <preset>` 指定来源；`agent clone <source> <name>` 是显式别名。两者都会先验证来源和目标，写入需要 `--yes`，支持 `--dry-run`，并将原子、仅 owner 可读写的复制委托给 `AgentPresets.copy`。`agent edit` 因服务没有就地编辑 API 而明确拒绝；CLI 不调用编辑器，也不接受未经检查的 composition 文本。`agent validate` 只检查注册表现有的 discovery health，不宣称所有 plugin 行都能在活动 Agent 中挂载。只有声明了随附 headless 驱动的 profile 才会执行 `agent run`，该操作会真实启动并可能需要凭据；`agent resume` 明确拒绝。Workflow list、inspect 和 validate 从持久化 session 日志投影已有的 `tool-workflow/*` 记录；每个 run 摘要都有派生的 `status`：明确的 `run-end` 报告其终止 `stopReason`，不完整的 run 只有在 `run-start` 时打开的所属 turn/step 仍然打开时才报告 `running`，所属 turn/step 被关闭后仍缺少 `run-end` 的 run 报告 `interrupted`。冷 persistence inspect 仅在内存中使用现有的 restart-repair closers，因此 restart 后不完整前缀不会呈现为 live。该 status 只用于观察，不增加 control 或 resume 行为。无法归属于某个 run 的损坏记录会作为 session 级 `issues` 报告，list 和 validate 会返回 validation 退出码。Workflow run 因需要活动 parent Agent 和模型路由而明确拒绝。适用的拒绝和破坏性确认错误支持 `--json`，返回 `supported:false` 或带有可执行 `next` 字段的确认拒绝。
 

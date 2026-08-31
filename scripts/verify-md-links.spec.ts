@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { anchorCache, documentAnchors, findViolations, githubSlug } from './verify-md-links.ts'
+import { anchorCache, documentAnchors, findViolations, githubSlug, isMarkdownLinkGateExclusion } from './verify-md-links.ts'
 
 const roots: string[] = []
 afterEach(() => {
@@ -29,6 +29,16 @@ function layout(files: Record<string, string>): string {
 function violationsIn(root: string, rel: string): { url: string; reason: string }[] {
   return findViolations(join(root, rel), anchorCache(), root).map(({ url, reason }) => ({ url, reason }))
 }
+
+describe('isMarkdownLinkGateExclusion', () => {
+  it('excludes only frozen notes and named skill known-bad link fixtures', () => {
+    expect(isMarkdownLinkGateExclusion('.agents/notes/archived/process/old.md')).toBe(true)
+    expect(isMarkdownLinkGateExclusion('.agents/skills/demo/upstream/tests/fixtures/links/known-bad/a.md')).toBe(true)
+    expect(isMarkdownLinkGateExclusion('.agents/skills/demo/tests/fixtures/links/known-bad/a.md')).toBe(true)
+    expect(isMarkdownLinkGateExclusion('.agents/skills/demo/upstream/tests/fixtures/links/valid/a.md')).toBe(false)
+    expect(isMarkdownLinkGateExclusion('.agents/skills/demo/references/known-bad/a.md')).toBe(false)
+  })
+})
 
 describe('documentAnchors', () => {
   it('slugs rendered heading text, suffixes repeats, and reads explicit <a id> anchors', () => {

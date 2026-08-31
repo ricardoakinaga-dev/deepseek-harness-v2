@@ -230,14 +230,12 @@ describe('fail closed', () => {
     expect(foreground).toMatchObject({ code: 'ENOEXEC', syscall: 'spawn' })
     expect(foreground).not.toBeInstanceOf(SandboxUnavailableError)
 
-    let background: unknown
-    try {
-      bash.start(bash.resolve({ command: 'true' }))
-    } catch (error) {
-      background = error
-    }
-    expect(background).toMatchObject({ code: 'ENOEXEC', syscall: 'spawn' })
-    expect(background).not.toBeInstanceOf(SandboxUnavailableError)
+    const background = bash.start(bash.resolve({ command: 'true' }))
+    await background.done
+    expect(background.execution).toMatchObject({
+      executionStatus: 'transport-failed', failureCategory: 'ENVIRONMENT_FAILURE',
+    })
+    expect(background.sandbox).toEqual({ mode: 'read-only', denied: false, enforcement: 'full' })
   })
 
   it('classifies a synchronous SubprocessRuntime EACCES with the exact runner path', async () => {
@@ -256,8 +254,9 @@ describe('fail closed', () => {
 
     await expect(bash.run(bash.resolve({ command: 'true' })))
       .rejects.toMatchObject({ name: 'SandboxUnavailableError', code: SANDBOX_UNAVAILABLE })
-    expect(() => bash.start(bash.resolve({ command: 'true' })))
-      .toThrow(expect.objectContaining({ name: 'SandboxUnavailableError', code: SANDBOX_UNAVAILABLE }))
+    const background = bash.start(bash.resolve({ command: 'true' }))
+    await background.done
+    expect(background.sandbox).toEqual({ mode: 'read-only', denied: false, enforcement: 'full', runnerFailed: true })
   })
 
   it('keeps a synchronous cwd-owned ENOENT as the original start() error', async () => {
@@ -273,14 +272,12 @@ describe('fail closed', () => {
     const failure = Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT', syscall: `spawn ${runner}`, path: runner })
     vi.spyOn(ctx.subprocess, 'spawn').mockImplementation(() => { throw failure })
     try {
-      let thrown: unknown
-      try {
-        bash.start(bash.resolve({ command: 'true', workdir }))
-      } catch (error) {
-        thrown = error
-      }
-      expect(thrown).toBe(failure)
-      expect(thrown).not.toBeInstanceOf(SandboxUnavailableError)
+      const background = bash.start(bash.resolve({ command: 'true', workdir }))
+      await background.done
+      expect(background.execution).toMatchObject({
+        executionStatus: 'transport-failed', failureCategory: 'ENVIRONMENT_FAILURE',
+      })
+      expect(background.sandbox).toEqual({ mode: 'read-only', denied: false, enforcement: 'full' })
     } finally {
       rmSync(parent, { recursive: true, force: true })
     }

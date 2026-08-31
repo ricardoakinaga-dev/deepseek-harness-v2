@@ -6,6 +6,7 @@ import SessionStore, {
   SessionId,
 } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 import {
   buildSessionEventRecords,
   buildSessionEventSearchDocuments,
@@ -20,6 +21,14 @@ import {
 import { TestSessionQueryEngine } from './test-service.ts'
 
 const id = SessionId('session')
+
+function resultExecution(id: string, exitCode: number) {
+  return finishExecution(startExecution('tool:query-fixture', 100, ExecutionId(`query-${id}`)), {
+    finishedAt: 101,
+    exitCode,
+    ...(exitCode === 0 ? {} : { failureCategory: 'COMMAND_FAILURE' as const }),
+  })
+}
 
 function header(value: string, extra: Partial<SessionHeader> = {}): SessionHeader {
   return { version: SESSION_FORMAT_VERSION, id: SessionId(value), createdAt: 10, ...extra }
@@ -76,6 +85,7 @@ describe('session-query semantic extraction', () => {
             isError: true,
           }),
           error: { name: 'Oops', code: 'E_OOPS' },
+          execution: resultExecution('failed', 1),
         },
         surfaceOp: 'append',
       },
@@ -87,6 +97,7 @@ describe('session-query semantic extraction', () => {
           turn: 1,
           step: 1,
           message: createToolResultMessage({ callId, content: [], isError: false }),
+          execution: resultExecution('success', 0),
         },
         surfaceOp: 'append',
       },

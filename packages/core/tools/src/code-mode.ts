@@ -516,11 +516,14 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             const agent = exec.agent
             if (agent === undefined) return
             const task: Promise<void> = (async () => {
+              const execution = result.execution
+              if (execution === undefined) throw new Error('tool registry execution invariant violated: nested result has no execution facts')
               // The listener may replace the durable copy with a preview and
               // locator; the program's value and model-visible result are
               // untouched.
               const logged = await shapeDispatchLog({
                 exec, agent, subCallId, name, isError: result.isError,
+                execution,
                 // The registry deep-froze this projection at result
                 // finalization; append snapshots the final copy again, so
                 // the log stays detached.
@@ -537,6 +540,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
                 arguments: loggedArguments,
                 isError: result.isError,
                 content: logged,
+                execution,
               })
             })().finally(() => { logWork.delete(task) })
             logWork.add(task)

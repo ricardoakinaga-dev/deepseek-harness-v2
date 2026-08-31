@@ -36,6 +36,9 @@
       "path": "../../core/agent"
     },
     {
+      "path": "../../util/execution-result"
+    },
+    {
       "path": "../../core/scope"
     },
     {

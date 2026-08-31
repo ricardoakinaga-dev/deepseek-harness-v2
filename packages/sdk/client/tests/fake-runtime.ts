@@ -42,6 +42,7 @@
  * - `FAKE_STDERR`: write this line to stderr at boot (diagnostics-tail probe).
  * - `FAKE_STDERR_NO_NEWLINE`: write this to stderr WITHOUT a newline (buffer-flush probe).
  * - `FAKE_RECORD_INIT`: append each `initialize` params JSON to this file (handshake probe).
+ * - `FAKE_QUALITY_EVENT`: include a merge-extensible `quality/operational` event in the root stream.
  */
 
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
@@ -95,6 +96,18 @@ function runTurn(sessionId: string): void {
     return
   }
   event(sessionId, 'turn/start', { turn: 0 })
+  if (env.FAKE_QUALITY_EVENT !== undefined) {
+    event(sessionId, 'quality/operational', {
+      runId: 'quality-run-1',
+      event: {
+        id: 'quality-op-1',
+        type: 'TEST',
+        at: 0,
+        revision: 'rev-1',
+        message: 'quality event survives SDK projection',
+      },
+    })
+  }
   event(sessionId, 'assistant/chunk', { turn: 0, step: 0, chunk: { type: 'text-delta', index: 0, text } })
   if (env.FAKE_MALFORMED_MESSAGE !== undefined) {
     event(sessionId, 'assistant/message', {

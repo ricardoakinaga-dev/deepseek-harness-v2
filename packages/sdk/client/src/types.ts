@@ -58,6 +58,41 @@ export interface DeepSeekHarnessOptions {
   maxTokens?: number
 }
 
+/** Terminal status projected from the durable quality event stream. */
+export type RunQualityStatus = 'not-run' | 'incomplete' | 'inconclusive' | 'complete'
+
+/** One quality run projected for an SDK caller without exposing the full ledger. */
+export interface RunQualityProjection {
+  /** Whether this run has an authoritative, usable terminal state. */
+  status: Exclude<RunQualityStatus, 'not-run'>
+  /** Durable quality-run identity. */
+  runId: string
+  /** Last durable arbiter verdict, when arbitration has been recorded. */
+  verdict: 'PASS' | 'CONDITIONAL_PASS' | 'FAIL' | 'BLOCKED' | 'INCONCLUSIVE' | null
+  /** Last durable quality score, when arbitration has been recorded. */
+  qualityScore: number | null
+  /** Last durable evidence coverage, when arbitration has been recorded. */
+  evidenceCoverage: number | null
+  /** Blockers recorded by the arbiter. */
+  blockers: string[]
+  /** Number of evidence records marked stale in the projected stream. */
+  staleEvidenceCount: number
+  /** Number of currently open conflicts in the projected stream. */
+  openConflictCount: number
+  /** Formal durable stop reason, when the run has stopped. */
+  stopReason: string | null
+  /** Whether a durable completion attestation was observed. */
+  attestationPresent: boolean
+}
+
+/** Compact quality scorecard attached to every SDK run result. */
+export interface RunQualitySummary {
+  /** Aggregate status across the runs observed in this activity interval. */
+  status: RunQualityStatus
+  /** Quality runs in durable event order. */
+  runs: RunQualityProjection[]
+}
+
 /** One owned session activity interval, from enqueue receipt through idle. */
 export interface RunResult {
   /** The session the activity ran on. */
@@ -68,6 +103,8 @@ export interface RunResult {
   events: SessionEvent[]
   /** Every notification for the root session and discovered descendants, in wire order. */
   notifications: HarnessNotification[]
+  /** Quality scorecard projected from the root session's durable event stream. */
+  quality: RunQualitySummary
 }
 
 /** Re-exported content-block alias so SDK callers need no extra import. */

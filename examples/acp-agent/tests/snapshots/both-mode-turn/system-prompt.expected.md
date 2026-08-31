@@ -243,6 +243,32 @@ interface ToolOutputMap {
       enforcement?: string;
       runnerFailed?: boolean;
     };
+    execution?: {
+      executionId: string;
+      tool: string;
+      startedAt: number;
+      finishedAt: number;
+      durationMs: number;
+      exitCode: number | null;
+      signal: string | null;
+      timedOut: boolean;
+      cancelled: boolean;
+      transportStatus: "ok" | "failed" | "unknown";
+      executionStatus: "completed" | "failed" | "timed-out" | "cancelled" | "signaled" | "transport-failed";
+      semanticStatus: "success" | "failure" | "partial" | "unknown";
+      retryable: boolean;
+      stdout: {
+        text: string;
+        truncated: boolean;
+        spillPath?: string;
+      };
+      stderr: {
+        text: string;
+        truncated: boolean;
+        spillPath?: string;
+      };
+      failureCategory: "TOOL_PROTOCOL_ERROR" | "TOOL_EXECUTION_ERROR" | "COMMAND_FAILURE" | "TIMEOUT" | "CANCELLED" | "SIGNAL_TERMINATION" | "DEPENDENCY_FAILURE" | "ENVIRONMENT_FAILURE" | "AUTH_FAILURE" | "NETWORK_FAILURE" | "TEST_FAILURE" | "BUILD_FAILURE" | "LINT_FAILURE" | "TYPECHECK_FAILURE" | "RUNTIME_FAILURE" | "BROWSER_FAILURE" | "MODEL_FAILURE" | "SUBAGENT_FAILURE" | "CONTEXT_FAILURE" | "COMPACTION_FAILURE" | "SANDBOX_FAILURE" | "UNKNOWN_FAILURE" | null;
+    };
   };
   create_goal: {
     goal: null;
@@ -296,6 +322,32 @@ interface ToolOutputMap {
       detail?: string;
       startedAt: number;
       finishedAt?: number;
+      execution?: {
+        executionId: string;
+        tool: string;
+        startedAt: number;
+        finishedAt: number;
+        durationMs: number;
+        exitCode: number | null;
+        signal: string | null;
+        timedOut: boolean;
+        cancelled: boolean;
+        transportStatus: "ok" | "failed" | "unknown";
+        executionStatus: "completed" | "failed" | "timed-out" | "cancelled" | "signaled" | "transport-failed";
+        semanticStatus: "success" | "failure" | "partial" | "unknown";
+        retryable: boolean;
+        stdout: {
+          text: string;
+          truncated: boolean;
+          spillPath?: string;
+        };
+        stderr: {
+          text: string;
+          truncated: boolean;
+          spillPath?: string;
+        };
+        failureCategory: "TOOL_PROTOCOL_ERROR" | "TOOL_EXECUTION_ERROR" | "COMMAND_FAILURE" | "TIMEOUT" | "CANCELLED" | "SIGNAL_TERMINATION" | "DEPENDENCY_FAILURE" | "ENVIRONMENT_FAILURE" | "AUTH_FAILURE" | "NETWORK_FAILURE" | "TEST_FAILURE" | "BUILD_FAILURE" | "LINT_FAILURE" | "TYPECHECK_FAILURE" | "RUNTIME_FAILURE" | "BROWSER_FAILURE" | "MODEL_FAILURE" | "SUBAGENT_FAILURE" | "CONTEXT_FAILURE" | "COMPACTION_FAILURE" | "SANDBOX_FAILURE" | "UNKNOWN_FAILURE" | null;
+      };
     };
   };
   job_list: ({
@@ -306,6 +358,32 @@ interface ToolOutputMap {
     detail?: string;
     startedAt: number;
     finishedAt?: number;
+    execution?: {
+      executionId: string;
+      tool: string;
+      startedAt: number;
+      finishedAt: number;
+      durationMs: number;
+      exitCode: number | null;
+      signal: string | null;
+      timedOut: boolean;
+      cancelled: boolean;
+      transportStatus: "ok" | "failed" | "unknown";
+      executionStatus: "completed" | "failed" | "timed-out" | "cancelled" | "signaled" | "transport-failed";
+      semanticStatus: "success" | "failure" | "partial" | "unknown";
+      retryable: boolean;
+      stdout: {
+        text: string;
+        truncated: boolean;
+        spillPath?: string;
+      };
+      stderr: {
+        text: string;
+        truncated: boolean;
+        spillPath?: string;
+      };
+      failureCategory: "TOOL_PROTOCOL_ERROR" | "TOOL_EXECUTION_ERROR" | "COMMAND_FAILURE" | "TIMEOUT" | "CANCELLED" | "SIGNAL_TERMINATION" | "DEPENDENCY_FAILURE" | "ENVIRONMENT_FAILURE" | "AUTH_FAILURE" | "NETWORK_FAILURE" | "TEST_FAILURE" | "BUILD_FAILURE" | "LINT_FAILURE" | "TYPECHECK_FAILURE" | "RUNTIME_FAILURE" | "BROWSER_FAILURE" | "MODEL_FAILURE" | "SUBAGENT_FAILURE" | "CONTEXT_FAILURE" | "COMPACTION_FAILURE" | "SANDBOX_FAILURE" | "UNKNOWN_FAILURE" | null;
+    };
   })[];
   job_output: {
     text: string;
@@ -317,6 +395,32 @@ interface ToolOutputMap {
       detail?: string;
       startedAt: number;
       finishedAt?: number;
+      execution?: {
+        executionId: string;
+        tool: string;
+        startedAt: number;
+        finishedAt: number;
+        durationMs: number;
+        exitCode: number | null;
+        signal: string | null;
+        timedOut: boolean;
+        cancelled: boolean;
+        transportStatus: "ok" | "failed" | "unknown";
+        executionStatus: "completed" | "failed" | "timed-out" | "cancelled" | "signaled" | "transport-failed";
+        semanticStatus: "success" | "failure" | "partial" | "unknown";
+        retryable: boolean;
+        stdout: {
+          text: string;
+          truncated: boolean;
+          spillPath?: string;
+        };
+        stderr: {
+          text: string;
+          truncated: boolean;
+          spillPath?: string;
+        };
+        failureCategory: "TOOL_PROTOCOL_ERROR" | "TOOL_EXECUTION_ERROR" | "COMMAND_FAILURE" | "TIMEOUT" | "CANCELLED" | "SIGNAL_TERMINATION" | "DEPENDENCY_FAILURE" | "ENVIRONMENT_FAILURE" | "AUTH_FAILURE" | "NETWORK_FAILURE" | "TEST_FAILURE" | "BUILD_FAILURE" | "LINT_FAILURE" | "TYPECHECK_FAILURE" | "RUNTIME_FAILURE" | "BROWSER_FAILURE" | "MODEL_FAILURE" | "SUBAGENT_FAILURE" | "CONTEXT_FAILURE" | "COMPACTION_FAILURE" | "SANDBOX_FAILURE" | "UNKNOWN_FAILURE" | null;
+      };
     };
   };
   list_agents: ({

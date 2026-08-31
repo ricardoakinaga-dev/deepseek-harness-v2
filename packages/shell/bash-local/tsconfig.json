@@ -21,6 +21,9 @@
       "path": "../../util/brand"
     },
     {
+      "path": "../../util/execution-result"
+    },
+    {
       "path": "../../util/timeout"
     },
     {

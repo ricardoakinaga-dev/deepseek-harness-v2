@@ -15,6 +15,7 @@ import {
 } from '@deepseek-ai/dsh-session'
 // Carries the session/title event declaration into this fixture builder.
 import type {} from '@deepseek-ai/dsh-session-title'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 
 /** Options for one deterministic long-chat fixture. */
 export interface ChatScrollFixtureOptions {
@@ -54,6 +55,13 @@ function text(value: string): { type: 'text'; text: string }[] {
 
 function suffix(turn: number): string {
   return String(turn).padStart(3, '0')
+}
+
+function fixtureExecution(id: string) {
+  return finishExecution(startExecution('web:chat-scroll', 1, ExecutionId(`chat-scroll-${id}`)), {
+    finishedAt: 2,
+    exitCode: 0,
+  })
 }
 
 function markerHelpers(prefix: string): ChatScrollMarkers {
@@ -150,6 +158,7 @@ function appendToolStep(
         ).join('\n')),
         isError: false,
       }),
+      execution: fixtureExecution(`${suffix(turn)}-${call.marker}`),
     }, { surfaceOp: 'append', sourceEventSeqs: [source.seq] })
   }
 }

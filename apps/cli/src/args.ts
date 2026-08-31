@@ -22,6 +22,7 @@
 
 import { resolve } from 'node:path'
 import { Command, CommanderError } from 'commander'
+import type { UpdateV2Operation } from '@deepseek-ai/dsh-upstream-reconciliation'
 import { CLI_EXIT_CODES } from './exit-codes.ts'
 
 /** Boot a named profile and hand it the invocation's inner arguments. */
@@ -131,6 +132,28 @@ interface ReadinessInvocation {
   artifact?: string
 }
 
+/** Invoke the boot-free upstream reconciliation service. */
+interface UpdateV2Invocation {
+  mode: 'update-v2'
+  operation: UpdateV2Operation
+  /** Repository root inspected or reconciled by the service. */
+  root?: string
+  /** Upstream remote URL override. */
+  upstreamUrl?: string
+  /** Upstream ref override. */
+  upstreamRef?: string
+  /** Existing integration record to operate on. */
+  integrationId?: string
+  /** Ref used by the rollback operation. */
+  rollbackRef?: string
+  /** Explicitly authorize a mutating operation. */
+  yes: boolean
+  /** Refuse any interactive confirmation attempt. */
+  noInput: boolean
+  /** Emit one machine-readable JSON object. */
+  json: boolean
+}
+
 /** Read-only local skill catalog operation. */
 interface SkillListInvocation {
   mode: 'skill-list'
@@ -209,6 +232,15 @@ interface SessionListInvocation {
 /** Inspect one durable session through the selected profile's persistence service. */
 interface SessionInspectInvocation {
   mode: 'session-inspect'
+  profile: string
+  session: string
+  /** Emit a stable machine-readable report instead of terminal prose. */
+  json: boolean
+}
+
+/** Project quality runs from one durable session without resuming it. */
+interface SessionQualityInvocation {
+  mode: 'session-quality'
   profile: string
   session: string
   /** Emit a stable machine-readable report instead of terminal prose. */
@@ -440,10 +472,11 @@ interface AgentRemoveInvocation {
 /** The resolved `dsh` invocation. Help, version, and errors exit inside {@link parseDshArgs}. */
 export type DshInvocation = ProfileInvocation | DumpConfigInvocation | PluginInvocation | PluginListInvocation
   | PluginInspectInvocation | PluginValidateInvocation | PluginUnsupportedInvocation | DoctorInvocation
-  | StatusInvocation | VersionInvocation | ReadinessInvocation | ProfileListInvocation | ProfileInspectInvocation
+  | StatusInvocation | VersionInvocation | ReadinessInvocation | UpdateV2Invocation
+  | ProfileListInvocation | ProfileInspectInvocation
   | SkillListInvocation | SkillInspectInvocation | SkillValidateInvocation | SkillCreateInvocation
   | SkillUnsupportedInvocation
-  | SessionListInvocation | SessionInspectInvocation | SessionDeleteInvocation | SessionExportInvocation
+  | SessionListInvocation | SessionInspectInvocation | SessionQualityInvocation | SessionDeleteInvocation | SessionExportInvocation
   | SessionVerifyInvocation | SessionTimelineInvocation | SessionForkInvocation | SessionResumeInvocation
   | WorkflowListInvocation | WorkflowInspectInvocation | WorkflowValidateInvocation
   | WorkflowStatusInvocation | WorkflowCancelInvocation | WorkflowRunInvocation
@@ -478,6 +511,7 @@ Examples:
   dsh status --json                           inspect the local runtime without booting a profile
   dsh version --json                          print the installed CLI version as JSON
   dsh readiness --json                        inspect Linux and universal readiness evidence
+  dsh update-v2 --status --json                inspect upstream reconciliation state without booting
   dsh profile list                            discover local profiles without booting
   dsh profile inspect web                     diagnose one profile without booting
   dsh skill list --json                       list local skills without a model request
@@ -696,6 +730,95 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
       }
     })
 
+  interface UpdateV2Options {
+    status?: boolean
+    check?: boolean
+    dryRun?: boolean
+    report?: boolean
+    promote?: boolean
+    abort?: boolean
+    rollback?: string
+    initialize?: boolean
+    resume?: string | boolean
+    verifyCandidate?: string | boolean
+    root?: string
+    upstream?: string
+    ref?: string
+    yes?: boolean
+    input?: boolean
+    json?: boolean
+  }
+
+  const updateV2 = program.command('update-v2')
+    .description('inspect or reconcile upstream state without booting a profile')
+    .allowUnknownOption(false)
+  updateV2
+    .option('--status', 'inspect the local reconciliation state')
+    .option('--check', 'fetch and analyze the upstream target')
+    .option('--dry-run', 'analyze the target without creating a candidate')
+    .option('--report', 'render the latest persisted analysis report')
+    .option('--promote', 'promote a verified candidate')
+    .option('--abort', 'remove candidate resources while preserving evidence')
+    .option('--rollback [ref]', 'create a new revert commit from the generated anchor or supplied ref')
+    .option('--initialize', 'accept the proposed integrated upstream base')
+    .option('--resume [id]', 'resume an existing integration, optionally selecting its id')
+    .option('--verify-candidate [id]', 'verify an existing candidate, optionally selecting its id')
+    .option('--root <path>', 'repository root (defaults to the current directory)')
+    .option('--upstream <url>', 'upstream remote URL override')
+    .option('--ref <ref>', 'upstream ref override')
+    .option('--yes', 'authorize a mutating operation')
+    .option('--no-input', 'refuse any interactive confirmation attempt')
+    .option('--json', 'print one machine-readable JSON object')
+    .action((options: UpdateV2Options) => {
+      rejectParentOptions('update-v2')
+
+      const selected: Array<{ operation: UpdateV2Operation; value?: string }> = []
+      if (options.status === true) selected.push({ operation: 'status' })
+      if (options.check === true) selected.push({ operation: 'check' })
+      if (options.dryRun === true) selected.push({ operation: 'dry-run' })
+      if (options.report === true) selected.push({ operation: 'report' })
+      if (options.promote === true) selected.push({ operation: 'promote' })
+      if (options.abort === true) selected.push({ operation: 'abort' })
+      if (options.rollback !== undefined) {
+        const rollbackRef = typeof options.rollback === 'string' && options.rollback !== '' ? options.rollback : undefined
+        selected.push({ operation: 'rollback', ...(rollbackRef === undefined ? {} : { value: rollbackRef }) })
+      }
+      if (options.initialize === true) selected.push({ operation: 'initialize' })
+      if (options.resume !== undefined) {
+        const id = typeof options.resume === 'string' ? options.resume : undefined
+        if (id === '') program.error('error: update-v2 --resume needs a non-empty id when supplied')
+        selected.push({ operation: 'resume', ...(id === undefined ? {} : { value: id }) })
+      }
+      if (options.verifyCandidate !== undefined) {
+        const id = typeof options.verifyCandidate === 'string' ? options.verifyCandidate : undefined
+        if (id === '') program.error('error: update-v2 --verify-candidate needs a non-empty id when supplied')
+        selected.push({ operation: 'verify-candidate', ...(id === undefined ? {} : { value: id }) })
+      }
+      if (selected.length > 1) program.error('error: update-v2 operation flags are mutually exclusive')
+
+      if (options.root === '') program.error('error: update-v2 --root needs a path')
+      if (options.upstream === '') program.error('error: update-v2 --upstream needs a URL')
+      if (options.ref === '') program.error('error: update-v2 --ref needs a ref')
+
+      const choice = selected[0]
+      const operation = choice?.operation ?? 'run'
+      const value = choice?.value
+      resolved = {
+        mode: 'update-v2',
+        operation,
+        ...(options.root === undefined ? {} : { root: options.root }),
+        ...(options.upstream === undefined ? {} : { upstreamUrl: options.upstream }),
+        ...(options.ref === undefined ? {} : { upstreamRef: options.ref }),
+        ...(operation === 'resume' || operation === 'verify-candidate') && value !== undefined
+          ? { integrationId: value }
+          : {},
+        ...(operation === 'rollback' && value !== undefined ? { rollbackRef: value } : {}),
+        yes: options.yes === true,
+        noInput: options.input === false,
+        json: options.json === true,
+      }
+    })
+
   const skillCommand = program.command('skill').description('inspect local skills or create a local scaffold without remote installation')
   skillCommand
     .command('list')
@@ -808,6 +931,16 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
       if (id === '') program.error('error: session inspect needs an id')
       if (options.profile === '') program.error('error: session inspect --profile needs a name')
       resolved = { mode: 'session-inspect', profile: options.profile, session: id, json: options.json === true }
+    })
+  sessionCommand
+    .command('quality <id>')
+    .requiredOption('--profile <name>', 'the existing profile whose persistence service owns the session')
+    .option('--json', 'print a stable machine-readable report')
+    .action((id: string, options: { profile: string; json?: boolean }) => {
+      rejectParentOptions('session quality')
+      if (id === '') program.error('error: session quality needs an id')
+      if (options.profile === '') program.error('error: session quality --profile needs a name')
+      resolved = { mode: 'session-quality', profile: options.profile, session: id, json: options.json === true }
     })
   sessionCommand
     .command('delete <id>')

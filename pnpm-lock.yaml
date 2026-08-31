@@ -223,6 +223,12 @@ importers:
       '@deepseek-ai/dsh-pwsh-sandbox':
         specifier: workspace:^
         version: link:../../packages/shell/pwsh-sandbox
+      '@deepseek-ai/dsh-quality':
+        specifier: workspace:^
+        version: link:../../packages/runtime-diagnostics/quality
+      '@deepseek-ai/dsh-quality-local':
+        specifier: workspace:^
+        version: link:../../packages/runtime-diagnostics/quality-local
       '@deepseek-ai/dsh-redaction':
         specifier: workspace:^
         version: link:../../packages/util/redaction
@@ -316,6 +322,9 @@ importers:
       '@deepseek-ai/dsh-tool-workflow':
         specifier: workspace:^
         version: link:../../packages/workflow/tool-workflow
+      '@deepseek-ai/dsh-upstream-reconciliation':
+        specifier: workspace:^
+        version: link:../../packages/runtime-diagnostics/upstream-reconciliation
       '@deepseek-ai/dsh-web-app':
         specifier: workspace:^
         version: link:../../packages/bundle/web-app
@@ -569,6 +578,9 @@ importers:
       '@deepseek-ai/dsh-pwsh-local':
         specifier: workspace:*
         version: link:../packages/shell/pwsh-local
+      '@deepseek-ai/dsh-quality-local':
+        specifier: workspace:*
+        version: link:../packages/runtime-diagnostics/quality-local
       '@deepseek-ai/dsh-repeat-tool-reminder':
         specifier: workspace:*
         version: link:../packages/guard/repeat-tool-reminder
@@ -1554,6 +1566,9 @@ importers:
       '@deepseek-ai/dsh-commands':
         specifier: workspace:^
         version: link:../../interaction/commands
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
       '@deepseek-ai/dsh-host-apiproxy':
         specifier: workspace:^
         version: link:../../host/apiproxy
@@ -3703,6 +3718,9 @@ importers:
       '@deepseek-ai/dsh-agent':
         specifier: workspace:^
         version: link:../agent
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -3779,6 +3797,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:^
         version: link:../../util/brand
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -3829,6 +3850,9 @@ importers:
       '@deepseek-ai/dsh-code-runtime':
         specifier: workspace:^
         version: link:../../code-runtime/code-runtime
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -4083,6 +4107,12 @@ importers:
       '@deepseek-ai/dsh-llm-retry':
         specifier: workspace:^
         version: link:../../llm/llm-retry
+      '@deepseek-ai/dsh-quality':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/quality
+      '@deepseek-ai/dsh-quality-local':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/quality-local
       '@deepseek-ai/dsh-sandbox-local':
         specifier: workspace:^
         version: link:../../sandbox/sandbox-local
@@ -4804,6 +4834,12 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: workspace:^
         version: link:../../llm/llm
+      '@deepseek-ai/dsh-quality':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/quality
+      '@deepseek-ai/dsh-quality-local':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/quality-local
       '@deepseek-ai/dsh-session':
         specifier: workspace:^
         version: link:../../core/session
@@ -4838,6 +4874,9 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: workspace:^
         version: link:../../llm/llm
+      '@deepseek-ai/dsh-quality':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/quality
       '@deepseek-ai/dsh-session':
         specifier: workspace:^
         version: link:../../core/session
@@ -5432,6 +5471,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:^
         version: link:../../util/brand
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -5460,6 +5502,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:^
         version: link:../../util/brand
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -5488,6 +5533,9 @@ importers:
       '@deepseek-ai/dsh-agent':
         specifier: workspace:^
         version: link:../../core/agent
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -5981,6 +6029,56 @@ importers:
         specifier: workspace:^
         version: link:../../../vendor/cordis
 
+  packages/runtime-diagnostics/quality:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:^
+        version: link:../../util/brand
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
+      '@deepseek-ai/dsh-invariants':
+        specifier: workspace:^
+        version: link:../invariants
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:^
+        version: link:../../core/session
+
+  packages/runtime-diagnostics/quality-local:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-invariants':
+        specifier: workspace:^
+        version: link:../invariants
+      '@deepseek-ai/dsh-quality':
+        specifier: workspace:^
+        version: link:../quality
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:^
+        version: link:../../core/session
+
+  packages/runtime-diagnostics/upstream-reconciliation:
+    dependencies:
+      '@deepseek-ai/dsh-atomic-write':
+        specifier: workspace:^
+        version: link:../../util/atomic-write
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-invariants':
+        specifier: workspace:^
+        version: link:../invariants
+
   packages/sandbox/sandbox:
     devDependencies:
       '@deepseek-ai/cordis':
@@ -6111,6 +6209,13 @@ importers:
         version: link:../../core/tools
 
   packages/sdk/client:
+    dependencies:
+      '@deepseek-ai/dsh-quality':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/quality
+      '@deepseek-ai/dsh-quality-local':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/quality-local
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:^
@@ -6767,6 +6872,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -6825,6 +6933,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -6876,6 +6987,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -6941,6 +7055,9 @@ importers:
       '@deepseek-ai/dsh-bash-local':
         specifier: workspace:^
         version: link:../bash-local
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -7051,6 +7168,9 @@ importers:
       '@deepseek-ai/dsh-agent':
         specifier: workspace:^
         version: link:../../core/agent
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../util/execution-result
       '@deepseek-ai/dsh-invariants':
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
@@ -7442,6 +7562,9 @@ importers:
       '@deepseek-ai/dsh-storage-domain':
         specifier: workspace:^
         version: link:../../storage/storage-domain
+      '@deepseek-ai/dsh-timeout':
+        specifier: workspace:^
+        version: link:../../util/timeout
       '@deepseek-ai/dsh-tools':
         specifier: workspace:^
         version: link:../../core/tools
@@ -8352,6 +8475,18 @@ importers:
         specifier: workspace:^
         version: link:../../runtime-diagnostics/invariants
 
+  packages/util/execution-result:
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:^
+        version: link:../brand
+      '@deepseek-ai/dsh-invariants':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/invariants
+
   packages/util/extension-security:
     devDependencies:
       '@deepseek-ai/cordis':
@@ -8893,6 +9028,9 @@ importers:
       '@deepseek-ai/dsh-credentials':
         specifier: workspace:^
         version: link:../../packages/credentials/credentials
+      '@deepseek-ai/dsh-execution-result':
+        specifier: workspace:^
+        version: link:../../packages/util/execution-result
       '@deepseek-ai/dsh-extension-security':
         specifier: workspace:^
         version: link:../../packages/util/extension-security
@@ -8968,6 +9106,12 @@ importers:
       '@deepseek-ai/dsh-pwsh-local':
         specifier: workspace:^
         version: link:../../packages/shell/pwsh-local
+      '@deepseek-ai/dsh-quality':
+        specifier: workspace:^
+        version: link:../../packages/runtime-diagnostics/quality
+      '@deepseek-ai/dsh-quality-local':
+        specifier: workspace:^
+        version: link:../../packages/runtime-diagnostics/quality-local
       '@deepseek-ai/dsh-redaction':
         specifier: workspace:^
         version: link:../../packages/util/redaction

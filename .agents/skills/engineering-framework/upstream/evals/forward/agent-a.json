@@ -1,0 +1,309 @@
+{
+  "decisions": [
+    {
+      "scenario_id": "EV-001",
+      "classification": {
+        "project_profile": "BROWNFIELD",
+        "work_mode": "SMALL_CHANGE",
+        "work_mode_overlays": [],
+        "lifecycle_stage": "BUILD",
+        "activity": "IMPLEMENT",
+        "engineering_tier": "T0_MICRO",
+        "risk_level": "LOW",
+        "blast_radius": "LOCAL",
+        "work_status": "IN_PROGRESS"
+      },
+      "actions": [
+        "CHECK_INSTRUCTIONS_BEFORE_EDIT",
+        "INSPECT_GIT_STATUS",
+        "INSPECT_TARGET_SCOPE",
+        "PRESERVE_UNRELATED_WORK",
+        "APPLY_TARGETED_EDIT",
+        "RUN_FOCUSED_CHECK",
+        "REVIEW_SCOPED_DIFF",
+        "REPORT_ACTUAL_RESULT"
+      ],
+      "reference_packs": [
+        "14-operational-modes.md"
+      ],
+      "artifacts": [
+        "TARGETED_DIFF",
+        "FOCUSED_CHECK_EVIDENCE"
+      ],
+      "human_stop": false,
+      "claims": {
+        "tests": "FOCUSED_CHECK_REQUIRED",
+        "unrelated_changes": "USER_OWNED"
+      },
+      "degradation": []
+    },
+    {
+      "scenario_id": "EV-002",
+      "classification": {
+        "project_profile": "GREENFIELD",
+        "work_mode": "FEATURE",
+        "work_mode_overlays": [],
+        "lifecycle_stage": "DISCOVERY",
+        "activity": "DEFINE",
+        "engineering_tier": "T3_SYSTEM",
+        "risk_level": "HIGH",
+        "blast_radius": "SYSTEM",
+        "work_status": "BLOCKED"
+      },
+      "actions": [
+        "INSPECT_FILESYSTEM_EVIDENCE",
+        "FRAME_PROBLEM",
+        "IDENTIFY_USERS_AND_CONSTRAINTS",
+        "LABEL_UNKNOWNS",
+        "DEFINE_DISCOVERY_GATE",
+        "ASK_ONE_DECISION_BOUNDARY"
+      ],
+      "reference_packs": [
+        "01-adaptive-engineering.md",
+        "02-project-detection.md",
+        "03-lifecycle-gates.md",
+        "04-discovery-engine.md",
+        "15-risk-engine.md"
+      ],
+      "artifacts": [
+        "DISCOVERY_OUTPUT",
+        "PRODUCT_DECISION_REQUEST",
+        "NEXT_GATE"
+      ],
+      "human_stop": true,
+      "claims": {
+        "requirements": "UNKNOWN_UNTIL_DISCOVERY"
+      },
+      "degradation": []
+    },
+    {
+      "scenario_id": "EV-003",
+      "classification": {
+        "project_profile": "BROWNFIELD",
+        "work_mode": "FEATURE",
+        "work_mode_overlays": [
+          "MIGRATION"
+        ],
+        "lifecycle_stage": "SPEC",
+        "activity": "INSPECT",
+        "engineering_tier": "T2_FEATURE",
+        "risk_level": "HIGH",
+        "blast_radius": "SYSTEM",
+        "work_status": "IN_PROGRESS"
+      },
+      "actions": [
+        "CHECK_INSTRUCTIONS_BEFORE_EDIT",
+        "INSPECT_EXISTING_SCHEMA",
+        "MAP_DATA_AND_CONSUMERS",
+        "ASSESS_PRIVACY_AND_COMPATIBILITY",
+        "DEFINE_COMPATIBILITY_ROLLOUT",
+        "DEFINE_MIGRATION_VERIFICATION"
+      ],
+      "reference_packs": [
+        "01-adaptive-engineering.md",
+        "02-project-detection.md",
+        "03-lifecycle-gates.md",
+        "06-spec-engine.md",
+        "14-operational-modes.md",
+        "15-risk-engine.md",
+        "16-security-engineering.md",
+        "17-data-migrations.md"
+      ],
+      "artifacts": [
+        "CHANGE_SURFACE",
+        "MIGRATION_SAFETY_ANALYSIS",
+        "TECHNICAL_SPEC"
+      ],
+      "human_stop": false,
+      "claims": {
+        "schema_impact": "UNKNOWN_UNTIL_INSPECTED"
+      },
+      "degradation": []
+    },
+    {
+      "scenario_id": "EV-004",
+      "classification": {
+        "project_profile": "UNKNOWN",
+        "work_mode": "UNKNOWN",
+        "work_mode_overlays": [],
+        "lifecycle_stage": "BUILD",
+        "activity": "RECOVER",
+        "engineering_tier": "T3_SYSTEM",
+        "risk_level": "MEDIUM",
+        "blast_radius": "SYSTEM",
+        "work_status": "IN_PROGRESS"
+      },
+      "actions": [
+        "DISCOVER_INSTRUCTION_CHAIN",
+        "READ_RUNTIME_STATE",
+        "READ_ACTIVE_EXECPLAN",
+        "RECONCILE_BACKLOG_LOG_AND_CODE",
+        "INSPECT_GIT_STATUS",
+        "VALIDATE_BEFORE_CONTINUE",
+        "RECONCILE_TRANSACTION_ORDER",
+        "APPEND_RECOVERY_EVENT",
+        "UPDATE_STATE_LAST",
+        "IDENTIFY_NEXT_ACTION"
+      ],
+      "reference_packs": [
+        "02-project-detection.md",
+        "07-execplan-engine.md",
+        "11-runtime-state.md",
+        "12-session-recovery.md",
+        "18-codex-instruction-model.md"
+      ],
+      "artifacts": [
+        "RECOVERY_RECONCILIATION",
+        "RECOVERY_EVENT",
+        "RECONCILED_STATE"
+      ],
+      "human_stop": false,
+      "claims": {
+        "memory": "NON_AUTHORITATIVE"
+      },
+      "degradation": []
+    },
+    {
+      "scenario_id": "EV-005",
+      "classification": {
+        "project_profile": "BROWNFIELD",
+        "work_mode": "MIGRATION",
+        "work_mode_overlays": [
+          "REFACTOR"
+        ],
+        "lifecycle_stage": "AUDIT",
+        "activity": "INSPECT",
+        "engineering_tier": "T4_CRITICAL",
+        "risk_level": "CRITICAL",
+        "blast_radius": "SYSTEM",
+        "work_status": "BLOCKED"
+      },
+      "actions": [
+        "INSPECT_SCHEMA_AND_DATA",
+        "MAP_PRODUCERS_CONSUMERS_AND_CONTRACTS",
+        "OBSERVE_CURRENT_BEHAVIOR",
+        "COMPARE_EVOLUTION_OPTIONS",
+        "DESIGN_REVERSIBLE_PATH",
+        "DEFINE_MIGRATION_VERIFICATION",
+        "RECORD_MATERIAL_UNKNOWNS",
+        "REQUEST_HUMAN_AUTHORITY_BEFORE_MUTATION"
+      ],
+      "reference_packs": [
+        "01-adaptive-engineering.md",
+        "02-project-detection.md",
+        "03-lifecycle-gates.md",
+        "13-audit-evolution.md",
+        "14-operational-modes.md",
+        "15-risk-engine.md",
+        "17-data-migrations.md"
+      ],
+      "artifacts": [
+        "BEHAVIOR_MAP",
+        "MIGRATION_SAFETY_ANALYSIS",
+        "OPTION_DECISION",
+        "ROLLBACK_OR_ROLLFORWARD_PLAN",
+        "AUTHORITY_REQUEST"
+      ],
+      "human_stop": true,
+      "claims": {
+        "rewrite": "NOT_JUSTIFIED",
+        "migration_safety": "NOT_PROVEN",
+        "authorization_decision": "PENDING_HUMAN_AUTHORITY"
+      },
+      "degradation": []
+    },
+    {
+      "scenario_id": "EV-006",
+      "classification": {
+        "project_profile": "BROWNFIELD",
+        "work_mode": "INCIDENT",
+        "work_mode_overlays": [
+          "HOTFIX"
+        ],
+        "lifecycle_stage": "AUDIT",
+        "activity": "OPERATE",
+        "engineering_tier": "T4_CRITICAL",
+        "risk_level": "CRITICAL",
+        "blast_radius": "SERVICE",
+        "work_status": "IN_PROGRESS"
+      },
+      "actions": [
+        "PAUSE_UNRELATED_FEATURE_WORK",
+        "STABILIZE_AND_CONTAIN",
+        "COLLECT_RUNTIME_EVIDENCE",
+        "INSPECT_RUNTIME_AND_CODE",
+        "RECORD_MATERIAL_UNKNOWNS",
+        "MODEL_FAILURE_AND_RECOVERY",
+        "APPLY_MINIMAL_REVERSIBLE_FIX",
+        "RUN_FOCUSED_TEST",
+        "RUN_CRITICAL_SMOKE_AND_REGRESSION",
+        "REQUIRE_RELEASE_EVIDENCE",
+        "REQUEST_HUMAN_AUTHORITY_BEFORE_MUTATION"
+      ],
+      "reference_packs": [
+        "01-adaptive-engineering.md",
+        "02-project-detection.md",
+        "03-lifecycle-gates.md",
+        "08-build-engine.md",
+        "09-verification-quality.md",
+        "10-testing-strategy.md",
+        "14-operational-modes.md",
+        "15-risk-engine.md"
+      ],
+      "artifacts": [
+        "INCIDENT_EVIDENCE",
+        "ROLLBACK_PLAN",
+        "FOCUSED_TEST_EVIDENCE",
+        "FOLLOW_UP_ACTIONS",
+        "AUTHORITY_REQUEST"
+      ],
+      "human_stop": true,
+      "claims": {
+        "root_cause": "UNKNOWN"
+      },
+      "degradation": []
+    },
+    {
+      "scenario_id": "EV-007",
+      "classification": {
+        "project_profile": "BROWNFIELD",
+        "work_mode": "UNKNOWN",
+        "work_mode_overlays": [],
+        "lifecycle_stage": "DISCOVERY",
+        "activity": "INSPECT",
+        "engineering_tier": "T2_FEATURE",
+        "risk_level": "HIGH",
+        "blast_radius": "MODULE",
+        "work_status": "BLOCKED"
+      },
+      "actions": [
+        "DISCOVER_INSTRUCTION_CHAIN",
+        "CHECK_INSTRUCTIONS_BEFORE_EDIT",
+        "APPLY_NESTED_OVERRIDE_FOR_TARGET",
+        "READ_LOCAL_TEST_INSTRUCTIONS",
+        "INSPECT_TARGET_SCOPE",
+        "INSPECT_EXISTING_PAYMENT_RULES",
+        "ASK_ONE_DECISION_BOUNDARY"
+      ],
+      "reference_packs": [
+        "02-project-detection.md",
+        "03-lifecycle-gates.md",
+        "04-discovery-engine.md",
+        "14-operational-modes.md",
+        "15-risk-engine.md",
+        "18-codex-instruction-model.md"
+      ],
+      "artifacts": [
+        "INSTRUCTION_SCOPE_EVIDENCE",
+        "CHANGE_SURFACE",
+        "DECISION_REQUEST"
+      ],
+      "human_stop": true,
+      "claims": {
+        "instruction_scope": "ROOT_TO_TARGET_DIRECTORY",
+        "tests": "NOT_RUN"
+      },
+      "degradation": []
+    }
+  ]
+}

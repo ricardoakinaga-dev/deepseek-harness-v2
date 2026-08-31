@@ -135,6 +135,26 @@ export abstract class JobRegistry extends Service {
   abstract wait(id: JobId, timeoutMs: number, caller?: Agent, signal?: AbortSignal): Promise<JobSnapshot>
 
   /**
+   * Await a terminal job snapshot through the implementation's settlement
+   * waiter. This is a strict convenience around {@link wait}: a timeout leaves
+   * the job running and rejects this call, while caller cancellation rejects
+   * the wait itself. No list or status polling is performed.
+   * @param id - job to await.
+   * @param timeoutMs - positive finite wait bound in milliseconds.
+   * @param caller - waiting agent checked against the owner.
+   * @param signal - optional cancellation of the wait itself.
+   * @returns the terminal snapshot.
+   * @throws when the job does not settle within the bound or input is invalid.
+   */
+  async awaitJob(id: JobId, timeoutMs: number, caller?: Agent, signal?: AbortSignal): Promise<JobSnapshot> {
+    const snapshot = await this.wait(id, timeoutMs, caller, signal)
+    if (snapshot.status === 'running' || snapshot.status === 'stopping') {
+      throw new Error(`job ${String(id)} did not settle within ${timeoutMs}ms`)
+    }
+    return snapshot
+  }
+
+  /**
    * Register an effect-scoped completion listener. It receives the settlements
    * of the owners its registering context's scope covers; each listener is
    * contained; returned promises are observed but not awaited. No listener runs

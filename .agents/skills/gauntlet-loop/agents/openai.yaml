@@ -1,0 +1,4 @@
+interface:
+  display_name: "Gauntlet Loop"
+  short_description: "Iterate software against independent quality bars"
+  default_prompt: "Use $gauntlet-loop to evaluate this project against a concrete quality bar, fix its largest gaps, and repeat with independent critics."

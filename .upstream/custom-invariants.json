@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "id": "COMP-001",
+      "description": "Compaction behavior remains covered by its focused package tests.",
+      "severity": "critical",
+      "area": "COMPACTION",
+      "owner": "packages/compaction",
+      "status": "active",
+      "command": ["pnpm", "exec", "vitest", "run", "packages/compaction/compaction/tests/compaction.spec.ts", "packages/compaction/compaction/tests/invariant.spec.ts"],
+      "testFiles": ["packages/compaction/compaction/tests/compaction.spec.ts", "packages/compaction/compaction/tests/invariant.spec.ts"],
+      "protectedPaths": ["packages/compaction"],
+      "critical": true
+    },
+    {
+      "id": "SESSION-001",
+      "description": "Durable session reconstruction and invariant checks remain executable.",
+      "severity": "critical",
+      "area": "SESSION",
+      "owner": "packages/core/session",
+      "status": "active",
+      "command": ["pnpm", "exec", "vitest", "run", "packages/core/session/tests/invariant.spec.ts", "packages/core/session/tests/session.spec.ts"],
+      "testFiles": ["packages/core/session/tests/invariant.spec.ts", "packages/core/session/tests/session.spec.ts"],
+      "protectedPaths": ["packages/core/session", "packages/session"],
+      "critical": true
+    },
+    {
+      "id": "REPLAY-001",
+      "description": "Session property and JSON replay tests remain present.",
+      "severity": "high",
+      "area": "REPLAY",
+      "owner": "packages/core/session",
+      "status": "active",
+      "command": ["pnpm", "exec", "vitest", "run", "packages/core/session/tests/properties.spec.ts", "packages/core/session/tests/json.spec.ts"],
+      "testFiles": ["packages/core/session/tests/properties.spec.ts", "packages/core/session/tests/json.spec.ts"],
+      "protectedPaths": ["packages/core/session"],
+      "critical": false
+    },
+    {
+      "id": "SANDBOX-001",
+      "description": "Sandbox policy invariant and vocabulary tests remain executable.",
+      "severity": "critical",
+      "area": "SANDBOX",
+      "owner": "packages/sandbox/sandbox-policy",
+      "status": "active",
+      "command": ["pnpm", "exec", "vitest", "run", "packages/sandbox/sandbox-policy/tests/invariant.spec.ts", "packages/sandbox/sandbox-policy/tests/policy.spec.ts"],
+      "testFiles": ["packages/sandbox/sandbox-policy/tests/invariant.spec.ts", "packages/sandbox/sandbox-policy/tests/policy.spec.ts"],
+      "protectedPaths": ["packages/sandbox"],
+      "critical": true
+    },
+    {
+      "id": "WORKFLOW-001",
+      "description": "Workflow ownership, recovery, and invariant tests remain executable.",
+      "severity": "critical",
+      "area": "WORKFLOW",
+      "owner": "packages/workflow/workflow",
+      "status": "active",
+      "command": ["pnpm", "exec", "vitest", "run", "packages/workflow/workflow/tests/invariant.spec.ts", "packages/workflow/workflow/tests/recovery.spec.ts"],
+      "testFiles": ["packages/workflow/workflow/tests/invariant.spec.ts", "packages/workflow/workflow/tests/recovery.spec.ts"],
+      "protectedPaths": ["packages/workflow"],
+      "critical": true
+    },
+    {
+      "id": "SECURITY-001",
+      "description": "CLI argument and security-oriented package tests remain present.",
+      "severity": "critical",
+      "area": "SECURITY",
+      "owner": "apps/cli",
+      "status": "active",
+      "command": ["pnpm", "exec", "vitest", "run", "apps/cli/tests/args.spec.ts", "packages/sandbox/sandbox/tests/vocabulary.spec.ts"],
+      "testFiles": ["apps/cli/tests/args.spec.ts", "packages/sandbox/sandbox/tests/vocabulary.spec.ts"],
+      "protectedPaths": ["apps/cli", ".github/workflows"],
+      "critical": true
+    },
+    {
+      "id": "READINESS-001",
+      "description": "Readiness evidence rejects stale and incomplete records.",
+      "severity": "high",
+      "area": "READINESS",
+      "owner": "scripts/engineering/phase5-readiness.ts",
+      "status": "active",
+      "command": ["pnpm", "exec", "vitest", "run", "scripts/engineering/phase5-readiness.spec.ts"],
+      "testFiles": ["scripts/engineering/phase5-readiness.spec.ts"],
+      "protectedPaths": ["scripts/engineering"],
+      "critical": false
+    },
+    {
+      "id": "DATA-001",
+      "description": "JSONL and SQLite persistence round trips remain tested.",
+      "severity": "critical",
+      "area": "DATA",
+      "owner": "packages/session",
+      "status": "active",
+      "command": ["pnpm", "exec", "vitest", "run", "packages/session/session-persistence-jsonl/tests/jsonl.spec.ts", "packages/session/session-persistence-sqlite/tests/sqlite.spec.ts"],
+      "testFiles": ["packages/session/session-persistence-jsonl/tests/jsonl.spec.ts", "packages/session/session-persistence-sqlite/tests/sqlite.spec.ts"],
+      "protectedPaths": ["packages/session"],
+      "critical": true
+    },
+    {
+      "id": "CLI-001",
+      "description": "The boot-free CLI parser remains covered by its argument contract tests.",
+      "severity": "high",
+      "area": "CLI",
+      "owner": "apps/cli",
+      "status": "active",
+      "command": ["pnpm", "exec", "vitest", "run", "apps/cli/tests/args.spec.ts"],
+      "testFiles": ["apps/cli/tests/args.spec.ts"],
+      "protectedPaths": ["apps/cli"],
+      "critical": false
+    }
+  ]
+}

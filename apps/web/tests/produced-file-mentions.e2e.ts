@@ -10,6 +10,7 @@ import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { CallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-title'
 import {
@@ -20,6 +21,13 @@ import { newEnglishPage, saveFailureShot } from './support.ts'
 const MODE = webSnapshotMode()
 const SEED_ID = 'produced-file-mentions-web-e2e'
 const DONE = 'FILE_MENTION_DONE'
+
+function fixtureExecution(id: string) {
+  return finishExecution(startExecution('web:produced-file-mentions', 1, ExecutionId(`file-mentions-${id}`)), {
+    finishedAt: 2,
+    exitCode: 0,
+  })
+}
 
 /** One-part text content for a built message. */
 function text(value: string): { type: 'text'; text: string }[] {
@@ -78,6 +86,7 @@ function mentionFixture(): string {
         content: text(`Created ${call.path}`),
         isError: false,
       }),
+      execution: fixtureExecution(call.path),
     }, { surfaceOp: 'append', sourceEventSeqs: [source.seq] })
   }
   session.append('step/start', { turn: 1, step: 2 })

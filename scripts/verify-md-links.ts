@@ -29,6 +29,13 @@ const PATTERNS = [
   '.agents/skills/**/*.md',
 ]
 
+/** Whether a Markdown path is frozen history or an intentional broken-link test fixture. */
+export function isMarkdownLinkGateExclusion(repoPath: string): boolean {
+  const normalized = repoPath.replaceAll('\\', '/')
+  return isArchivedAgentNotePath(normalized)
+    || /^\.agents\/skills\/[^/]+\/(?:upstream\/)?tests\/fixtures\/links\/known-bad\/[^/]+\.md$/.test(normalized)
+}
+
 /** A broken relative link: a missing target path or a missing anchor on it. */
 interface Violation {
   file: string
@@ -198,7 +205,7 @@ export function findViolations(
 // Run only when invoked as a script, not when imported by the spec.
 if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
   // Archived notes remain valid link targets, but their historical outbound links are frozen.
-  const files = uniqueRepoFiles(root, PATTERNS, isArchivedAgentNotePath)
+  const files = uniqueRepoFiles(root, PATTERNS, isMarkdownLinkGateExclusion)
   const anchorsOf = anchorCache()
   const all = files.flatMap(file => findViolations(file.abs, anchorsOf))
   const checked = files.length

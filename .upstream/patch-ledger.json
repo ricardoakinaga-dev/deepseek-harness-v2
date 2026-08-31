@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "id": "CUSTOM-COMPACTION-001",
+      "title": "Custom compaction and hierarchical context recovery",
+      "area": "COMPACTION",
+      "description": "Custom compaction behavior remains authoritative until an equivalent upstream implementation passes the compaction and session invariant gates.",
+      "paths": ["packages/compaction/**", "packages/core/session/**"],
+      "introducedAt": "2026-08-30",
+      "upstreamBase": null,
+      "relatedInvariants": ["COMP-001", "SESSION-001"],
+      "tests": ["packages/compaction/compaction/tests/invariant.spec.ts", "packages/core/session/tests/invariant.spec.ts"],
+      "replacementPolicy": "MANUAL_RECONCILIATION",
+      "status": "active"
+    },
+    {
+      "id": "CUSTOM-SECURITY-001",
+      "title": "Fail-closed sandbox and CLI policy",
+      "area": "SECURITY",
+      "description": "Security and isolation decisions require semantic review and cannot be replaced by a newer upstream file alone.",
+      "paths": ["packages/sandbox/**", "apps/cli/**", ".github/workflows/**"],
+      "introducedAt": "2026-08-30",
+      "upstreamBase": null,
+      "relatedInvariants": ["SANDBOX-001", "SECURITY-001", "CLI-001"],
+      "tests": ["packages/sandbox/sandbox-policy/tests/invariant.spec.ts", "apps/cli/tests/args.spec.ts"],
+      "replacementPolicy": "CUSTOM_AUTHORITATIVE_UNTIL_SUPERSEDED",
+      "status": "active"
+    }
+  ]
+}

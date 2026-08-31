@@ -1,0 +1,14 @@
+{
+  "id": "AUTH-REPLACE",
+  "timestamp": "0001-01-01T00:00:00Z",
+  "actor": "Replace with the actual authority",
+  "scope": "Replace with the governed scope",
+  "scope_ref": "TASK-REPLACE",
+  "subject_type": "GATE",
+  "subject_id": "GATE-REPLACE",
+  "decision": "No authority decision is asserted by this record template",
+  "status": "PENDING",
+  "evidence": "Replace with an exact authority record",
+  "limitations": "Replace all REPLACE markers before appending this object to the target ledger",
+  "expires_at": null
+}

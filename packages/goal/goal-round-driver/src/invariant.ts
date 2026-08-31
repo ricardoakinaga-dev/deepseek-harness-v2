@@ -4,7 +4,9 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { foldGoal, type FoldedGoal, type GoalMessageSource, type GoalView } from '@deepseek-ai/dsh-goal'
 import type { InvariantFailure, InvariantInstaller } from '@deepseek-ai/dsh-invariants'
-import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import { Session } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-quality'
 import { renderGoalRoundPrompt } from './prompt.ts'
 
 const PACKAGE_NAME = '@deepseek-ai/dsh-goal-round-driver'
@@ -42,8 +44,24 @@ function goalView(folded: FoldedGoal, source: GoalMessageSource, fail: Invariant
   }
 }
 
+/** Reconstruct the optional planner directive from the same durable prefix. */
+function qualityAction(ctx: Context, session: Session, goal: GoalView): string | undefined {
+  const quality = ctx.get('quality')
+  if (quality === undefined) return undefined
+  const runs = quality.list(session).filter(run =>
+    run.goalId === goal.id && run.goalRevision === goal.revision,
+  )
+  if (runs.length === 0) return undefined
+  if (runs.length !== 1) return 'resolve multiple quality runs linked to this goal revision'
+  const [run] = runs
+  if (run === undefined) return undefined
+  return quality.nextAction(session, run.runId)
+}
+
 /** Validate one package-owned continuation message against its durable prefix. */
 function validateEvent(
+  ctx: Context,
+  session: Session,
   prior: readonly SessionEvent[],
   event: SessionEvent,
   fail: InvariantFailure,
@@ -51,7 +69,9 @@ function validateEvent(
   if (event.type !== 'user/message') return
   const source = event.data.source
   if (source.kind !== 'goal' || source.round <= 0) return
-  const expected = renderGoalRoundPrompt(goalView(foldChecked(prior, fail), source, fail), source.round)
+  const view = goalView(foldChecked(prior, fail), source, fail)
+  const prefix = Session.create(session.id, prior, session.header)
+  const expected = renderGoalRoundPrompt(view, source.round, qualityAction(ctx, prefix, view))
   if (!isDeepStrictEqual(event.data.content, expected)) {
     fail(`goal round ${source.round} content does not match the package-owned continuation prompt`)
   }
@@ -62,7 +82,7 @@ const install: InvariantInstaller = Object.assign((ctx: Context, fail: Invariant
   for (const session of ctx.sessions.list()) {
     const prior: SessionEvent[] = []
     for (const event of session.events) {
-      validateEvent(prior, event, fail)
+      validateEvent(ctx, session, prior, event, fail)
       prior.push(event)
     }
   }
@@ -70,7 +90,7 @@ const install: InvariantInstaller = Object.assign((ctx: Context, fail: Invariant
   ctx.on('internal/dispatch', (_mode, eventName, args) => {
     if (eventName !== 'session/event') return
     const [session, event] = args as [Session, SessionEvent]
-    validateEvent(session.events, event, fail)
+    validateEvent(ctx, session, session.events, event, fail)
   }, { global: true })
 }, { inject: ['sessions'] })
 

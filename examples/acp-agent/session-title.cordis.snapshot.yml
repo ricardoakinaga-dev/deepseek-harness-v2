@@ -32,6 +32,7 @@
                   name: DeepSeek
                   models:
                     - id: deepseek-v4-flash
+                      contextWindow: 1000000
           - id: llm-replay-title
             name: '@deepseek-ai/dsh-llm-replay'
             config:
@@ -41,6 +42,7 @@
                   name: Title replay
                   models:
                     - id: title-model
+                      contextWindow: 1000000
           - id: session-title-provider
             name: '@deepseek-ai/dsh-session-title-first-prompt-llm'
             config:

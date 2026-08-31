@@ -9,6 +9,8 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import { isAbsolute } from 'node:path'
 import { deepFreeze } from '@deepseek-ai/dsh-llm'
+import { assertExecutionResult } from '@deepseek-ai/dsh-execution-result'
+import type { ExecutionResult } from '@deepseek-ai/dsh-execution-result'
 import { scopeOf, scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { Scoped } from '@deepseek-ai/dsh-scope'
 import type { Message } from '@deepseek-ai/dsh-llm'
@@ -349,6 +351,20 @@ function assertMessageEventShape(event: Record<string, unknown>, subject: string
   if ((block as Record<string, unknown>)['toolCallId'] !== sourceRecord['callId']) {
     throw new Error(`${subject} message has mismatched tool call ids`)
   }
+  assertToolResultExecution(record, subject)
+}
+
+/** Validate complete structured execution facts on a durable tool result. */
+function assertToolResultExecution(record: Record<string, unknown> | undefined, subject: string): void {
+  const execution = record?.['execution']
+  if (execution === undefined) {
+    throw new Error(`${subject} must include complete execution facts`)
+  }
+  try {
+    assertExecutionResult(execution as ExecutionResult)
+  } catch (error: unknown) {
+    throw new Error(`${subject} has invalid execution facts: ${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
 /** Whether an unknown value carries the current provider/model pair. */
@@ -631,6 +647,9 @@ export class Session {
       data: dataSnapshot,
       ...(surfaceMetadataSnapshot as { surfaceOp?: unknown; sourceEventSeqs?: unknown }),
     } as unknown as SessionEvent<T>)
+    if (type === 'tool/result') {
+      assertToolResultExecution(event.data as unknown as Record<string, unknown>, `session event "${type}"`)
+    }
     this.surfaceManager.validateNext(event as SessionEvent)
 
     if (entry !== undefined) entry.appending = true

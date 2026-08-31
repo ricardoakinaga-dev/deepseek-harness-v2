@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import JobRegistry, { JobId } from '@deepseek-ai/dsh-jobs'
 import type { JobDoneListener, JobSnapshot } from '@deepseek-ai/dsh-jobs'
@@ -12,6 +13,7 @@ const BASE: JobSnapshot = {
   kind: 'bash',
   label: 'compile',
   status: 'completed',
+  execution: finishExecution(startExecution('job:bash', 10, ExecutionId('job-execution')), { finishedAt: 20, exitCode: 0 }),
   startedAt: 10,
   finishedAt: 20,
   reported: false,
@@ -83,5 +85,11 @@ describe('job-registry invariants', () => {
 
   it('rejects an incoherent record already present at installation', async () => {
     await expect(setup([{ ...BASE, label: '' }])).rejects.toThrow(/label must be non-empty/)
+  })
+
+  it('rejects a terminal snapshot without structured execution facts', async () => {
+    const notify = await setup()
+    const { execution: _execution, ...withoutExecution } = BASE
+    expect(() => { notify(withoutExecution) }).toThrow(/terminal snapshot must include execution facts/)
   })
 })

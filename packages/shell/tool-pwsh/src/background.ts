@@ -6,6 +6,7 @@
  */
 
 import type { ShellProcess } from '@deepseek-ai/dsh-shell'
+import type { JobOutcome } from '@deepseek-ai/dsh-jobs'
 
 /* jscpd:ignore-start -- deliberate twin of dsh-tool-bash/background.ts (Agent Note). */
 
@@ -17,15 +18,27 @@ import type { ShellProcess } from '@deepseek-ai/dsh-shell'
  * @param proc - the settled process handle.
  * @returns the outcome for the `ctx.jobs` registration.
  */
-export function processOutcome(proc: ShellProcess): { status: 'completed' | 'killed'; detail: string } {
-  // TODO(background-infrastructure-outcome): widen ShellProcess with an explicit
-  // infrastructure-failure outcome, then map spawn failures and
-  // sandbox.runnerFailed to task `failed`. The current contract aliases a spawn
-  // failure with a signal-less kill and a runner failure with an ordinary
-  // wrapper exit; real nonzero command exits must remain `completed`.
-  if (proc.status === 'killed') {
-    return { status: 'killed', detail: proc.signal !== null ? `signal: ${proc.signal}` : 'killed before exit' }
+export function processOutcome(proc: ShellProcess): JobOutcome {
+  if (proc.execution?.executionStatus === 'transport-failed') {
+    return {
+      status: 'failed',
+      detail: proc.execution.failureCategory === null
+        ? 'execution transport failed'
+        : `execution: ${proc.execution.failureCategory}`,
+      execution: proc.execution,
+    }
   }
-  return { status: 'completed', detail: `exit code: ${proc.exitCode ?? 0}` }
+  if (proc.status === 'killed') {
+    return {
+      status: 'killed',
+      detail: proc.signal !== null ? `signal: ${proc.signal}` : 'killed before exit',
+      ...proc.execution === undefined ? {} : { execution: proc.execution },
+    }
+  }
+  return {
+    status: 'completed',
+    detail: `exit code: ${proc.exitCode ?? 0}`,
+    ...proc.execution === undefined ? {} : { execution: proc.execution },
+  }
 }
 /* jscpd:ignore-end */

@@ -38,11 +38,17 @@ async function readUntil(proc: ShellProcess, expected: string, timeoutMs = 5_000
 
 describe('LocalBashExecutor.run', () => {
   it('resolves with output and the effective timeout', async () => {
-    const { bash } = await setup({ timeoutMs: 5_000 })
+    const { ctx, bash } = await setup({ timeoutMs: 5_000 })
+    const executions: string[] = []
+    ctx.on('shell/execution', execution => executions.push(execution.executionId))
     const result = await bash.run(bash.resolve({ command: 'echo hi' }))
     expect(result.exitCode).toBe(0)
     expect(result.stdout.text).toBe('hi\n')
     expect(result.timeoutMs).toBe(5_000)
+    expect(result.execution).toMatchObject({
+      tool: 'bash', executionStatus: 'completed', semanticStatus: 'success', failureCategory: null,
+    })
+    expect(executions).toEqual([result.execution!.executionId])
   })
 
   it('uses config cwd, overridable per call', async () => {
@@ -103,6 +109,7 @@ describe('LocalBashExecutor.run', () => {
     // Mutually exclusive: a timeout classifies as timedOut, never also aborted.
     expect(result.aborted).toBe(false)
     expect(result.timeoutMs).toBe(100)
+    expect(result.execution).toMatchObject({ executionStatus: 'timed-out', semanticStatus: 'failure', failureCategory: 'TIMEOUT' })
   })
 
   it('propagates abort signals', async () => {
@@ -114,6 +121,7 @@ describe('LocalBashExecutor.run', () => {
     expect(result.aborted).toBe(true)
     // Mutually exclusive: an upstream cancel classifies as aborted, never also timedOut.
     expect(result.timedOut).toBe(false)
+    expect(result.execution).toMatchObject({ executionStatus: 'cancelled', semanticStatus: 'failure', failureCategory: 'CANCELLED' })
   })
 
   it('classifies a self-killed command as neither timed out nor aborted', async () => {
@@ -126,11 +134,17 @@ describe('LocalBashExecutor.run', () => {
     expect(result.signal).toBe('SIGTERM')
     expect(result.timedOut).toBe(false)
     expect(result.aborted).toBe(false)
+    expect(result.execution).toMatchObject({
+      executionStatus: 'signaled', semanticStatus: 'failure', failureCategory: 'SIGNAL_TERMINATION',
+    })
   })
 
   it('rejects on spawn failure (bad workdir)', async () => {
     const { bash } = await setup()
-    await expect(bash.run(bash.resolve({ command: 'true', workdir: '/nonexistent-dsh' }))).rejects.toThrow(/ENOENT/)
+    await expect(bash.run(bash.resolve({ command: 'true', workdir: '/nonexistent-dsh' }))).rejects.toMatchObject({
+      name: 'ShellExecutionError',
+      execution: { executionStatus: 'transport-failed', failureCategory: 'ENVIRONMENT_FAILURE' },
+    })
   })
 
   it('resolve() carries stdin/env/dshEnv onto the spec, and run() threads them to the command', async () => {
@@ -168,6 +182,22 @@ describe('LocalBashExecutor.start (background process handles)', () => {
     await proc.done
     expect(proc.status).toBe('completed')
     expect(proc.exitCode).toBe(0)
+    expect(proc.execution).toMatchObject({ executionStatus: 'completed', semanticStatus: 'success', failureCategory: null })
+  })
+
+  it('enforces the requested timeout on a background process', async () => {
+    const { bash } = await setup({ timeoutMs: 60_000 })
+    const proc = bash.start(bash.resolve({ command: 'sleep 60', timeoutMs: 100 }))
+    await proc.done
+    expect(proc.status).toBe('killed')
+    expect(proc.execution).toMatchObject({
+      timedOut: true,
+      cancelled: false,
+      executionStatus: 'timed-out',
+      semanticStatus: 'failure',
+      failureCategory: 'TIMEOUT',
+    })
+    expect(proc.kill()).toBe(false)
   })
 
   it('threads stdin and extra env into a background process', async () => {
@@ -245,6 +275,12 @@ describe('LocalBashExecutor.start (background process handles)', () => {
     await proc.done
     expect(proc.status).toBe('killed')
     expect(proc.signal).toBe('SIGTERM')
+    expect(proc.execution).toMatchObject({
+      timedOut: false,
+      cancelled: true,
+      executionStatus: 'cancelled',
+      failureCategory: 'CANCELLED',
+    })
     expect(proc.kill()).toBe(false)
   })
 
@@ -277,6 +313,12 @@ describe('LocalBashExecutor.start (background process handles)', () => {
     await proc.done
     expect(proc.status).toBe('killed')
     expect(proc.signal).toBe('SIGTERM')
+    expect(proc.execution).toMatchObject({
+      timedOut: false,
+      cancelled: true,
+      executionStatus: 'cancelled',
+      failureCategory: 'CANCELLED',
+    })
   })
 
   it('a self-signal exit settles the handle as killed, not completed', async () => {
@@ -286,6 +328,9 @@ describe('LocalBashExecutor.start (background process handles)', () => {
     expect(proc.status).toBe('killed')
     expect(proc.exitCode).toBeNull()
     expect(proc.signal).toBe('SIGTERM')
+    expect(proc.execution).toMatchObject({
+      executionStatus: 'signaled', semanticStatus: 'failure', failureCategory: 'SIGNAL_TERMINATION',
+    })
   })
 
   it('a background spawn failure settles as killed with the error readable on stderr', async () => {
@@ -294,6 +339,7 @@ describe('LocalBashExecutor.start (background process handles)', () => {
     // done resolves (never rejects) even though the process never ran.
     await expect(proc.done).resolves.toBeUndefined()
     expect(proc.status).toBe('killed')
+    expect(proc.execution).toMatchObject({ executionStatus: 'transport-failed', failureCategory: 'ENVIRONMENT_FAILURE' })
     expect(proc.readOutput().delta).toContain('spawn failed:')
   })
 })

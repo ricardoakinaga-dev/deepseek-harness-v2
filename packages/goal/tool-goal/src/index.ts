@@ -11,6 +11,7 @@ import type { GoalRef, GoalView } from '@deepseek-ai/dsh-goal'
 import { boundContextSummary, createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView } from '@deepseek-ai/dsh-tools'
+import { isCompletableQualityStopReason } from '@deepseek-ai/dsh-quality'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import {
   completionAuthority,
@@ -172,6 +173,45 @@ function goalValue(goal: GoalView | undefined): GoalToolValue {
   }
 }
 
+/** Refuse goal completion when an explicitly linked quality run lacks attestation. */
+function requireQualityAttestation(ctx: Context, execution: ReturnType<typeof goalToolExecution>, goalId: GoalView['id']): void {
+  const quality = ctx.get('quality')
+  if (quality === undefined) return
+  const goal = ctx.goals.get(execution.agent)
+  const linked = quality.list(execution.agent.session).filter(run => run.goalId === goalId)
+  if (linked.length === 0) return
+  const current = goal === undefined
+    ? []
+    : linked.filter(run => run.goal === goal.objective && run.goalRevision === goal.revision)
+  if (current.length !== 1) {
+    throw new HarnessError(
+      `goal completion requires exactly one quality run bound to goal ${String(goalId)} revision ${goal?.revision ?? 'unknown'}`,
+      'GOAL_TOOL_QUALITY_BLOCKED',
+    )
+  }
+  const run = current[0]
+  if (run === undefined) {
+    throw new HarnessError(
+      `goal completion requires exactly one quality run bound to goal ${String(goalId)} revision ${goal?.revision ?? 'unknown'}`,
+      'GOAL_TOOL_QUALITY_BLOCKED',
+    )
+  }
+  if (run.attestation === null || run.stopReason === null
+    || !isCompletableQualityStopReason(run.stopReason)
+    || run.attestation.stopReason !== run.stopReason) {
+    throw new HarnessError(
+      `goal completion requires a durable terminal attestation for linked quality run ${String(run.runId)}`,
+      'GOAL_TOOL_QUALITY_BLOCKED',
+    )
+  }
+  if (run.attestation.verdict !== 'PASS' && run.attestation.verdict !== 'CONDITIONAL_PASS') {
+    throw new HarnessError(
+      `goal completion is blocked by linked quality verdict ${run.attestation.verdict}`,
+      'GOAL_TOOL_QUALITY_BLOCKED',
+    )
+  }
+}
+
 /** Reusable canonical output declaration for all three goal controls. */
 const GOAL_OUTPUT = {
   schema: GOAL_VALUE_SCHEMA,
@@ -304,6 +344,7 @@ export function apply(ctx: Context, config: Config): void {
           'GOAL_TOOL_BLOCK_THRESHOLD',
         )
       }
+      if (args.action === 'complete') requireQualityAttestation(ctx, execution, ref.id)
       const goal = args.action === 'complete'
         ? ctx.goals.complete(execution.agent, ref)
         : ctx.goals.block(execution.agent, ref, {

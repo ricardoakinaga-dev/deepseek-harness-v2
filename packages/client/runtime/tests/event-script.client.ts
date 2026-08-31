@@ -3,9 +3,18 @@ import { createUserMessage, createMessage, createToolResultMessage, CallId } fro
 // host emits; only the fields the object layer reads).
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 
 /** One text content block (local helper). */
 const text = (t: string): ContentBlock[] => [{ type: 'text', text: t }]
+
+function execution(seq: number, isError = false) {
+  return finishExecution(startExecution('tool:fixture', 100, ExecutionId(`event-script-${seq}`)), {
+    finishedAt: 101,
+    exitCode: isError ? 1 : 0,
+    ...(isError ? { failureCategory: 'TOOL_EXECUTION_ERROR' as const } : {}),
+  })
+}
 
 const at = (seq: number, e: Record<string, unknown>): SessionEvent =>
   ({ seq, time: 1_700_000_000_000 + seq, ...e }) as unknown as SessionEvent
@@ -49,6 +58,7 @@ export const ev = {
           content: text(body),
           isError: false,
         }),
+        execution: execution(seq),
       },
     }),
   codeDispatchStart: (seq: number, parentCallId: string, n: number, name: string, args: unknown): SessionEvent =>
@@ -59,7 +69,7 @@ export const ev = {
   codeDispatch: (seq: number, parentCallId: string, n: number, name: string, args: unknown, body: string, isError = false): SessionEvent =>
     at(seq, {
       type: 'tool/code-dispatch',
-      data: { rootCallId: parentCallId, parentCallId, subCallId: `${parentCallId}:code:${n}`, name, arguments: args, isError, content: text(body) },
+      data: { rootCallId: parentCallId, parentCallId, subCallId: `${parentCallId}:code:${n}`, name, arguments: args, isError, content: text(body), execution: execution(seq, isError) },
     }),
   stepEnd: (seq: number, turn: number, step = 0): SessionEvent =>
     at(seq, { type: 'step/end', data: { turn, step } }),

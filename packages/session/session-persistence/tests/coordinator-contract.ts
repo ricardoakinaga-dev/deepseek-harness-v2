@@ -15,6 +15,7 @@ import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import SessionStore, { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 import { meta, oneTurnLog, appendLog } from './contract.ts'
 
 /**
@@ -39,6 +40,11 @@ export interface CoordinatorFixture {
 /** A constant absolute cwd; jsonl keys directories off it, memory/sqlite ignore it. */
 const WORK = '/w'
 const OTHER = '/other'
+
+const LEGACY_TOOL_EXECUTION = finishExecution(
+  startExecution('tool:legacy', 6, ExecutionId('legacy-tool-execution')),
+  { finishedAt: 6, exitCode: 0 },
+)
 
 /** Append a whole event log to a live session, event by event (drives session/event). */
 function send(session: Session, events: readonly SessionEvent[]): void {
@@ -85,6 +91,7 @@ function legacyMessageLog(): SessionEvent[] {
         callId: 'call-1',
         content: [{ type: 'text', text: 'full result' }],
         isError: false,
+        execution: LEGACY_TOOL_EXECUTION,
       },
       sourceEventSeqs: [4],
       surfaceOp: 'append',
@@ -99,6 +106,7 @@ function legacyMessageLog(): SessionEvent[] {
         callId: 'call-1',
         content: [{ type: 'text', text: 'pruned' }],
         isError: false,
+        execution: LEGACY_TOOL_EXECUTION,
       },
       sourceEventSeqs: [5],
       surfaceOp: { op: 'replace', start: 5, end: 5 },

@@ -6,6 +6,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { bindScopeParent, createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
+import type { ExecutionResult } from '@deepseek-ai/dsh-execution-result'
 import { JobId } from '@deepseek-ai/dsh-jobs'
 import type { JobHooks, JobKind, JobOutcome, JobSnapshot, JobStart } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry, { type Config as JobsConfig } from '@deepseek-ai/dsh-jobs-local'
@@ -165,6 +167,43 @@ describe('LocalJobRegistry.start', () => {
     expect(() => ctx.jobs.start(producer({ kind: '' as JobKind }).spec)).toThrow('invalid job kind')
     expect(() => ctx.jobs.start(producer({ label: '' }).spec)).toThrow('invalid job label')
     expect(() => ctx.jobs.start(producer({ outputLimitBytes: 0 }).spec)).toThrow('outputLimitBytes')
+  })
+
+  it('synthesizes terminal execution facts when a producer omits them', async () => {
+    const ctx = await harness()
+    const p = producer()
+    const id = ctx.jobs.start(p.spec)
+
+    p.settle({ status: 'completed' })
+    await tick()
+
+    expect(ctx.jobs.get(id).execution).toMatchObject({
+      tool: 'job:bash',
+      executionStatus: 'completed',
+      semanticStatus: 'success',
+      exitCode: 0,
+      failureCategory: null,
+    })
+  })
+
+  it('turns malformed producer execution facts into a protocol failure', async () => {
+    const ctx = await harness()
+    const p = producer()
+    const id = ctx.jobs.start(p.spec)
+    const valid = finishExecution(startExecution('producer', 1, ExecutionId('producer-execution')), { finishedAt: 2, exitCode: 0 })
+    const malformed = { ...valid, durationMs: 99 } as ExecutionResult
+
+    p.settle({ status: 'completed', execution: malformed })
+    await tick()
+
+    const result = ctx.jobs.get(id)
+    expect(result.status).toBe('failed')
+    expect(result.detail).toContain('invalid execution result')
+    const execution = result.execution
+    if (execution === undefined) throw new Error('job result did not include execution facts')
+    expect(execution.executionStatus).toBe('transport-failed')
+    expect(execution.transportStatus).toBe('failed')
+    expect(execution.failureCategory).toBe('TOOL_PROTOCOL_ERROR')
   })
 
   it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
@@ -533,6 +572,15 @@ describe('LocalJobRegistry.wait', () => {
     const id = ctx.jobs.start(producer().spec)
     await expect(ctx.jobs.wait(id, 0)).rejects.toThrow('invalid wait timeout')
     await expect(ctx.jobs.wait(id, Number.NaN)).rejects.toThrow('invalid wait timeout')
+  })
+
+  it('awaitJob returns only a terminal snapshot and rejects a bounded live wait', async () => {
+    const ctx = await harness()
+    const p = producer()
+    const id = ctx.jobs.start(p.spec)
+    await expect(ctx.jobs.awaitJob(id, 5)).rejects.toThrow(`job ${id} did not settle within 5ms`)
+    p.settle({ status: 'completed', detail: 'exit code: 0' })
+    await expect(ctx.jobs.awaitJob(id, 5_000)).resolves.toMatchObject({ status: 'completed' })
   })
 
   it('an aborted signal rejects the wait only — the job stays alive', async () => {

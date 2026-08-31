@@ -33,6 +33,15 @@ const echoTool = defineTool({
   },
 })
 
+/** Match the stable identity/status fields while leaving timing facts nondeterministic. */
+function executionExpectation(tool: string, facts: Record<string, unknown> = {}): unknown {
+  return expect.objectContaining({
+    executionId: expect.any(String) as unknown,
+    tool: `tool:${tool}`,
+    ...facts,
+  })
+}
+
 describe('ToolRuntime', () => {
   it('registers tools, exposes schemas, and feeds the system-prompt assembly', async () => {
     const ctx = await setup()
@@ -89,7 +98,9 @@ describe('ToolRuntime', () => {
     let observed: ToolExecutionResult | undefined
     ctx.on('tools/result', (_exec, result) => { observed = result })
     const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'echo', arguments: { text: 'hi' } })
-    expect(result).toEqual({ content: [{ type: 'text', text: 'hi' }], isError: false, value: 'hi' })
+    expect(result).toEqual({ content: [{ type: 'text', text: 'hi' }], execution: executionExpectation('echo', {
+      executionStatus: 'completed', semanticStatus: 'success',
+    }), isError: false, value: 'hi' })
     expect(observed).toEqual(result)
   })
 
@@ -109,6 +120,7 @@ describe('ToolRuntime', () => {
     const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'meta-tool', arguments: {} })
     expect(result).toEqual({
       content: [{ type: 'text', text: 'ok' }],
+      execution: executionExpectation('meta-tool', { executionStatus: 'completed', semanticStatus: 'success' }),
       isError: false,
       meta: { diffs: [{ path: 'a', oldText: null, newText: 'x' }] },
       value: 'ok',
@@ -125,7 +137,12 @@ describe('ToolRuntime', () => {
       },
     })
     const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'no-meta-tool', arguments: {} })
-    expect(result).toEqual({ content: [{ type: 'text', text: 'ok' }], isError: false, value: 'ok' })
+    expect(result).toEqual({
+      content: [{ type: 'text', text: 'ok' }],
+      execution: executionExpectation('no-meta-tool', { executionStatus: 'completed', semanticStatus: 'success' }),
+      isError: false,
+      value: 'ok',
+    })
     expect('meta' in result).toBe(false)
   })
 
@@ -217,6 +234,11 @@ describe('ToolRuntime', () => {
       content: [{ type: 'text', text: 'Error: finalizer violated its total contract' }],
       isError: true,
       error: { message: 'finalizer violated its total contract' },
+      execution: executionExpectation('throwing-finalizer', {
+        executionStatus: 'completed',
+        semanticStatus: 'failure',
+        failureCategory: 'TOOL_EXECUTION_ERROR',
+      }),
     })
     expect(finalizeCalls).toBe(1)
   })
@@ -378,12 +400,14 @@ describe('ToolRuntime', () => {
       isError: false,
       value: { text: 'body' },
       content: [{ type: 'text', text: 'policy content' }],
+      execution: executionExpectation('projected', { executionStatus: 'completed', semanticStatus: 'success' }),
       meta: { projected: 'body' },
     })
     expect(value).toEqual({
       isError: false,
       value: { text: 'policy value' },
       content: [{ type: 'text', text: 'render:policy value' }],
+      execution: executionExpectation('projected', { executionStatus: 'completed', semanticStatus: 'success' }),
       meta: { projected: 'policy value' },
       additionalContexts: [{
         id: expect.any(String) as unknown,
@@ -429,6 +453,7 @@ describe('ToolRuntime', () => {
       isError: true,
       error: { message: 'blocked by policy' },
       content: [{ type: 'text', text: 'blocked by policy' }],
+      execution: executionExpectation('echo', { executionStatus: 'completed', semanticStatus: 'failure', failureCategory: 'TOOL_EXECUTION_ERROR' }),
     })
     expect('value' in result).toBe(false)
   })
@@ -443,6 +468,7 @@ describe('ToolRuntime', () => {
       isError: false,
       value: 'replacement',
       content: [{ type: 'text', text: 'replacement' }],
+      execution: executionExpectation('echo', { executionStatus: 'completed', semanticStatus: 'success' }),
     })
   })
 
@@ -522,6 +548,7 @@ describe('ToolRuntime', () => {
       isError: true,
       error: { message: 'wrapped failure' },
       content: [{ type: 'text', text: 'wrapper content' }],
+      execution: executionExpectation('echo', { executionStatus: 'completed', semanticStatus: 'failure', failureCategory: 'TOOL_EXECUTION_ERROR' }),
       meta: { wrapped: true },
       additionalContexts: [{
         id: expect.any(String) as unknown,
@@ -900,6 +927,7 @@ describe('ToolRuntime', () => {
     expect(result).toEqual({
       content: [{ type: 'text', text: 'bounded failure' }],
       isError: true,
+      execution: executionExpectation('bounded', { executionStatus: 'completed', semanticStatus: 'failure', failureCategory: 'TOOL_EXECUTION_ERROR' }),
       error: {
         message: 'policy failed',
         info: { name: 'HarnessError', code: 'POLICY_FAILED' },
@@ -1086,7 +1114,12 @@ describe('ToolRuntime', () => {
     ctx.on('tools/post-execute', async (_exec, _result, next) => { order.push('post'); return next() })
 
     const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'traced', arguments: { text: 'hi' } })
-    expect(result).toEqual({ content: [{ type: 'text', text: 'hi' }], isError: false, value: [{ type: 'text', text: 'hi' }] })
+    expect(result).toEqual({
+      content: [{ type: 'text', text: 'hi' }],
+      execution: executionExpectation('traced', { executionStatus: 'completed', semanticStatus: 'success' }),
+      isError: false,
+      value: [{ type: 'text', text: 'hi' }],
+    })
     // The around-dispatch extension point wraps dispatch; pre gates before it, post runs over its result.
     expect(order).toEqual(['pre', 'execute:before', 'dispatch', 'execute:after', 'post'])
   })
@@ -1149,6 +1182,7 @@ describe('ToolRuntime', () => {
 
     await expect(pending).resolves.toEqual({
       content: [{ type: 'text', text: 'Error: policy denied the call' }],
+      execution: executionExpectation('denied-after-cancel', { executionStatus: 'completed', semanticStatus: 'failure', failureCategory: 'TOOL_EXECUTION_ERROR' }),
       isError: true,
       error: { message: 'policy denied the call' },
     })
@@ -1181,6 +1215,7 @@ describe('ToolRuntime', () => {
 
     await expect(pending).resolves.toEqual({
       content: [{ type: 'text', text: 'Error: gate interrupted' }],
+      execution: executionExpectation('must-not-run', { executionStatus: 'completed', semanticStatus: 'failure', failureCategory: 'TOOL_EXECUTION_ERROR' }),
       isError: true,
       error: { message: 'gate interrupted' },
     })
@@ -1615,6 +1650,7 @@ describe('ToolRuntime', () => {
     expect(phases).toEqual({ pre: 0, around: 0, body: 0, post: 0, result: 1 })
     expect(result).toEqual({
       content: [{ type: 'text', text: 'Error: tool call aborted before dispatch' }],
+      execution: executionExpectation('domain-abort', { executionStatus: 'cancelled', semanticStatus: 'failure', failureCategory: 'CANCELLED', cancelled: true }),
       isError: true,
       error: {
         message: 'tool call aborted before dispatch',
@@ -1645,6 +1681,7 @@ describe('ToolRuntime', () => {
 
     expect(result).toEqual({
       content: [{ type: 'text', text: 'Error: tool execution arguments must be losslessly JSON-serializable' }],
+      execution: executionExpectation('missing', { executionStatus: 'completed', semanticStatus: 'failure', failureCategory: 'TOOL_EXECUTION_ERROR' }),
       isError: true,
       error: { message: 'tool execution arguments must be losslessly JSON-serializable' },
     })
@@ -1829,6 +1866,9 @@ describe('ToolRuntime', () => {
       isError: true,
       error: { info: { name: 'ToolOutputError', code: 'INVALID_TOOL_OUTPUT' } },
     })
+    expect(second.isError ? second.execution?.executionId : undefined).not.toBe(
+      first.isError ? first.execution?.executionId : undefined,
+    )
   })
 
   it('preserves additionalContexts supplied by an around-dispatch result', async () => {
@@ -1864,6 +1904,7 @@ describe('ToolRuntime', () => {
     const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'echo', arguments: { text: 'hi' } })
     expect(result).toEqual({
       content: [{ type: 'text', text: 'Error: wrapper broke' }],
+      execution: executionExpectation('echo', { executionStatus: 'completed', semanticStatus: 'failure', failureCategory: 'TOOL_EXECUTION_ERROR' }),
       error: { message: 'wrapper broke' },
       isError: true,
     })
@@ -1880,6 +1921,7 @@ describe('ToolRuntime', () => {
 
     expect(result).toEqual({
       content: [{ type: 'text', text: 'Error: permission hook broke' }],
+      execution: executionExpectation('echo', { executionStatus: 'completed', semanticStatus: 'failure', failureCategory: 'TOOL_EXECUTION_ERROR' }),
       error: { message: 'permission hook broke' },
       isError: true,
     })
@@ -1896,6 +1938,7 @@ describe('ToolRuntime', () => {
 
     expect(result).toEqual({
       content: [{ type: 'text', text: 'Error: post hook broke' }],
+      execution: executionExpectation('echo', { executionStatus: 'completed', semanticStatus: 'failure', failureCategory: 'TOOL_EXECUTION_ERROR' }),
       error: { message: 'post hook broke' },
       isError: true,
     })
@@ -2657,6 +2700,7 @@ describe('defineTool validation (the runtime-validation Agent Note, part 1)', ()
     const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'reader', arguments: { path: '/x' } })
     expect(result).toEqual({
       content: [{ type: 'text', text: 'read /x' }],
+      execution: executionExpectation('reader', { executionStatus: 'completed', semanticStatus: 'success' }),
       isError: false,
       value: [{ type: 'text', text: 'read /x' }],
     })

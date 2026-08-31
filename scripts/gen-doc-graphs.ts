@@ -116,6 +116,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Adapters register provider implementations; the loop and compaction call the provider-neutral stream service.',
   },
   {
+    key: 'quality',
+    pkg: 'quality',
+    title: 'Runtime quality and evidence seam',
+    mode: 'seam',
+    implementations: ['quality-local'],
+    consumers: ['tool-goal', 'agent-spine-demo'],
+    note: 'The definition owns revision-bound evidence, artifact scoring, convergence, arbitration, and attestations; the local provider replays them from session events and goal completion consumes the attestation when a run is linked.',
+  },
+  {
     key: 'tokenMeter',
     pkg: 'token-meter',
     title: 'Replay token measurement',

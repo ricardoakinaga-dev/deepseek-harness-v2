@@ -1001,6 +1001,66 @@
       "source": "packages/jobs/jobs/src/types.ts"
     },
     {
+      "doc": "docs/subsystems/execution.md",
+      "symbol": "ExecutionFailureCategory",
+      "source": "packages/util/execution-result/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/execution.md",
+      "symbol": "ExecutionOutput",
+      "source": "packages/util/execution-result/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/execution.md",
+      "symbol": "ExecutionStart",
+      "source": "packages/util/execution-result/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/execution.md",
+      "symbol": "ExecutionFacts",
+      "source": "packages/util/execution-result/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/execution.md",
+      "symbol": "ExecutionResult",
+      "source": "packages/util/execution-result/src/index.ts"
+    },
+    {
+      "doc": "docs/subsystems/quality.md",
+      "symbol": "CapabilityName",
+      "source": "packages/runtime-diagnostics/quality/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/quality.md",
+      "symbol": "CapabilityStatus",
+      "source": "packages/runtime-diagnostics/quality/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/quality.md",
+      "symbol": "CapabilitySnapshot",
+      "source": "packages/runtime-diagnostics/quality/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/quality.md",
+      "symbol": "QualityCriterion",
+      "source": "packages/runtime-diagnostics/quality/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/quality.md",
+      "symbol": "Claim",
+      "source": "packages/runtime-diagnostics/quality/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/quality.md",
+      "symbol": "Observation",
+      "source": "packages/runtime-diagnostics/quality/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/quality.md",
+      "symbol": "EvidenceRecord",
+      "source": "packages/runtime-diagnostics/quality/src/types.ts"
+    },
+    {
       "doc": "docs/subsystems/terminal.md",
       "symbol": "TerminalWaitReason",
       "source": "packages/terminal/terminal/src/types.ts"

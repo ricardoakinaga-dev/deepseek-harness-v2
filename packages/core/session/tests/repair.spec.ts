@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CallId , createMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { interruptedTurnClosers, TOOL_NOT_STARTED, TOOL_OUTCOME_UNKNOWN } from '../src/index.ts'
 import type { SessionEvent, SurfaceEvent } from '../src/index.ts'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 
 /**
  * Unit coverage for the crash-recovery closer synthesis. The persistence
@@ -14,6 +15,10 @@ import type { SessionEvent, SurfaceEvent } from '../src/index.ts'
 
 const userTurnStart = (turn: number, seq: number): SessionEvent =>
   ({ type: 'turn/start', seq, time: seq, data: { turn } })
+
+function recordedExecution(id: string) {
+  return finishExecution(startExecution('tool:bash', 100, ExecutionId(`repair-test-${id}`)), { finishedAt: 101, exitCode: 0 })
+}
 
 describe('interruptedTurnClosers', () => {
   it('returns nothing for a balanced log (ends on turn/end)', () => {
@@ -109,6 +114,7 @@ describe('interruptedTurnClosers', () => {
           content: [{ type: 'text', text: 'ok' }],
           isError: false,
         }),
+        execution: recordedExecution('answered'),
       } },
     ]
     // The call is answered, so only the open step + turn need closing.
@@ -167,6 +173,7 @@ describe('interruptedTurnClosers', () => {
           content: [],
           isError: false,
         }),
+        execution: recordedExecution('old'),
       } },
       { type: 'step/end', seq: 4, time: 4, data: { turn: 1, step: 1 } },
       { type: 'turn/end', seq: 5, time: 5, data: { turn: 1, reason: { kind: 'completed' } } },
@@ -218,6 +225,7 @@ describe('interruptedTurnClosers', () => {
           content: [],
           isError: false,
         }),
+        execution: recordedExecution('call-a'),
       } },
     ]
     const closers = interruptedTurnClosers(events)

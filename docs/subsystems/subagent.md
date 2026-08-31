@@ -661,6 +661,19 @@ list(): string[]
  * @returns the published holder-owned run.
  */
 async start(name: string, request: SubagentStartRequest): Promise<SubagentRun>
+
+/**
+ * Await a published one-shot child through its settlement promise. Timeout
+ * and caller cancellation affect only this wait; the holder still owns the
+ * run and must call {@link SubagentRun.dispose} after consuming the result.
+ * @param run - published one-shot run returned by {@link start}.
+ * @param timeoutMs - positive finite wait bound in milliseconds.
+ * @param signal - optional cancellation of the wait itself.
+ * @returns the child's terminal result.
+ * @throws {@link SubagentError} with `TIMEOUT` or `CANCELLED` when the wait
+ *   ends without a result, or with the run's infrastructure rejection.
+ */
+awaitAgent(run: SubagentRun, timeoutMs: number, signal?: AbortSignal): Promise<SubagentResult>
 ```
 
 Types: [Agent](core.md) · [ContentBlock](llm-streaming.md) · [MessageId](llm-streaming.md) · [SessionId](core.md)

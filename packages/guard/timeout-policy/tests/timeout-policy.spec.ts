@@ -62,10 +62,16 @@ describe('timeout-policy delegation (unconfigured / fast)', () => {
     ctx.tools.register(defineContentToolFixture({ name: 'fast', description: 'd', parameters: {}, timeoutMs: 10_000,
       async execute() { return [{ type: 'text' as const, text: 'ok' }] } }))
     const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'fast', arguments: {} })
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       content: [{ type: 'text', text: 'ok' }],
       isError: false,
       value: [{ type: 'text', text: 'ok' }],
+      execution: {
+        executionStatus: 'completed',
+        semanticStatus: 'success',
+        exitCode: 0,
+        failureCategory: null,
+      },
     })
   })
 
@@ -104,12 +110,19 @@ describe('timeout-policy TOOL_TIMEOUT replacement (deadline wins)', () => {
     const pending = ctx.tools.execute({ signal: testToolSignal, callId: CallId('c1'), name: 'slow', arguments: {} })
     await vi.advanceTimersByTimeAsync(150)
     const result = await pending
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       content: [{ type: 'text', text: 'Error: tool call timed out after 100ms' }],
       isError: true,
       error: {
         message: 'tool call timed out after 100ms',
         info: { name: 'ToolTimeoutError', code: 'TOOL_TIMEOUT' },
+      },
+      execution: {
+        executionStatus: 'timed-out',
+        semanticStatus: 'failure',
+        timedOut: true,
+        failureCategory: 'TIMEOUT',
+        exitCode: null,
       },
     })
   })

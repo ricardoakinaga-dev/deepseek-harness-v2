@@ -935,6 +935,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'snapshot at settlement or timeout.',
       },
       {
+        signature: 'async awaitJob(id: JobId, timeoutMs: number, caller?: Agent, signal?: AbortSignal): Promise<JobSnapshot>',
+        description: 'Await a terminal job snapshot through the implementation\'s settlement waiter. This is a strict convenience around wait: a timeout leaves the job running and rejects this call, while caller cancellation rejects the wait itself. No list or status polling is performed.',
+        parameters: [{ name: 'id', description: 'job to await.' }, { name: 'timeoutMs', description: 'positive finite wait bound in milliseconds.' }, { name: 'caller', description: 'waiting agent checked against the owner.' }, { name: 'signal', description: 'optional cancellation of the wait itself.' }],
+        returns: 'the terminal snapshot.',
+        throws: ['when the job does not settle within the bound or input is invalid.'],
+      },
+      {
         signature: 'abstract onJobDone(listener: JobDoneListener): () => void',
         description: 'Register an effect-scoped completion listener. It receives the settlements of the owners its registering context\'s scope covers; each listener is contained; returned promises are observed but not awaited. No listener runs after service disposal.',
         parameters: [{ name: 'listener', description: 'receives each terminal snapshot and its exact owner.' }],
@@ -1131,6 +1138,104 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Select whether plan mode should be active. Between turns the method appends the change immediately because no in-turn pre-step will run until another prompt starts a turn. The open-turn fold is the idle signal: agent status stays `running` through post-turn checkpointing, when no further in-turn pre-step runs. During an open turn the selection remains pending until the next accepted in-turn pre-step. Repeated selection of the current or already-pending state is a no-op.',
         parameters: [{ name: 'agent', description: 'The agent to switch.' }, { name: 'active', description: 'Whether plan mode should be active.' }],
         returns: 'what happened: `committed` (logged now), `queued` (awaiting the next accepted in-turn pre-step), `cancelled` (an opposite pending selection was cleared; the logged state already matches), or `noop` (already in that state).',
+      },
+    ],
+  },
+  {
+    key: 'quality',
+    summary: 'Quality service definition.',
+    description: 'Quality service definition. The local provider persists every mutation as a session event; alternate providers may use a different durable ledger while preserving the same replay and arbitration semantics.',
+    methods: [
+      {
+        signature: 'abstract createRun(session: Session, request: QualityRunRequest): QualityRunId',
+        description: 'Start a quality run and return its opaque id.',
+        parameters: [{ name: 'session', description: 'session that owns the durable quality events.' }, { name: 'request', description: 'complete run goal, revision, contract, and capability snapshot.' }],
+        returns: 'the new quality-run id.',
+      },
+      {
+        signature: 'abstract list(session: Session): readonly QualityRunSnapshot[]',
+        description: 'List all quality runs replayed from one session.',
+        parameters: [{ name: 'session', description: 'session whose quality events are folded.' }],
+        returns: 'the current snapshot for every run in the session.',
+      },
+      {
+        signature: 'abstract get(session: Session, runId: QualityRunId): QualityRunSnapshot',
+        description: 'Read one quality run by id.',
+        parameters: [{ name: 'session', description: 'session whose quality events are folded.' }, { name: 'runId', description: 'opaque quality-run id.' }],
+        returns: 'the current folded run snapshot.',
+      },
+      {
+        signature: 'abstract updateRevision(session: Session, runId: QualityRunId, workspaceRevision: string, capabilities: CapabilitySnapshot): void',
+        description: 'Move the run to a new workspace revision, making older evidence stale and replacing the capability preflight with a snapshot for that revision.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }, { name: 'workspaceRevision', description: 'new authoritative workspace revision.' }, { name: 'capabilities', description: 'complete capability preflight for the new revision.' }],
+      },
+      {
+        signature: 'abstract recordClaim(session: Session, runId: QualityRunId, claim: Claim): void',
+        description: 'Append one assertion; claims never count as evidence by themselves.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }, { name: 'claim', description: 'assertion requiring independent evidence.' }],
+      },
+      {
+        signature: 'abstract recordObservation(session: Session, runId: QualityRunId, observation: Observation): void',
+        description: 'Append one structured observation separate from derived evidence.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }, { name: 'observation', description: 'structured fact from a runtime or artifact producer.' }],
+      },
+      {
+        signature: 'abstract recordCriterion(session: Session, runId: QualityRunId, criterion: QualityCriterion, justification?: string): void',
+        description: 'Append or idempotently re-accept one criterion declaration.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }, { name: 'criterion', description: 'required or advisory quality obligation.' }, { name: 'justification', description: 'required explanation when changing an existing obligation.' }],
+      },
+      {
+        signature: 'abstract recordEvidence(session: Session, runId: QualityRunId, evidence: EvidenceRecord): void',
+        description: 'Append or idempotently re-accept one structured evidence record.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }, { name: 'evidence', description: 'revision-bound record produced by a verification source.' }],
+      },
+      {
+        signature: 'abstract recordConflict(session: Session, runId: QualityRunId, conflict: EvidenceConflict): void',
+        description: 'Append one explicit evidence conflict.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }, { name: 'conflict', description: 'blocking or informational conflict among evidence records.' }],
+      },
+      {
+        signature: 'abstract recordCritic(session: Session, runId: QualityRunId, critic: import(\'./types.ts\').CriticReview): void',
+        description: 'Append one critic review.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }, { name: 'critic', description: 'independent or separated review with structured findings.' }],
+      },
+      {
+        signature: 'abstract recordRound(session: Session, runId: QualityRunId, metrics: RoundMetrics): void',
+        description: 'Append one measured round and update convergence state.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }, { name: 'metrics', description: 'measured changes, scores, regressions, and resource use.' }],
+      },
+      {
+        signature: 'abstract reviewArtifact(session: Session, runId: QualityRunId, review: import(\'./types.ts\').ArtifactReview): void',
+        description: 'Append holistic review and score for the final artifact.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }, { name: 'review', description: 'artifact reference and multidimensional review.' }],
+      },
+      {
+        signature: 'abstract arbitrate(session: Session, runId: QualityRunId, blockers?: readonly string[]): ArbitrationResult',
+        description: 'Append or return the authoritative arbitration decision.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }, { name: 'blockers', description: 'caller-supplied unresolved blockers.' }],
+        returns: 'the deterministic arbitration result.',
+      },
+      {
+        signature: 'abstract nextAction(session: Session, runId: QualityRunId): string',
+        description: 'Return the deterministic planner action for the current folded run.',
+        parameters: [{ name: 'session', description: 'session whose quality events are folded.' }, { name: 'runId', description: 'quality run whose gaps should guide the next round.' }],
+        returns: 'a compact action derived from current evidence and convergence.',
+      },
+      {
+        signature: 'abstract issueAttestation(session: Session, runId: QualityRunId): CompletionAttestation',
+        description: 'Issue a completion attestation only for a completable arbitration verdict.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }],
+        returns: 'the source-hash-bound completion attestation.',
+      },
+      {
+        signature: 'abstract stop(session: Session, runId: QualityRunId, reason: QualityStopReason): void',
+        description: 'Record one immutable formal stop reason for the run.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }, { name: 'reason', description: 'formal reason the quality loop stopped.' }],
+      },
+      {
+        signature: 'abstract recordOperational(session: Session, runId: QualityRunId, event: OperationalEvent): void',
+        description: 'Append an operational/recovery event.',
+        parameters: [{ name: 'session', description: 'session that owns the run.' }, { name: 'runId', description: 'opaque quality-run id.' }, { name: 'event', description: 'durable operational or recovery state.' }],
       },
     ],
   },
@@ -1633,7 +1738,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'shell',
     summary: 'Abstract bash execution service.',
-    description: 'Abstract bash execution service. Subclass, implement the abstract methods, and load the subclass as a plugin — it registers as `ctx.shell` (one implementation per context; loading a second throws, which is cordis\' standard duplicate-service behavior).\n\nImplementations must honor these semantics:\n\n- run rejects only for infrastructure failures. Nonzero exits, timeout kills, and abort kills resolve with a ShellRunResult.\n- start returns immediately; no timeout applies to background processes. `done` settles at process close and never rejects; spawn failures settle as `killed` with the error on stderr.\n- ShellProcess.readOutput is incremental: consecutive reads never repeat output. Lossy reads report truncation and available spill files.\n- A still-running background process is stopped and awaited when its owning composition tears down. With the subprocess seam that boundary is `ctx.subprocess` disposal, so a background process survives an executor-only reload.',
+    description: 'Abstract bash execution service. Subclass, implement the abstract methods, and load the subclass as a plugin — it registers as `ctx.shell` (one implementation per context; loading a second throws, which is cordis\' standard duplicate-service behavior).\n\nImplementations must honor these semantics:\n\n- run rejects only for infrastructure failures. Nonzero exits, timeout kills, and abort kills resolve with a ShellRunResult.\n- start returns immediately; the resolved `timeoutMs` applies to background processes and is recorded in their execution facts. `done` settles at process close and never rejects; spawn failures settle as `killed` with the error on stderr.\n- ShellProcess.readOutput is incremental: consecutive reads never repeat output. Lossy reads report truncation and available spill files.\n- A still-running background process is stopped and awaited when its owning composition tears down. With the subprocess seam that boundary is `ctx.subprocess` disposal, so a background process survives an executor-only reload.',
     methods: [
       {
         signature: 'abstract resolve(request: ShellExecRequest): ShellExecSpec',
@@ -1868,6 +1973,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Establish a published child on the named provider. Capability and semantic checks run before delegation. Provider ownership lasts until its promise fulfills; a rejection therefore has no run for the caller to dispose and emits no run lifecycle events. Post-publication turn and infrastructure failures settle through the returned run.',
         parameters: [{ name: 'name', description: 'the provider to use.' }, { name: 'request', description: 'child label, prompt, parent, signal, and optional capabilities.' }],
         returns: 'the published holder-owned run.',
+      },
+      {
+        signature: 'awaitAgent(run: SubagentRun, timeoutMs: number, signal?: AbortSignal): Promise<SubagentResult>',
+        description: 'Await a published one-shot child through its settlement promise. Timeout and caller cancellation affect only this wait; the holder still owns the run and must call SubagentRun.dispose after consuming the result.',
+        parameters: [{ name: 'run', description: 'published one-shot run returned by {@link start}.' }, { name: 'timeoutMs', description: 'positive finite wait bound in milliseconds.' }, { name: 'signal', description: 'optional cancellation of the wait itself.' }],
+        returns: 'the child\'s terminal result.',
+        throws: ['{@link SubagentError} with `TIMEOUT` or `CANCELLED` when the wait ends without a result, or with the run\'s infrastructure rejection.'],
       },
     ],
   },
@@ -2745,6 +2857,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'ns', description: 'the namespace whose resolved value changed.' }, { name: 'next', description: 'the new resolved value.' }, { name: 'prev', description: 'the previous resolved value.' }, { name: 'source', description: 'whether the change entered through `update()` or the provider.' }],
   },
   {
+    name: 'shell/execution',
+    mode: 'emit',
+    signature: '\'shell/execution\'(execution: ExecutionResult): void',
+    summary: 'Live diagnostic feed for every foreground or background shell settlement.',
+    description: 'Live diagnostic feed for every foreground or background shell settlement. The event is machine-oriented and is not a substitute for model-visible session events; consumers that persist it must bind it to their own log.',
+    parameters: [{ name: 'execution', description: 'immutable structured lifecycle and semantic facts.' }],
+  },
+  {
     name: 'skills/change',
     mode: 'emit',
     signature: '\'skills/change\'(): void',
@@ -2969,6 +3089,34 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export class ApprovalService extends Service {\n    static Config: z<Config>;\n    constructor(ctx: Context, public config: Config);\n    setPolicy(agent: Agent, policy: ApprovalPolicy): void;\n    async request(req: ApprovalRequest): Promise<ApprovalOutcome>;\n    overrideOf(session: Session): ApprovalPolicy | undefined;\n}',
   },
   {
+    name: 'ArbitrationResult',
+    declaration: 'export interface ArbitrationResult {\n    readonly verdict: QualityVerdict;\n    readonly criterionResults: readonly CriterionVerdict[];\n    readonly qualityScore: number;\n    readonly evidenceCoverage: number;\n    readonly evidenceIds: readonly EvidenceId[];\n    readonly conflictIds: readonly ConflictId[];\n    readonly findingIds: readonly string[];\n    readonly unresolvedRisks: readonly string[];\n    readonly blockers: readonly string[];\n    readonly requestedBlockers: readonly string[];\n    readonly criticSignoffs: readonly string[];\n    readonly arbiterDecision: string;\n}',
+  },
+  {
+    name: 'ArtifactDelightScore',
+    declaration: 'export interface ArtifactDelightScore {\n    readonly craft: number;\n    readonly responsiveness: number;\n    readonly memorability: number;\n    readonly completeness: number;\n    readonly score: number;\n}',
+  },
+  {
+    name: 'ArtifactId',
+    declaration: 'export type ArtifactId = Branded<\'ArtifactId\'>;',
+  },
+  {
+    name: 'ArtifactProfile',
+    declaration: 'export type ArtifactProfile = \'software_library\' | \'backend_service\' | \'web_application\' | \'desktop_application\' | \'game\' | \'design_artifact\' | \'documentation\' | \'cli\' | \'agent_system\';',
+  },
+  {
+    name: 'ArtifactQualityScore',
+    declaration: 'export interface ArtifactQualityScore {\n    readonly profile: ArtifactProfile;\n    readonly dimensions: Readonly<Record<QualityDimension, number | null>>;\n    readonly missingDimensions: readonly QualityDimension[];\n    readonly complete: boolean;\n    readonly overall: number;\n    readonly confidence: EvidenceConfidence;\n}',
+  },
+  {
+    name: 'ArtifactReference',
+    declaration: 'export interface ArtifactReference {\n    readonly artifactId: ArtifactId;\n    readonly kind: \'image\' | \'video\' | \'trace\' | \'report\' | \'log\';\n    readonly path: string;\n    readonly hash: string;\n    readonly bytes?: number;\n    readonly width?: number;\n    readonly height?: number;\n    readonly durationMs?: number;\n    readonly metadata?: JsonValue;\n    readonly summaries: {\n        readonly lowDetail?: string;\n        readonly semantic?: string;\n        readonly critic?: string;\n    };\n}',
+  },
+  {
+    name: 'ArtifactReview',
+    declaration: 'export interface ArtifactReview {\n    readonly artifact: ArtifactReference;\n    readonly reviewer: string;\n    readonly workspaceRevision: string;\n    readonly reviewedAt: number;\n    readonly score: ArtifactQualityScore;\n    readonly firstImpression?: FirstImpressionScore;\n    readonly delight?: ArtifactDelightScore;\n}',
+  },
+  {
     name: 'AskUserQuestionAnswer',
     declaration: 'export interface AskUserQuestionAnswer {\n    answers: AskUserQuestionAnswerItem[];\n}',
   },
@@ -3015,6 +3163,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AttachmentId',
     declaration: 'export type AttachmentId = Branded<\'AttachmentId\'>;',
+  },
+  {
+    name: 'AttestationId',
+    declaration: 'export type AttestationId = Branded<\'AttestationId\'>;',
   },
   {
     name: 'AuthorizationAttemptId',
@@ -3109,6 +3261,34 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CancelOptions {\n    keepInbox?: boolean | undefined;\n}',
   },
   {
+    name: 'CapabilityAvailabilityMap',
+    declaration: 'export type CapabilityAvailabilityMap = Readonly<Record<CapabilityName, CapabilityStatus>>;',
+  },
+  {
+    name: 'CapabilityName',
+    declaration: 'export type CapabilityName = \'webSearch\' | \'browser\' | \'chromium\' | \'imageInspection\' | \'git\' | \'packageManager\' | \'node\' | \'python\' | \'modelVision\' | \'sandbox\' | \'network\';',
+  },
+  {
+    name: 'CapabilitySnapshot',
+    declaration: 'export interface CapabilitySnapshot {\n    readonly snapshotId: string;\n    readonly workspaceRevision: string;\n    readonly capturedAt: number;\n    readonly capabilities: CapabilityAvailabilityMap;\n}',
+  },
+  {
+    name: 'CapabilityStatus',
+    declaration: 'export interface CapabilityStatus {\n    readonly available: boolean;\n    readonly reason: string;\n    readonly verifiedAt: number;\n}',
+  },
+  {
+    name: 'Claim',
+    declaration: 'export interface Claim {\n    readonly id: ClaimId;\n    readonly criterionIds: readonly string[];\n    readonly producer: string;\n    readonly statement: string;\n    readonly workspaceRevision: string;\n    readonly createdAt: number;\n    readonly status: ClaimStatus;\n}',
+  },
+  {
+    name: 'ClaimId',
+    declaration: 'export type ClaimId = Branded<\'ClaimId\'>;',
+  },
+  {
+    name: 'ClaimStatus',
+    declaration: 'export type ClaimStatus = \'open\' | \'verified\' | \'rejected\' | \'superseded\';',
+  },
+  {
     name: 'ClientResponse',
     declaration: 'export interface ClientResponse {\n    type: \'client-response\';\n    rpcId: RpcId;\n    result: RpcResult<unknown>;\n}',
   },
@@ -3126,7 +3306,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CodeDispatchLog',
-    declaration: 'export interface CodeDispatchLog {\n    readonly exec: ToolExecution;\n    readonly agent?: Agent;\n    readonly subCallId: CallId;\n    readonly name: string;\n    readonly isError: boolean;\n    readonly content: ContentBlock[];\n}',
+    declaration: 'export interface CodeDispatchLog {\n    readonly exec: ToolExecution;\n    readonly agent?: Agent;\n    readonly subCallId: CallId;\n    readonly name: string;\n    readonly isError: boolean;\n    readonly execution: ExecutionResult;\n    readonly content: ContentBlock[];\n}',
   },
   {
     name: 'CodeJsonValue',
@@ -3193,12 +3373,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CompactionTrigger = \'pressure\' | \'context-overflow\';',
   },
   {
+    name: 'CompletionAttestation',
+    declaration: 'export interface CompletionAttestation {\n    readonly attestationId: AttestationId;\n    readonly goal: string;\n    readonly qualityRunId: QualityRunId;\n    readonly workspaceRevision: string;\n    readonly artifactRevision: string | null;\n    readonly criterionSetRevision: string;\n    readonly sourceStateHash: string;\n    readonly arbiterVersion: string;\n    readonly verdict: QualityVerdict;\n    readonly qualityScore: number;\n    readonly criterionResults: readonly CriterionVerdict[];\n    readonly evidenceIds: readonly EvidenceId[];\n    readonly conflictIds: readonly ConflictId[];\n    readonly findingIds: readonly string[];\n    readonly unresolvedRisks: readonly string[];\n    readonly blockers: readonly string[];\n    readonly criticSignoffs: readonly string[];\n    readonly arbiterDecision: string;\n    readonly stopReason: QualityStopReason;\n    readonly completedAt: number;\n}',
+  },
+  {
     name: 'ConfinedArgv',
     declaration: 'export interface ConfinedArgv {\n    argv: string[];\n    enforcement: SandboxEnforcement;\n    denialSignatures: readonly string[];\n    runnerFailureRules: readonly RunnerFailureRule[];\n}',
   },
   {
     name: 'ConfinedSandboxMode',
     declaration: 'export type ConfinedSandboxMode = Exclude<SandboxMode, \'danger-full-access\'>;',
+  },
+  {
+    name: 'ConflictId',
+    declaration: 'export type ConflictId = Branded<\'ConflictId\'>;',
   },
   {
     name: 'ContentBlockMap',
@@ -3239,6 +3427,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ContinuableSubagentDescriptorData',
     declaration: 'export interface ContinuableSubagentDescriptorData extends SubagentDescriptorBase {\n    readonly mode: \'continuable\';\n    readonly label: string;\n    readonly agentProvider?: string;\n    readonly agentModel?: string;\n    readonly persona?: string;\n    readonly toolFilter?: ToolRestriction;\n}',
+  },
+  {
+    name: 'ConvergenceAnalysis',
+    declaration: 'export interface ConvergenceAnalysis {\n    readonly state: ConvergenceState;\n    readonly reason: string;\n    readonly nextAction: \'continue\' | \'change-subsystem\' | \'rollback\' | \'reduce-scope\' | \'checkpoint\' | \'stop\';\n    readonly localOptimumDetected: boolean;\n}',
+  },
+  {
+    name: 'ConvergencePolicy',
+    declaration: 'export interface ConvergencePolicy {\n    readonly plateauDelta?: number;\n    readonly dominantSubsystemRatio?: number;\n    readonly runawayToolCalls?: number;\n    readonly maxTotalToolCalls?: number;\n    readonly maxTotalTokenUsage?: number;\n    readonly maxTotalWallClockMs?: number;\n}',
+  },
+  {
+    name: 'ConvergenceState',
+    declaration: 'export type ConvergenceState = \'converging\' | \'regression\' | \'plateau\' | \'oscillating\' | \'local-optimum\' | \'runaway\' | \'insufficient-data\';',
   },
   {
     name: 'CordisDynamicPackageId',
@@ -3311,6 +3511,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CredentialRef',
     declaration: 'export type CredentialRef = Branded<\'CredentialRef\'>;',
+  },
+  {
+    name: 'CriterionVerdict',
+    declaration: 'export interface CriterionVerdict {\n    readonly criterionId: string;\n    readonly status: QualityCriterionStatus;\n    readonly evidenceIds: readonly EvidenceId[];\n    readonly reason: string;\n}',
+  },
+  {
+    name: 'CriticFinding',
+    declaration: 'export interface CriticFinding {\n    readonly id: string;\n    readonly criterionId?: string;\n    readonly severity: QualitySeverity;\n    readonly blocking: boolean;\n    readonly description: string;\n    readonly resolved: boolean;\n}',
+  },
+  {
+    name: 'CriticReview',
+    declaration: 'export interface CriticReview {\n    readonly id: string;\n    readonly role: CriticRole;\n    readonly producer: string;\n    readonly workspaceRevision: string;\n    readonly independent: boolean;\n    readonly result: \'pass\' | \'finding\' | \'blocked\';\n    readonly findings: readonly CriticFinding[];\n    readonly evidenceIds: readonly EvidenceId[];\n}',
+  },
+  {
+    name: 'CriticRole',
+    declaration: 'export type CriticRole = \'architecture\' | \'evidence-integrity\' | \'long-horizon\' | \'product-quality\' | \'integration\';',
   },
   {
     name: 'DiffCallView',
@@ -3425,6 +3641,54 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface EpochHeader {\n    config: LlmCallConfig;\n    adapterDefaults?: LlmCallConfigAdapterDefaults;\n    system?: string;\n    tools?: ToolSchema[];\n}',
   },
   {
+    name: 'EvidenceConfidence',
+    declaration: 'export type EvidenceConfidence = \'low\' | \'medium\' | \'high\';',
+  },
+  {
+    name: 'EvidenceConflict',
+    declaration: 'export interface EvidenceConflict {\n    readonly id: ConflictId;\n    readonly criterionId: string;\n    readonly evidenceIds: readonly EvidenceId[];\n    readonly type: EvidenceConflictType;\n    readonly status: \'open\' | \'resolved\';\n    readonly blocking: boolean;\n    readonly description: string;\n    readonly resolvedBy?: string;\n}',
+  },
+  {
+    name: 'EvidenceConflictType',
+    declaration: 'export type EvidenceConflictType = \'contradictory_verdict\' | \'missing_provenance\' | \'stale_evidence\' | \'scope_mismatch\' | \'artifact_revision_mismatch\';',
+  },
+  {
+    name: 'EvidenceId',
+    declaration: 'export type EvidenceId = Branded<\'EvidenceId\'>;',
+  },
+  {
+    name: 'EvidenceRecord',
+    declaration: 'export interface EvidenceRecord {\n    readonly id: EvidenceId;\n    readonly executionId?: ExecutionId;\n    readonly execution?: import(\'@deepseek-ai/dsh-execution-result\').ExecutionResult;\n    readonly claimIds?: readonly ClaimId[];\n    readonly observationIds?: readonly ObservationId[];\n    readonly criterionIds: readonly string[];\n    readonly evidenceType: VerificationMethod;\n    readonly producer: string;\n    readonly workspaceRevision: string;\n    readonly artifactHash: string | null;\n    readonly generatedAt: number;\n    readonly command: string | null;\n    readonly exitCode: number | null;\n    readonly result: EvidenceResult;\n    readonly confidence: EvidenceConfidence;\n    readonly artifacts: readonly ArtifactReference[];\n    readonly metadata?: JsonValue;\n    readonly freshness: \'fresh\' | \'stale\';\n}',
+  },
+  {
+    name: 'EvidenceResult',
+    declaration: 'export type EvidenceResult = \'pass\' | \'fail\' | \'partial\' | \'unknown\';',
+  },
+  {
+    name: 'ExecutionFailureCategory',
+    declaration: 'export type ExecutionFailureCategory = \'TOOL_PROTOCOL_ERROR\' | \'TOOL_EXECUTION_ERROR\' | \'COMMAND_FAILURE\' | \'TIMEOUT\' | \'CANCELLED\' | \'SIGNAL_TERMINATION\' | \'DEPENDENCY_FAILURE\' | \'ENVIRONMENT_FAILURE\' | \'AUTH_FAILURE\' | \'NETWORK_FAILURE\' | \'TEST_FAILURE\' | \'BUILD_FAILURE\' | \'LINT_FAILURE\' | \'TYPECHECK_FAILURE\' | \'RUNTIME_FAILURE\' | \'BROWSER_FAILURE\' | \'MODEL_FAILURE\' | \'SUBAGENT_FAILURE\' | \'CONTEXT_FAILURE\' | \'COMPACTION_FAILURE\' | \'SANDBOX_FAILURE\' | \'UNKNOWN_FAILURE\';',
+  },
+  {
+    name: 'ExecutionId',
+    declaration: 'export type ExecutionId = Branded<\'ExecutionId\'>;',
+  },
+  {
+    name: 'ExecutionOutput',
+    declaration: 'export interface ExecutionOutput {\n    readonly text: string;\n    readonly truncated: boolean;\n    readonly spillPath?: string;\n}',
+  },
+  {
+    name: 'ExecutionResult',
+    declaration: 'export interface ExecutionResult extends ExecutionStart {\n    readonly finishedAt: number;\n    readonly durationMs: number;\n    readonly exitCode: number | null;\n    readonly signal: string | null;\n    readonly timedOut: boolean;\n    readonly cancelled: boolean;\n    readonly transportStatus: TransportStatus;\n    readonly executionStatus: ExecutionStatus;\n    readonly semanticStatus: SemanticStatus;\n    readonly retryable: boolean;\n    readonly stdout: ExecutionOutput;\n    readonly stderr: ExecutionOutput;\n    readonly failureCategory: ExecutionFailureCategory | null;\n}',
+  },
+  {
+    name: 'ExecutionStart',
+    declaration: 'export interface ExecutionStart {\n    readonly executionId: ExecutionId;\n    readonly tool: string;\n    readonly startedAt: number;\n}',
+  },
+  {
+    name: 'ExecutionStatus',
+    declaration: 'export type ExecutionStatus = \'completed\' | \'failed\' | \'timed-out\' | \'cancelled\' | \'signaled\' | \'transport-failed\';',
+  },
+  {
     name: 'FileDiff',
     declaration: 'export interface FileDiff {\n    path: string;\n    oldText: string | null;\n    newText: string;\n}',
   },
@@ -3443,6 +3707,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'FinishReasonMap',
     declaration: 'export interface FinishReasonMap {\n    \'stop\': {\n        kind: \'stop\';\n    };\n    \'tool-calls\': {\n        kind: \'tool-calls\';\n    };\n    \'max-tokens\': {\n        kind: \'max-tokens\';\n    };\n    \'aborted\': {\n        kind: \'aborted\';\n        failure: LlmFailure;\n    };\n    \'error\': {\n        kind: \'error\';\n        failure: LlmFailure;\n    };\n}',
+  },
+  {
+    name: 'FirstImpressionScore',
+    declaration: 'export interface FirstImpressionScore {\n    readonly clarity: number;\n    readonly coherence: number;\n    readonly hierarchy: number;\n    readonly trust: number;\n    readonly score: number;\n}',
   },
   {
     name: 'FsDirEntry',
@@ -3622,7 +3890,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'JobOutcome',
-    declaration: 'export interface JobOutcome {\n    status: \'completed\' | \'killed\' | \'failed\';\n    detail?: string;\n    output?: string;\n}',
+    declaration: 'export interface JobOutcome {\n    status: \'completed\' | \'killed\' | \'failed\';\n    detail?: string;\n    output?: string;\n    execution?: ExecutionResult;\n}',
   },
   {
     name: 'JobRead',
@@ -3634,7 +3902,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'JobSnapshot',
-    declaration: 'export interface JobSnapshot {\n    id: JobId;\n    kind: JobKind;\n    label: string;\n    outputLimitBytes?: number;\n    ownerSession?: SessionId;\n    status: JobStatus;\n    detail?: string;\n    startedAt: number;\n    finishedAt?: number;\n    reported: boolean;\n}',
+    declaration: 'export interface JobSnapshot {\n    id: JobId;\n    kind: JobKind;\n    label: string;\n    outputLimitBytes?: number;\n    ownerSession?: SessionId;\n    status: JobStatus;\n    detail?: string;\n    execution?: ExecutionResult;\n    startedAt: number;\n    finishedAt?: number;\n    reported: boolean;\n}',
   },
   {
     name: 'JobStart',
@@ -3885,8 +4153,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ObjectJsonSchema = JsonSchemaNode & {\n    type: \'object\';\n};',
   },
   {
+    name: 'Observation',
+    declaration: 'export interface Observation {\n    readonly id: ObservationId;\n    readonly source: string;\n    readonly producer: string;\n    readonly subject: string;\n    readonly workspaceRevision: string;\n    readonly observedAt: number;\n    readonly facts: JsonValue;\n}',
+  },
+  {
+    name: 'ObservationId',
+    declaration: 'export type ObservationId = Branded<\'ObservationId\'>;',
+  },
+  {
     name: 'OneShotSubagentDescriptorData',
     declaration: 'export interface OneShotSubagentDescriptorData extends SubagentDescriptorBase {\n    readonly mode: \'one-shot\';\n    readonly label?: string;\n}',
+  },
+  {
+    name: 'OperationalEvent',
+    declaration: 'export interface OperationalEvent {\n    readonly id: string;\n    readonly type: \'INIT\' | \'RECOVERY\' | \'START\' | \'CHECKPOINT\' | \'DECISION\' | \'TEST\' | \'FAILURE\' | \'COMPLETE\' | \'BLOCK\' | \'REVIEW\' | \'CORRECTION\';\n    readonly at: number;\n    readonly revision: string;\n    readonly message: string;\n    readonly data?: JsonValue;\n}',
   },
   {
     name: 'PermissionSelect',
@@ -3981,6 +4261,58 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PruneSessionOptions {\n    maxTokens?: number;\n    signal?: AbortSignal;\n}',
   },
   {
+    name: 'QualityCategory',
+    declaration: 'export type QualityCategory = \'functional\' | \'reliability\' | \'performance\' | \'security\' | \'visual\' | \'ux\' | \'gameplay\' | \'content\' | \'accessibility\' | \'maintainability\' | \'integration\' | \'artifact_quality\';',
+  },
+  {
+    name: 'QualityContract',
+    declaration: 'export interface QualityContract {\n    readonly profile: ArtifactProfile;\n    readonly criteria: readonly QualityCriterion[];\n    readonly minimumScore?: number;\n    readonly minimumPerceptualScore?: number;\n    readonly qualityTier?: QualityTier;\n    readonly artifactVerification?: \'required\' | \'advisory\';\n    readonly requiredCriticRoles?: readonly CriticRole[];\n    readonly convergence?: ConvergencePolicy;\n}',
+  },
+  {
+    name: 'QualityCriterion',
+    declaration: 'export interface QualityCriterion {\n    readonly id: string;\n    readonly category: QualityCategory;\n    readonly description: string;\n    readonly required: boolean;\n    readonly severity: QualitySeverity;\n    readonly verificationMethods: readonly VerificationMethod[];\n    readonly requiredEvidence: readonly VerificationMethod[];\n    readonly status: QualityCriterionStatus;\n    readonly confidence: EvidenceConfidence;\n}',
+  },
+  {
+    name: 'QualityCriterionStatus',
+    declaration: 'export type QualityCriterionStatus = \'unverified\' | \'partial\' | \'pass\' | \'fail\' | \'stale\' | \'blocked\';',
+  },
+  {
+    name: 'QualityDimension',
+    declaration: 'export type QualityDimension = \'correctness\' | \'reliability\' | \'performance\' | \'maintainability\' | \'security\' | \'usability\' | \'accessibility\' | \'product_coherence\' | \'visual\' | \'polish\' | \'completeness\';',
+  },
+  {
+    name: 'QualityGoalId',
+    declaration: 'export type QualityGoalId = Branded<\'GoalId\'>;',
+  },
+  {
+    name: 'QualityRunId',
+    declaration: 'export type QualityRunId = Branded<\'QualityRunId\'>;',
+  },
+  {
+    name: 'QualityRunRequest',
+    declaration: 'export interface QualityRunRequest {\n    readonly goal: string;\n    readonly goalId?: QualityGoalId;\n    readonly goalRevision?: number;\n    readonly workspaceRevision: string;\n    readonly contract: QualityContract;\n    readonly capabilities: CapabilitySnapshot;\n}',
+  },
+  {
+    name: 'QualityRunSnapshot',
+    declaration: 'export interface QualityRunSnapshot {\n    readonly runId: QualityRunId;\n    readonly goal: string;\n    readonly goalId?: QualityGoalId;\n    readonly goalRevision?: number;\n    readonly workspaceRevision: string;\n    readonly revisionEpoch: number;\n    readonly contract: QualityContract;\n    readonly capabilities: CapabilitySnapshot;\n    readonly claims: readonly Claim[];\n    readonly staleClaimIds: readonly ClaimId[];\n    readonly observations: readonly Observation[];\n    readonly staleObservationIds: readonly ObservationId[];\n    readonly criteria: readonly QualityCriterion[];\n    readonly evidence: readonly EvidenceRecord[];\n    readonly conflicts: readonly EvidenceConflict[];\n    readonly critics: readonly CriticReview[];\n    readonly rounds: readonly RoundMetrics[];\n    readonly artifactReview: ArtifactReview | null;\n    readonly arbitration: ArbitrationResult | null;\n    readonly operational: readonly OperationalEvent[];\n    readonly convergence: ConvergenceAnalysis | null;\n    readonly stopReason: QualityStopReason | null;\n    readonly stateHash: string;\n    readonly attestation: CompletionAttestation | null;\n}',
+  },
+  {
+    name: 'QualitySeverity',
+    declaration: 'export type QualitySeverity = \'info\' | \'low\' | \'medium\' | \'high\' | \'critical\';',
+  },
+  {
+    name: 'QualityStopReason',
+    declaration: 'export type QualityStopReason = \'COMPLETED\' | \'QUALITY_BAR_REACHED\' | \'RESOURCE_LIMIT\' | \'BLOCKED_BY_ENVIRONMENT\' | \'PLATEAU\' | \'MAX_ROUNDS\' | \'USER_CANCELLED\' | \'INFRA_FAILURE\' | \'UNRECOVERABLE_FAILURE\';',
+  },
+  {
+    name: 'QualityTier',
+    declaration: 'export type QualityTier = \'prototype\' | \'functional\' | \'production\' | \'premium\' | \'state_of_the_art\' | \'triple_A\';',
+  },
+  {
+    name: 'QualityVerdict',
+    declaration: 'export type QualityVerdict = \'PASS\' | \'CONDITIONAL_PASS\' | \'FAIL\' | \'BLOCKED\' | \'INCONCLUSIVE\';',
+  },
+  {
     name: 'ReadFileLine',
     declaration: 'export interface ReadFileLine {\n    number: number;\n    text: string;\n}',
   },
@@ -4055,6 +4387,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ResumeAgentOptions',
     declaration: 'export interface ResumeAgentOptions {\n    readonly resumeSessionId: SessionId;\n    readonly agentOptions?: AgentOptions;\n    readonly signal?: AbortSignal;\n    readonly setup?: AgentSetup;\n}',
+  },
+  {
+    name: 'RoundMetrics',
+    declaration: 'export interface RoundMetrics {\n    readonly round: number;\n    readonly openBlockers: number;\n    readonly openMajors: number;\n    readonly newFindings: number;\n    readonly regressions: number;\n    readonly qualityScore: number;\n    readonly perceptualScore: number;\n    readonly evidenceCoverage: number;\n    readonly toolCalls: number;\n    readonly tokenUsage: number;\n    readonly wallClockMs: number;\n    readonly scoreDelta: number;\n    readonly changesBySubsystem: Readonly<Record<string, number>>;\n}',
   },
   {
     name: 'RpcError',
@@ -4149,6 +4485,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SearchResultView = SearchMatchesResultView | SearchPathsResultView;',
   },
   {
+    name: 'SemanticStatus',
+    declaration: 'export type SemanticStatus = \'success\' | \'failure\' | \'partial\' | \'unknown\';',
+  },
+  {
     name: 'SendTeamMessageRequest',
     declaration: 'export interface SendTeamMessageRequest {\n    readonly target: string;\n    readonly content: ContentBlock[];\n    readonly delivery: \'quiet\' | \'wakeup\';\n    readonly signal: AbortSignal;\n}',
   },
@@ -4170,7 +4510,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionEventMap',
-    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        meta?: JsonValue;\n    };\n    \'todo/write\': {\n        todos: TodoItem[];\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n    };\n    \'request/context\': RequestContext;\n    \'session/end-seed\': Record<string, never>;\n}',
+    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        execution: ExecutionResult;\n        meta?: JsonValue;\n    };\n    \'todo/write\': {\n        todos: TodoItem[];\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n    };\n    \'request/context\': RequestContext;\n    \'session/end-seed\': Record<string, never>;\n}',
   },
   {
     name: 'SessionEventMetadataFilter',
@@ -4446,7 +4786,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ShellProcess',
-    declaration: 'export interface ShellProcess {\n    status: ShellProcessStatus;\n    exitCode: number | null;\n    signal: NodeJS.Signals | null;\n    readonly done: Promise<void>;\n    sandbox?: ShellSandboxInfo;\n    readOutput(): ShellProcessRead;\n    kill(): boolean;\n}',
+    declaration: 'export interface ShellProcess {\n    status: ShellProcessStatus;\n    exitCode: number | null;\n    signal: NodeJS.Signals | null;\n    readonly done: Promise<void>;\n    sandbox?: ShellSandboxInfo;\n    execution?: ExecutionResult;\n    readOutput(): ShellProcessRead;\n    kill(): boolean;\n}',
   },
   {
     name: 'ShellProcessRead',
@@ -4458,7 +4798,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ShellRunResult',
-    declaration: 'export interface ShellRunResult {\n    exitCode: number | null;\n    signal: NodeJS.Signals | null;\n    timedOut: boolean;\n    aborted: boolean;\n    timeoutMs: number;\n    stdout: CollectedOutput;\n    stderr: CollectedOutput;\n    sandbox?: ShellSandboxInfo;\n}',
+    declaration: 'export interface ShellRunResult {\n    exitCode: number | null;\n    signal: NodeJS.Signals | null;\n    timedOut: boolean;\n    aborted: boolean;\n    timeoutMs: number;\n    stdout: CollectedOutput;\n    stderr: CollectedOutput;\n    sandbox?: ShellSandboxInfo;\n    execution?: ExecutionResult;\n}',
   },
   {
     name: 'ShellSandboxInfo',
@@ -4614,7 +4954,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentRuntime',
-    declaration: 'export class SubagentRuntime extends Service {\n    constructor(ctx: Context);\n    async startContinuable(spec: ContinuableStartSpec): Promise<ContinuableStart>;\n    async followup(parent: Agent, childId: SessionId, content: ContentBlock[], options: SubagentFollowupOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    async reportFrom(child: Agent, content: ContentBlock[], options: SubagentReportOptions): Promise<MessageId>;\n    registerContinuableSetup(contribution: ContinuableSetupContribution): () => void;\n    async drainContinuableDescendants(parents: readonly Agent[]): Promise<void>;\n    async drainContinuableChildren(parent: Agent, childIds: readonly SessionId[]): Promise<void>;\n    listChildren(parentSessionId: SessionId, signal?: AbortSignal): Promise<SubagentListEntry[]>;\n    listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<SubagentDescendantListEntry[]>;\n    registerProvider(provider: SubagentProvider): () => void;\n    getProvider(name: string): SubagentProvider | undefined;\n    list(): string[];\n    async start(name: string, request: SubagentStartRequest): Promise<SubagentRun>;\n}',
+    declaration: 'export class SubagentRuntime extends Service {\n    constructor(ctx: Context);\n    async startContinuable(spec: ContinuableStartSpec): Promise<ContinuableStart>;\n    async followup(parent: Agent, childId: SessionId, content: ContentBlock[], options: SubagentFollowupOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    async reportFrom(child: Agent, content: ContentBlock[], options: SubagentReportOptions): Promise<MessageId>;\n    registerContinuableSetup(contribution: ContinuableSetupContribution): () => void;\n    async drainContinuableDescendants(parents: readonly Agent[]): Promise<void>;\n    async drainContinuableChildren(parent: Agent, childIds: readonly SessionId[]): Promise<void>;\n    listChildren(parentSessionId: SessionId, signal?: AbortSignal): Promise<SubagentListEntry[]>;\n    listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<SubagentDescendantListEntry[]>;\n    registerProvider(provider: SubagentProvider): () => void;\n    getProvider(name: string): SubagentProvider | undefined;\n    list(): string[];\n    async start(name: string, request: SubagentStartRequest): Promise<SubagentRun>;\n    awaitAgent(run: SubagentRun, timeoutMs: number, signal?: AbortSignal): Promise<SubagentResult>;\n}',
   },
   {
     name: 'SubagentStartRequest',
@@ -4870,7 +5210,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolExecutionFailure',
-    declaration: 'export interface ToolExecutionFailure {\n    readonly isError: true;\n    readonly error: ToolFailure;\n    readonly value?: never;\n    readonly content: ContentBlock[];\n    readonly meta?: JsonValue;\n    readonly additionalContexts?: UserMessage[];\n    readonly concludesTurn?: never;\n}',
+    declaration: 'export interface ToolExecutionFailure {\n    readonly isError: true;\n    readonly error: ToolFailure;\n    readonly value?: never;\n    readonly content: ContentBlock[];\n    readonly execution?: ExecutionResult;\n    readonly meta?: JsonValue;\n    readonly additionalContexts?: UserMessage[];\n    readonly concludesTurn?: never;\n}',
   },
   {
     name: 'ToolExecutionInput',
@@ -4886,7 +5226,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolExecutionSuccess',
-    declaration: 'export interface ToolExecutionSuccess {\n    readonly isError: false;\n    readonly value: JsonValue;\n    readonly content: ContentBlock[];\n    readonly error?: never;\n    readonly meta?: JsonValue;\n    readonly additionalContexts?: UserMessage[];\n    readonly concludesTurn?: true;\n}',
+    declaration: 'export interface ToolExecutionSuccess {\n    readonly isError: false;\n    readonly value: JsonValue;\n    readonly content: ContentBlock[];\n    readonly error?: never;\n    readonly execution?: ExecutionResult;\n    readonly meta?: JsonValue;\n    readonly additionalContexts?: UserMessage[];\n    readonly concludesTurn?: true;\n}',
   },
   {
     name: 'ToolExecutionToken',
@@ -4906,7 +5246,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolOutputDefinition',
-    declaration: 'export interface ToolOutputDefinition {\n    readonly schema: JsonSchemaNode;\n    render(args: unknown, value: JsonValue): ContentBlock[];\n    presentationMeta?(args: unknown, value: JsonValue): JsonValue;\n}',
+    declaration: 'export interface ToolOutputDefinition {\n    readonly schema: JsonSchemaNode;\n    render(args: unknown, value: JsonValue): ContentBlock[];\n    presentationMeta?(args: unknown, value: JsonValue): JsonValue | undefined;\n}',
   },
   {
     name: 'ToolPresentationMode',
@@ -4922,7 +5262,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolResult',
-    declaration: 'export interface ToolResult {\n    content: ContentBlock[];\n    isError: boolean;\n    meta?: JsonValue;\n}',
+    declaration: 'export interface ToolResult {\n    content: ContentBlock[];\n    isError: boolean;\n    execution?: ExecutionResult;\n    meta?: JsonValue;\n}',
   },
   {
     name: 'ToolResultBlock',
@@ -4951,6 +5291,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ToolSchema',
     declaration: 'export interface ToolSchema {\n    name: string;\n    description: string;\n    parameters: Record<string, unknown>;\n}',
+  },
+  {
+    name: 'TransportStatus',
+    declaration: 'export type TransportStatus = \'ok\' | \'failed\' | \'unknown\';',
   },
   {
     name: 'TurnEndCancelCause',
@@ -5035,6 +5379,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'UserQuestionProvider',
     declaration: 'export interface UserQuestionProvider {\n    ask(request: AskUserQuestionRequest): Promise<AskUserQuestionAnswer>;\n}',
+  },
+  {
+    name: 'VerificationMethod',
+    declaration: 'export type VerificationMethod = \'unit\' | \'integration\' | \'e2e\' | \'runtime_trace\' | \'browser_probe\' | \'screenshot\' | \'visual_review\' | \'performance\' | \'security\' | \'critic\' | \'manual\' | \'artifact\';',
   },
   {
     name: 'WebBootEntry',

@@ -167,6 +167,15 @@ function lead(messages) {
 }
 
 class TeamFixtureAdapter extends LlmAdapter {
+  resolveModel(provider, model) {
+    return Promise.resolve({
+      provider,
+      id: model,
+      name: model,
+      context: { contextWindow: 128000 },
+    })
+  }
+
   async * stream(options) {
     const userText = options.messages.flatMap(message => message.role === 'user'
       ? message.content.filter(block => block.type === 'text').map(block => block.text)

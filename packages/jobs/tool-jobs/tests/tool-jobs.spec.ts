@@ -9,6 +9,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { bindScopeParent, createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import { JobId } from '@deepseek-ai/dsh-jobs'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import type { JobHooks, JobOutcome, JobSnapshot, JobStart } from '@deepseek-ai/dsh-jobs'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
@@ -205,6 +206,27 @@ describe('job_output', () => {
     p.settle({ status: 'completed', detail: 'completed', output: 'the answer' })
     await tick()
     expect(text(await call(ctx, 'job_output', { job_id: 'subagent-1' }))).toBe('the answer\n[status: completed, completed]')
+  })
+
+  it('keeps structured execution facts in the canonical job and result metadata', async () => {
+    const { ctx } = await setup()
+    const p = producer({ kind: 'bash', label: 'exit 17' })
+    ctx.jobs.start(p.spec)
+    const execution = finishExecution(startExecution('bash', 100, ExecutionId('job-execution')), {
+      finishedAt: 125,
+      exitCode: 17,
+      stdout: 'command output',
+    })
+    p.settle({ status: 'completed', detail: 'exit code: 17', output: 'command output', execution })
+    await tick()
+
+    const result = await call(ctx, 'job_output', { job_id: 'bash-1' })
+    if (result.isError) throw new Error('expected job_output success')
+    expect(result.meta).toEqual({ execution })
+    expect(result.value).toMatchObject({
+      job: { execution },
+    })
+    expect(text(result)).toBe('command output\n[status: completed, exit code: 17]')
   })
 
   it('applies a producer limit to the complete body and status result', async () => {

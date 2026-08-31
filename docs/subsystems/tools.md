@@ -18,7 +18,7 @@ interface ToolOutputDefinition {
   /** Pure projection from validated arguments and value to Native/model content. */
   render(args: unknown, value: JsonValue): ContentBlock[]
   /** Pure replayable presentation projection, computed only for top-level calls. */
-  presentationMeta?(args: unknown, value: JsonValue): JsonValue
+  presentationMeta?(args: unknown, value: JsonValue): JsonValue | undefined
 }
 ```
 
@@ -293,6 +293,8 @@ interface CodeDispatchLog {
   readonly name: string
   /** Whether the sub-call settled as an error. */
   readonly isError: boolean
+  /** Structured facts for the nested tool invocation. */
+  readonly execution: ExecutionResult
   /** The sub-call's complete model-facing content (the settle event's default payload). */
   readonly content: ContentBlock[]
 }
@@ -360,6 +362,8 @@ interface ToolExecutionSuccess {
   readonly value: JsonValue
   readonly content: ContentBlock[]
   readonly error?: never
+  /** Structured lifecycle and semantic facts for this complete tool invocation. */
+  readonly execution?: ExecutionResult
   readonly meta?: JsonValue
   readonly additionalContexts?: UserMessage[]
   /** The agent loop stops after committing this successful result batch. */
@@ -374,6 +378,8 @@ interface ToolExecutionFailure {
   readonly error: ToolFailure
   readonly value?: never
   readonly content: ContentBlock[]
+  /** Structured lifecycle and semantic facts for this complete tool invocation. */
+  readonly execution?: ExecutionResult
   readonly meta?: JsonValue
   readonly additionalContexts?: UserMessage[]
   readonly concludesTurn?: never

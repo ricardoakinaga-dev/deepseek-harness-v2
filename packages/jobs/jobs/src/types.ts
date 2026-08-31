@@ -5,6 +5,7 @@
  */
 
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { ExecutionResult } from '@deepseek-ai/dsh-execution-result'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { JobId } from './brand.ts'
 
@@ -36,6 +37,8 @@ export interface JobOutcome {
   detail?: string
   /** Final output for jobs without `readOutput`; stream jobs leave it unset. */
   output?: string
+  /** Structured execution facts when the producer wraps a process or tool run. */
+  execution?: ExecutionResult
 }
 
 /**
@@ -114,6 +117,8 @@ export interface JobSnapshot {
   status: JobStatus
   /** Kind-specific status detail, present once the producer supplied one (usually terminal). */
   detail?: string
+  /** Structured execution facts, present after a producer settles with them. */
+  execution?: ExecutionResult
   /** Epoch ms when the job was registered. */
   startedAt: number
   /** Epoch ms when the job settled; absent while `running`/`stopping`. */

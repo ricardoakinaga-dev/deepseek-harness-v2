@@ -9,10 +9,11 @@ import type { JobId } from '@deepseek-ai/dsh-jobs/brand'
 /**
  * One background job as the client sees it.
  *
- * Three registry fields are deliberately absent. `ownerSession` is redundant
+ * Four registry fields are deliberately absent. `ownerSession` is redundant
  * beside the frame's own `sessionId`; `reported` is an internal notice-delivery
  * bit with no user meaning; `outputLimitBytes` is producer-owned model
- * presentation policy that never reaches a human surface.
+ * presentation policy; and `execution` contains host diagnostic output that
+ * stays on the tool and terminal-job projections rather than this browser list.
  */
 export interface JobView {
   /** Registry-issued `<kind>-N` identity, stable for the task's whole life. */

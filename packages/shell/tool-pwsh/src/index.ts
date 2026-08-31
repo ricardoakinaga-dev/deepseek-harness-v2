@@ -24,6 +24,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool, TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, TerminalCallView, ToolExecution, ToolResult, ToolResultView } from '@deepseek-ai/dsh-tools'
+import { executionResultValueSchema } from '@deepseek-ai/dsh-execution-result'
+import type { ExecutionResult } from '@deepseek-ai/dsh-execution-result'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
@@ -174,6 +176,7 @@ function canonicalPwshResult(result: ShellRunResult): PwshForegroundResult {
     /* jscpd:ignore-start -- the canonical projection and background-handle shape mirror dsh-tool-bash's by design (Agent Note). */
     stdout: output(result.stdout),
     stderr: output(result.stderr),
+    ...result.execution !== undefined ? { execution: result.execution } : {},
     ...result.sandbox !== undefined ? {
       sandbox: {
         mode: result.sandbox.mode,
@@ -183,6 +186,14 @@ function canonicalPwshResult(result: ShellRunResult): PwshForegroundResult {
       },
     } : {},
   }
+}
+
+/** Preserve executor facts when cancellation converts a settled run to a tool error. */
+function abortedToolError(execution: ExecutionResult | undefined): HarnessError {
+  const error = new HarnessError('tool call aborted', TOOL_ABORTED)
+  error.name = 'AbortError'
+  if (execution !== undefined) Object.defineProperty(error, 'execution', { value: execution })
+  return error
 }
 
 /** Canonical background-handle properties shared by the pwsh output union. */
@@ -332,6 +343,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                   runnerFailed: { type: 'boolean' },
                 },
               },
+              execution: executionResultValueSchema,
             },
           },
         ],
@@ -343,6 +355,9 @@ export function apply(ctx: Context, config: Config = {}): void {
           ? `started background job ${value.jobId}`
           : renderPwshResult(value as RenderablePwshResult, escalationModes),
       }],
+      presentationMeta: (_args, value) => value.kind === 'foreground' && value.execution !== undefined
+        ? { execution: value.execution }
+        : undefined,
     },
     /* jscpd:ignore-start -- the execute path mirrors dsh-tool-bash's by design (see the pwsh-tool-and-executor Agent Note). */
     async execute(args: PwshToolArgs, exec) {
@@ -399,9 +414,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         signal: exec.signal,
       }))
       if (result.aborted) {
-        const error = new HarnessError('tool call aborted', TOOL_ABORTED)
-        error.name = 'AbortError'
-        throw error
+        throw abortedToolError(result.execution)
       }
       return canonicalPwshResult(result)
     },

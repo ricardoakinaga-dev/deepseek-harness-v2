@@ -1,4 +1,5 @@
 import { createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 /**
  * Coordinator semantics against a bare fake backend — the RFC's named unit
  * tier for the seam: adoption (fresh, seeded, re-adoption via the handoff
@@ -10,6 +11,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SessionStore, { SessionId, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+
+function resultExecution(id: string, exitCode: number) {
+  return finishExecution(startExecution('tool:telemetry', 100, ExecutionId(`telemetry-${id}`)), {
+    finishedAt: 101,
+    exitCode,
+    ...(exitCode === 0 ? {} : { failureCategory: 'COMMAND_FAILURE' as const }),
+  })
+}
 import {
   SessionTelemetryCoordinator,
   type SessionTelemetrySink,
@@ -127,6 +136,7 @@ describe('SessionTelemetryCoordinator capture', () => {
         content: [],
         isError: true,
       }),
+      execution: resultExecution('error', 1),
     }, { surfaceOp: 'append' })
     session.append('tool/result', {
       turn: 1, step: 1,
@@ -135,6 +145,7 @@ describe('SessionTelemetryCoordinator capture', () => {
         content: [],
         isError: false,
       }),
+      execution: resultExecution('success', 0),
     }, { surfaceOp: 'append' })
     session.append('telemetry-test/opaque', { payload: { nested: [] } })
     session.append('turn/end', { turn: 1, reason: { kind: 'error', error: { message: 'boom', code: 'UNKNOWN' } } })

@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "id": "EF-001",
+      "title": "Research current Codex contracts",
+      "stage": "SPEC",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "origin": "R02,R04,D01",
+      "dependencies": [],
+      "owner": "Lead plus independent researcher",
+      "acceptance_summary": "Current official sources and official repository commit recorded with evidence classes",
+      "evidence_refs": ["docs/codex-research.md", ".agent/verification.jsonl#VER-0013"],
+      "next_action": "Revalidate only when the official source baseline materially changes"
+    },
+    {
+      "id": "EF-002",
+      "title": "Audit CVG baseline",
+      "stage": "SPEC",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "origin": "R03,D02",
+      "dependencies": [],
+      "owner": "Independent CVG auditor",
+      "acceptance_summary": "Every material component classified and largest gaps evidenced",
+      "evidence_refs": ["docs/current-framework-audit.md", "MIGRATION.md", ".agent/verification.jsonl#VER-0019"],
+      "next_action": "Revalidate only if the pinned baseline or migration inventory changes"
+    },
+    {
+      "id": "EF-003",
+      "title": "Freeze architecture and Quality Bar",
+      "stage": "SPEC",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "origin": "R02,R77,R78,R87,D03",
+      "dependencies": ["EF-001", "EF-002"],
+      "owner": "Lead",
+      "acceptance_summary": "Architecture, canonical homes, ExecPlan, shared contracts, and QB-v1 exist before BUILD",
+      "evidence_refs": ["docs/framework-architecture.md", ".agent/PLANS.md", ".agent/plans/engineering-framework-v1.md", "docs/release-audit.md", ".agent/verification.jsonl#VER-0017"],
+      "next_action": "Revalidate only after a material architecture, requirement, or Quality Bar change"
+    },
+    {
+      "id": "EF-004",
+      "title": "Build skill kernel and content",
+      "stage": "BUILD",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "origin": "R01-R88,D04-D33",
+      "dependencies": ["EF-003"],
+      "owner": "Lead and disjoint implementation lanes",
+      "acceptance_summary": "Kernel, references, templates, scripts, evals, examples, and human docs implement the architecture",
+      "evidence_refs": ["SKILL.md", "references/contracts.json", "scripts/doctor.py", "evals/scenarios.json", "docs/release-audit.md", ".agent/verification.jsonl#VER-0020"],
+      "next_action": "Reopen only if blind evaluation or release validation finds a material implementation defect"
+    },
+    {
+      "id": "EF-005",
+      "title": "Run integrated Gauntlet and remediate gaps",
+      "stage": "AUDIT",
+      "priority": "CRITICAL",
+      "status": "DONE",
+      "origin": "R80-R85,D34-D39",
+      "dependencies": ["EF-004"],
+      "owner": "Lead plus fresh critics",
+      "acceptance_summary": "All QB-v1 required gates have fresh evidence and final critic approves",
+      "evidence_refs": ["docs/release-audit.md", "evals/forward/README.md", "evals/forward/pass-8-final.json", "evals/forward/pass-9-final.json", "evals/forward/pass-10-final.json", "evals/forward/pass-11-final.json", "evals/forward/pass-12-final.json", "evals/forward/pass-13-final.json", "evals/forward/pass-14-final.json", ".agent/verification.jsonl#VER-0021", ".agent/verification.jsonl#VER-0022", ".agent/verification.jsonl#VER-0023", ".agent/verification.jsonl#VER-0024", ".agent/verification.jsonl#VER-0025", ".agent/verification.jsonl#VER-0026", ".agent/verification.jsonl#VER-0027", ".agent/verification.jsonl#VER-0028", ".agent/verification.jsonl#VER-0029", ".agent/verification.jsonl#VER-0030", ".agent/verification.jsonl#VER-0031", ".agent/verification.jsonl#VER-0032", ".agent/verification.jsonl#VER-0033", ".agent/verification.jsonl#VER-0034", ".agent/verification.jsonl#VER-0035", ".agent/verification.jsonl#VER-0036", ".agent/verification.jsonl#VER-0037", ".agent/verification.jsonl#VER-0038", ".agent/verification.jsonl#VER-0039", ".agent/verification.jsonl#VER-0040", ".agent/verification.jsonl#VER-0041", ".agent/verification.jsonl#VER-0042"],
+      "next_action": "Reopen only if final artifact validation discovers a source-level defect"
+    },
+    {
+      "id": "EF-006",
+      "title": "Install and publish verified release",
+      "stage": "AUDIT",
+      "priority": "CRITICAL",
+      "status": "IN_PROGRESS",
+      "origin": "R72,R75,R86",
+      "dependencies": ["EF-005"],
+      "owner": "Lead",
+      "acceptance_summary": "Installed copy and clean published clone pass the release suite at the same commit",
+      "evidence_refs": [],
+      "next_action": "Create and push the verified candidate commit, then validate official installation and a clean public clone"
+    }
+  ]
+}

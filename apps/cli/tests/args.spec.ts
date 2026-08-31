@@ -147,6 +147,8 @@ describe('parseDshArgs', () => {
       .toEqual({ mode: 'session-list', profile: 'web', json: true })
     expect(parse(['session', 'inspect', 'session-1', '--profile', 'web', '--json']))
       .toEqual({ mode: 'session-inspect', profile: 'web', session: 'session-1', json: true })
+    expect(parse(['session', 'quality', 'session-1', '--profile', 'web', '--json']))
+      .toEqual({ mode: 'session-quality', profile: 'web', session: 'session-1', json: true })
     expect(parse(['skill', 'list', '--json']))
       .toEqual({ mode: 'skill-list', cwd: process.cwd(), json: true })
     expect(parse(['skill', 'inspect', 'review-code', '--cwd', '.', '--json']))

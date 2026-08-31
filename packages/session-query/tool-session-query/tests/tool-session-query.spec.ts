@@ -623,7 +623,14 @@ describe('workspace authority and lineage redaction', () => {
       parent_session_ids: ['guessed-missing-parent'],
     })
 
-    expect(hidden).toEqual(missing)
+    const withoutExecution = (value: unknown): Record<string, unknown> => {
+      const record = value as Record<string, unknown>
+      const { execution: _execution, ...rest } = record
+      return rest
+    }
+    expect(withoutExecution(hidden)).toEqual(withoutExecution(missing))
+    expect((hidden as { execution?: { executionStatus: string } }).execution?.executionStatus).toBe('completed')
+    expect((missing as { execution?: { executionStatus: string } }).execution?.executionStatus).toBe('completed')
     expect(text(hidden)).toBe('No prior session matches found.')
     expect(JSON.stringify(hidden)).not.toContain(visibleChild.id)
     expect(FakeQuery.sessionRequests).toEqual([])

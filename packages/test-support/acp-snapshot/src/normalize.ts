@@ -1,6 +1,6 @@
 /**
  * Pure ACP transcript and session-log normalizers. They scrub session ids, run cwd, RPC ids,
- * timestamps and hook duration while preserving event payloads.
+ * timestamps, execution timing, and hook duration while preserving event payloads.
  * Request-header scrubbers stay composable so one scenario per header class can pin prompt and
  * tool-schema sidecars.
  * @module @deepseek-ai/dsh-acp-snapshot/normalize
@@ -25,10 +25,87 @@ function omitFixtureEnvelope(record: Record<string, unknown>): void {
   delete record.time0
 }
 
+/** Zero timing keys in one execution-like value. */
+function zeroExecutionTiming(value: unknown): void {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return
+  const timing = value as Record<string, unknown>
+  for (const key of ['startedAt', 'finishedAt', 'durationMs']) {
+    if (key in timing) timing[key] = 0
+  }
+}
+
+/** Zero run-to-run timing fields carried by structured execution metadata. */
+function stabilizeExecutionTiming(record: Record<string, unknown>): void {
+  if (record.type !== 'tool/result' && record.type !== 'tool/code-dispatch') return
+  if (record.data === null || typeof record.data !== 'object') return
+  const data = record.data as Record<string, unknown>
+  const meta = data.meta
+  const metaExecution = meta !== null && typeof meta === 'object'
+    ? (meta as Record<string, unknown>).execution
+    : undefined
+  zeroExecutionTiming(data.execution)
+  zeroExecutionTiming(metaExecution)
+}
+
+/** Zero timestamp fields owned by the durable quality event vocabulary. */
+function stabilizeQualityTiming(record: Record<string, unknown>): void {
+  if (typeof record.type !== 'string' || !record.type.startsWith('quality/')) return
+  const data = record.data
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return
+  const payload = data as Record<string, unknown>
+  const zero = (value: unknown, key: string): void => {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)
+      && typeof (value as Record<string, unknown>)[key] === 'number') {
+      const object = value as Record<string, unknown>
+      object[key] = 0
+    }
+  }
+  const zeroCapabilities = (value: unknown): void => {
+    zero(value, 'capturedAt')
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return
+    const statuses = (value as Record<string, unknown>).capabilities
+    if (statuses === null || typeof statuses !== 'object' || Array.isArray(statuses)) return
+    for (const status of Object.values(statuses)) zero(status, 'verifiedAt')
+  }
+  switch (record.type) {
+    case 'quality/run-start':
+      zeroCapabilities(payload.capabilities)
+      break
+    case 'quality/revision':
+      zeroCapabilities(payload.capabilities)
+      break
+    case 'quality/claim':
+      zero(payload.claim, 'createdAt')
+      break
+    case 'quality/observation':
+      zero(payload.observation, 'observedAt')
+      break
+    case 'quality/evidence':
+      zero(payload.evidence, 'generatedAt')
+      if (payload.evidence !== null && typeof payload.evidence === 'object' && !Array.isArray(payload.evidence)) {
+        const evidence = payload.evidence as Record<string, unknown>
+        zeroExecutionTiming(evidence.execution)
+      }
+      break
+    case 'quality/artifact-review':
+      zero(payload.review, 'reviewedAt')
+      break
+    case 'quality/attestation':
+      zero(payload.attestation, 'completedAt')
+      break
+    case 'quality/operational':
+      zero(payload.event, 'at')
+      break
+    default:
+      break
+  }
+}
+
 /** A cwd-rooted path after volatile cwd replacement, through its last separator-delimited segment. */
 const CWD_ROOTED_PATH_RE = /\{\{cwd\}\}(?:[\\/][^\s<>"'`]+)+/g
 const PATH_TAG_RE = /(<path>)([^<]*)(<\/path>)/g
 const ADDITIONAL_INSTRUCTIONS_PATH_RE = /(Additional instructions from: )([^\r\n]+)/g
+const GENERATED_WORKSPACE_BASENAME_RE = /(^|[\\/\s`])acp-snap-cwd-[A-Za-z0-9]{6}(?=[\\/\u0000]|$)/g
 const EMBEDDED_EVENT_TIME_RE = /^(  "time": )\d+(?=,\r?$)/gm
 const EVENT_READ_OMITTED_BYTES_RE = /(\r?\n\r?\n\(Omitted )\d+( bytes\.)/g
 const EVENT_READ_TARGET_REGION_RE
@@ -164,6 +241,9 @@ function scrubString(value: string, ctx: NormalizeContext, cwdPathMode: CwdPathM
     out = out.replace(CWD_ROOTED_PATH_RE, path => path.replaceAll('\\', '/'))
     out = canonicalizeEmbeddedPaths(out)
   }
+  // Agent-instruction provenance stores the generated workspace basename in
+  // relative scopes, where the absolute cwd replacement above cannot reach.
+  out = out.replace(GENERATED_WORKSPACE_BASENAME_RE, `$1${CWD}`)
   out = out.replace(LOCAL_SPILL_PATH_RE, (_match, name: string) => `{{spillLocator:${name}}}`)
   out = out.replace(SNAPSHOT_SPILL_PATH_RE, (_match, name: string) => `{{spillLocator:${name}}}`)
   // Exact event-read results render the target as pretty JSON inside a
@@ -337,6 +417,8 @@ export function normalizeSessionLog(
         (telemetry as Record<string, unknown>).durationMs = 0
       }
     }
+    stabilizeExecutionTiming(record)
+    stabilizeQualityTiming(record)
     return scrubValue(record, ctx, cwdPathMode) as Record<string, unknown>
   })
   return records.map(r => JSON.stringify(r)).join('\n') + '\n'
@@ -407,8 +489,8 @@ export function scrubRequestHeaders(rawLog: string): string {
 /**
  * Project a persisted session log while tokenizing all request-header bulk.
  * Each non-empty line is parsed at most once; the session header stays
- * byte-identical. Body records omit their persistence-only envelopes, and
- * request-header payloads are tokenized.
+ * byte-identical. Body records omit their persistence-only envelopes, stable
+ * execution and quality timing is zeroed, and request-header payloads are tokenized.
  *
  * @param rawLog - persisted or already-projected session JSONL.
  * @returns committed snapshot JSONL with request headers tokenized.
@@ -424,6 +506,8 @@ export function scrubSessionSnapshot(rawLog: string): string {
       return line
     }
     omitFixtureEnvelope(record)
+    stabilizeExecutionTiming(record)
+    stabilizeQualityTiming(record)
     return JSON.stringify(record)
   }).join('\n')
 }

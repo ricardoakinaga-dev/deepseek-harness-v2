@@ -18,12 +18,17 @@ import ToolResultPruner, {
   resolveConfig,
 } from '@deepseek-ai/dsh-compaction-tool-result-pruner'
 import type { ToolResultPruneConfig } from '@deepseek-ai/dsh-compaction-tool-result-pruner'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 
 const MODEL = 'test-model'
 const SMALL: ToolResultPruneConfig = {
   thresholdChars: 50,
   headChars: 4,
   tailChars: 3,
+}
+
+function resultExecution(id: string) {
+  return finishExecution(startExecution('tool:bash', 100, ExecutionId(`pruner-${id}`)), { finishedAt: 101, exitCode: 0 })
 }
 
 function service(config: ToolResultPruneConfig = SMALL): ToolResultPruner {
@@ -66,6 +71,7 @@ function appendToolStep(
     turn,
     step: 1,
     message: createToolResultMessage({ callId, content, isError: false }),
+    execution: resultExecution(call),
     ...extra,
   }, { surfaceOp: 'append' })
   session.append('step/end', { turn, step: 1 })

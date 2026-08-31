@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/engineering/upstream-reconciliation/first-reconciliation.md
+first-reconciliation.md: 99ea2f1115056b80b7c0843bd77633fadf7fae05
+first-reconciliation.zh.md: ece2dada352c52621a5c51b2bdb4cba66a2a2c76

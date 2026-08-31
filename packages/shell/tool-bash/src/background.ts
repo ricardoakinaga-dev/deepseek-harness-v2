@@ -5,6 +5,7 @@
  */
 
 import type { ShellProcess } from '@deepseek-ai/dsh-shell'
+import type { JobOutcome } from '@deepseek-ai/dsh-jobs'
 
 /**
  * Map a settled background process onto the generic task-outcome vocabulary:
@@ -14,14 +15,26 @@ import type { ShellProcess } from '@deepseek-ai/dsh-shell'
  * @param proc - the settled process handle.
  * @returns the outcome for the `ctx.jobs` registration.
  */
-export function processOutcome(proc: ShellProcess): { status: 'completed' | 'killed'; detail: string } {
-  // TODO(background-infrastructure-outcome): widen ShellProcess with an explicit
-  // infrastructure-failure outcome, then map it to task `failed`. Restricted
-  // runner failures expose sandbox.runnerFailed, but unconfined spawn failures
-  // still alias a signal-less kill; real nonzero command exits must remain
-  // `completed`.
-  if (proc.status === 'killed') {
-    return { status: 'killed', detail: proc.signal !== null ? `signal: ${proc.signal}` : 'killed before exit' }
+export function processOutcome(proc: ShellProcess): JobOutcome {
+  if (proc.execution?.executionStatus === 'transport-failed') {
+    return {
+      status: 'failed',
+      detail: proc.execution.failureCategory === null
+        ? 'execution transport failed'
+        : `execution: ${proc.execution.failureCategory}`,
+      execution: proc.execution,
+    }
   }
-  return { status: 'completed', detail: `exit code: ${proc.exitCode ?? 0}` }
+  if (proc.status === 'killed') {
+    return {
+      status: 'killed',
+      detail: proc.signal !== null ? `signal: ${proc.signal}` : 'killed before exit',
+      ...proc.execution === undefined ? {} : { execution: proc.execution },
+    }
+  }
+  return {
+    status: 'completed',
+    detail: `exit code: ${proc.exitCode ?? 0}`,
+    ...proc.execution === undefined ? {} : { execution: proc.execution },
+  }
 }

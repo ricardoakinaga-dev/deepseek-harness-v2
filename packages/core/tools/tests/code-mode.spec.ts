@@ -11,8 +11,13 @@ import type { Config, JsonSchemaNode, PostToolDecision, ToolExecutionResult } fr
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { JsonValue, SessionEventMap } from '@deepseek-ai/dsh-session'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 
 const testToolSignal = new AbortController().signal
+
+function dispatchExecution(id: string) {
+  return finishExecution(startExecution('tool:echo', 100, ExecutionId(`code-mode-${id}`)), { finishedAt: 101, exitCode: 0 })
+}
 
 /**
  * Code Mode unit tier (per the Agent Note's plan): provider contribution per mode,
@@ -828,10 +833,12 @@ describe('the run_code dispatch bridge', () => {
       {
         rootCallId: 'call-1', parentCallId: 'call-1', subCallId: 'call-1:code:1', name: 'echo',
         arguments: { value: 'one' }, isError: false, content: [{ type: 'text', text: 'echo:one' }],
+        execution: expect.objectContaining({ tool: 'tool:echo', executionStatus: 'completed', semanticStatus: 'success' }) as unknown,
       },
       {
         rootCallId: 'call-1', parentCallId: 'call-1', subCallId: 'call-1:code:2', name: 'echo',
         arguments: { value: 'two' }, isError: false, content: [{ type: 'text', text: 'echo:two' }],
+        execution: expect.objectContaining({ tool: 'tool:echo', executionStatus: 'completed', semanticStatus: 'success' }) as unknown,
       },
     ])
     expect(result.meta).toBeUndefined()
@@ -1634,6 +1641,10 @@ describe('the run_code dispatch bridge', () => {
     expect(result.isError).toBe(true)
     expect(result).toEqual({
       content: [{ type: 'text', text: 'Error: tool call aborted before dispatch' }],
+      execution: expect.objectContaining({
+        tool: 'tool:run_code', executionStatus: 'cancelled', semanticStatus: 'failure',
+        failureCategory: 'CANCELLED', cancelled: true,
+      }) as unknown,
       isError: true,
       error: {
         message: 'tool call aborted before dispatch',
@@ -1677,6 +1688,7 @@ describe('the run_code dispatch bridge', () => {
       arguments: { value: 'x' },
       isError: false,
       content: [{ type: 'text', text: 'echo:x' }],
+      execution: dispatchExecution('derive'),
     })
     const derived = session.deriveMessages()
     expect(derived).toHaveLength(1)

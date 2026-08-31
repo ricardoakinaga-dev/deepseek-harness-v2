@@ -45,11 +45,13 @@ import type {
   SubagentCapabilities,
   SubagentProvider,
   SubagentRun,
+  SubagentResult,
   SubagentRunEndInfo,
   SubagentRunInfo,
   SubagentStartRequest,
 } from './types.ts'
 import { SubagentError } from './error.ts'
+import { awaitAgent as awaitSubagent } from './await-agent.ts'
 import { assertSubagentMaxDepth } from './depth.ts'
 import { createActivationObserver, createLifecycleEmitter, observeRun } from './lifecycle.ts'
 import type { ActivationObserver, LifecycleEmitter } from './lifecycle.ts'
@@ -99,6 +101,7 @@ export type {
 export { seedDescriptorTurn } from './descriptor-seed.ts'
 export { SubagentError } from './error.ts'
 export { settleRun } from './run-settlement.ts'
+export { awaitAgent, SUBAGENT_WAIT_TIMEOUT } from './await-agent.ts'
 export { assertSubagentMaxDepth, delegationDepthOf } from './depth.ts'
 export {
   appendDelegatedPolicyOverrides,
@@ -439,6 +442,21 @@ export class SubagentRuntime extends Service {
     })
     const resolved: ResolvedSubagentStartRequest = { ...request, descriptor }
     return observeRun(this.emitLifecycle, name, request.parent, await provider.start(resolved))
+  }
+
+  /**
+   * Await a published one-shot child through its settlement promise. Timeout
+   * and caller cancellation affect only this wait; the holder still owns the
+   * run and must call {@link SubagentRun.dispose} after consuming the result.
+   * @param run - published one-shot run returned by {@link start}.
+   * @param timeoutMs - positive finite wait bound in milliseconds.
+   * @param signal - optional cancellation of the wait itself.
+   * @returns the child's terminal result.
+   * @throws {@link SubagentError} with `TIMEOUT` or `CANCELLED` when the wait
+   *   ends without a result, or with the run's infrastructure rejection.
+   */
+  awaitAgent(run: SubagentRun, timeoutMs: number, signal?: AbortSignal): Promise<SubagentResult> {
+    return awaitSubagent(run, timeoutMs, signal)
   }
 
   /**

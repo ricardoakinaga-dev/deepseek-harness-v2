@@ -17,11 +17,12 @@
    design (see this package's README), so the two import the same seam surface */
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { SHELL_SETTINGS_NAMESPACE, ShellExecutor } from '@deepseek-ai/dsh-shell'
+import { SHELL_SETTINGS_NAMESPACE, ShellExecutionError, ShellExecutor } from '@deepseek-ai/dsh-shell'
 import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellProcessRead, ShellRunResult, CollectedOutput } from '@deepseek-ai/dsh-shell'
 import type { SubprocessCollect, SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { installSettingsSection } from '@deepseek-ai/dsh-settings'
 import { clampTimeout, deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
+import { finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 /* jscpd:ignore-end */
 import { resolvePwshPath } from './resolve.ts'
 
@@ -91,6 +92,52 @@ function finalOutput(reader: SubprocessOutputReader): CollectedOutput {
     text: read.text,
     truncated: read.lossy,
     ...read.spillPath !== undefined ? { spillPath: read.spillPath } : {},
+  }
+}
+
+interface ExecutionCause {
+  timedOut: boolean
+  cancelled: boolean
+}
+
+interface ExecutionCauseWatch {
+  finish(): ExecutionCause
+}
+
+/**
+ * Observe the first deadline cause until the subprocess tree exits. The
+ * subprocess `done` promise may wait for pipe draining, so classifying from
+ * the signal after `done` would turn a naturally exited command into a
+ * timeout. Tree exit removes the listener before that drain window.
+ */
+function watchExecutionCause(handle: SubprocessHandle, signal: AbortSignal, timeoutCode: string): ExecutionCauseWatch {
+  let finalized = false
+  let treeExited = false
+  let timedOut = false
+  let cancelled = false
+  const onAbort = (): void => {
+    if (finalized || treeExited) return
+    if (timeoutOf(signal, timeoutCode) !== undefined) timedOut = true
+    else cancelled = true
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  if (signal.aborted) onAbort()
+  void handle.waitForExit().then(
+    () => {
+      treeExited = true
+      if (!finalized) signal.removeEventListener('abort', onAbort)
+    },
+    () => {
+      // The settled subprocess outcome remains authoritative when a provider
+      // cannot observe tree liveness; finish() still removes this listener.
+    },
+  )
+  return {
+    finish: (): ExecutionCause => {
+      finalized = true
+      signal.removeEventListener('abort', onAbort)
+      return { timedOut, cancelled }
+    },
   }
 }
 
@@ -258,21 +305,44 @@ export class PwshLocalExecutor extends ShellExecutor {
 
   /** Foreground run of an exact argv (the confining subclass re-wraps it). */
   protected async runArgv(spec: ShellExecSpec, argv: readonly string[]): Promise<ShellRunResult> {
+    const executionStart = startExecution('pwsh')
     // One deadline combines timeout and upstream cancellation; disposal clears its timer.
-    using d = deadline(spec.signal, spec.timeoutMs, 'BASH_TIMEOUT')
-    const handle = this.ctx.subprocess.spawn(this.spawnSpec(spec, spec.stdoutMaxBytes, d.signal, argv))
-    const outcome = await handle.done
-    const collected = PwshLocalExecutor.collected(handle)
-    // Only this executor's timeout reason counts as timedOut; outer deadlines count as aborts.
-    const timedOut = timeoutOf(d.signal, 'BASH_TIMEOUT') !== undefined
-    const aborted = d.signal.aborted && !timedOut
-    return {
-      ...outcome,
-      timedOut,
-      aborted,
-      timeoutMs: spec.timeoutMs,
-      stdout: finalOutput(collected.stdout),
-      stderr: finalOutput(collected.stderr),
+    using d = deadline(spec.signal, spec.timeoutMs, 'PWSH_TIMEOUT')
+    try {
+      const handle = this.ctx.subprocess.spawn(this.spawnSpec(spec, spec.stdoutMaxBytes, d.signal, argv))
+      const cause = watchExecutionCause(handle, d.signal, 'PWSH_TIMEOUT')
+      const outcome = await handle.done
+      const collected = PwshLocalExecutor.collected(handle)
+      const { timedOut, cancelled } = cause.finish()
+      const stdout = finalOutput(collected.stdout)
+      const stderr = finalOutput(collected.stderr)
+      const execution = finishExecution(executionStart, {
+        exitCode: outcome.exitCode,
+        // A timeout owns the structured lifecycle cause; the raw termination
+        // signal remains available on the foreground result.
+        signal: timedOut ? null : outcome.signal,
+        timedOut,
+        cancelled,
+        stdout,
+        stderr,
+      })
+      this.publishExecution(execution)
+      return {
+        ...outcome,
+        timedOut,
+        aborted: cancelled,
+        timeoutMs: spec.timeoutMs,
+        stdout,
+        stderr,
+        execution,
+      }
+    } catch (error: unknown) {
+      const execution = finishExecution(executionStart, {
+        transportStatus: 'failed',
+        failureCategory: 'ENVIRONMENT_FAILURE',
+      })
+      this.publishExecution(execution)
+      throw new ShellExecutionError(`pwsh-local: foreground execution failed before settlement: ${String(error)}`, execution, error)
     }
   }
 
@@ -282,9 +352,54 @@ export class PwshLocalExecutor extends ShellExecutor {
 
   /** Background start of an exact argv (the confining subclass re-wraps it). */
   protected startArgv(spec: ShellExecSpec, argv: readonly string[]): ShellProcess {
-    // Background runs ignore timeoutMs; callers stop them through kill() or spec.signal.
-    const running = this.ctx.subprocess.spawn(this.spawnSpec(spec, this.config.maxOutputBytes, spec.signal, argv))
-    const collected = PwshLocalExecutor.collected(running)
+    const executionStart = startExecution('pwsh')
+    // Background runs own their deadline until settlement; callers can still
+    // stop them earlier through kill() or spec.signal.
+    const d = deadline(spec.signal, spec.timeoutMs, 'PWSH_TIMEOUT')
+    let running: SubprocessHandle
+    let collected: { stdout: SubprocessOutputReader; stderr: SubprocessOutputReader }
+    try {
+      running = this.ctx.subprocess.spawn(this.spawnSpec(spec, this.config.maxOutputBytes, d.signal, argv))
+      collected = PwshLocalExecutor.collected(running)
+    } catch (error: unknown) {
+      d[Symbol.dispose]()
+      const note = `spawn failed: ${String(error)}`
+      const cancelled = spec.signal?.aborted === true
+      const execution = finishExecution(executionStart, {
+        transportStatus: 'failed',
+        cancelled,
+        failureCategory: cancelled ? 'CANCELLED' : 'ENVIRONMENT_FAILURE',
+        stderr: note,
+      })
+      this.publishExecution(execution)
+      let resolveDone!: () => void
+      const done = new Promise<void>((resolve) => { resolveDone = resolve })
+      let consumed = false
+      const proc: ShellProcess = {
+        status: 'killed',
+        exitCode: null,
+        signal: null,
+        execution,
+        done,
+        readOutput: (): ShellProcessRead => {
+          if (consumed) return { delta: '', lossy: false }
+          consumed = true
+          return { delta: `[stderr]\n${note}`, lossy: false }
+        },
+        kill: (): boolean => false,
+      }
+      queueMicrotask(() => {
+        try {
+          this.onProcessDone(proc, note, true, error)
+        } catch (hookError: unknown) {
+          this.ctx.logger.warn(`pwsh-local: spawn-failure settlement hook failed: ${hookError instanceof Error ? hookError.message : String(hookError)}`)
+        } finally {
+          resolveDone()
+        }
+      })
+      return proc
+    }
+    const cause = watchExecutionCause(running, d.signal, 'PWSH_TIMEOUT')
 
     // A spawn failure produces no process output, so the subprocess service has nothing
     // to buffer; the note is delivered exactly once through the read path.
@@ -297,23 +412,53 @@ export class PwshLocalExecutor extends ShellExecutor {
 
     let stdoutOffset = 0
     let stderrOffset = 0
+    let cancelRequested = false
     const proc: ShellProcess = {
       status: 'running',
       exitCode: null,
       signal: null,
       done: running.done.then((outcome) => {
-        // Any signal termination is killed, including a command signaling itself.
-        if (proc.status === 'running') {
-          proc.status = spec.signal?.aborted === true || outcome.signal !== null ? 'killed' : 'completed'
+        try {
+          const observed = cause.finish()
+          const timedOut = observed.timedOut
+          const cancelled = !timedOut && (observed.cancelled || cancelRequested || spec.signal?.aborted === true)
+          // Any signal termination is killed, including a command signaling itself.
+          if (proc.status === 'running') {
+            proc.status = timedOut || cancelled || outcome.signal !== null ? 'killed' : 'completed'
+          }
+          proc.exitCode = outcome.exitCode
+          proc.signal = outcome.signal
+          proc.execution = finishExecution(executionStart, {
+            exitCode: outcome.exitCode,
+            // A timeout owns the structured lifecycle cause; the raw
+            // termination signal remains available on the process handle.
+            signal: timedOut ? null : outcome.signal,
+            timedOut,
+            cancelled,
+            stdout: finalOutput(collected.stdout),
+            stderr: finalOutput(collected.stderr),
+          })
+          this.publishExecution(proc.execution)
+          this.onProcessDone(proc, collected.stderr.readFrom(0).text, false)
+        } finally {
+          d[Symbol.dispose]()
         }
-        proc.exitCode = outcome.exitCode
-        proc.signal = outcome.signal
-        this.onProcessDone(proc, collected.stderr.readFrom(0).text, false)
       }, (error: unknown) => {
-        // Background spawn failures settle as killed and surface through the read path.
-        proc.status = 'killed'
-        spawnFailureNote = `spawn failed: ${String(error)}`
-        this.onProcessDone(proc, spawnFailureNote, true, error)
+        try {
+          cause.finish()
+          // Background spawn failures settle as killed and surface through the read path.
+          proc.status = 'killed'
+          spawnFailureNote = `spawn failed: ${String(error)}`
+          proc.execution = finishExecution(executionStart, {
+            transportStatus: 'failed',
+            failureCategory: 'ENVIRONMENT_FAILURE',
+            stderr: spawnFailureNote,
+          })
+          this.publishExecution(proc.execution)
+          this.onProcessDone(proc, spawnFailureNote, true, error)
+        } finally {
+          d[Symbol.dispose]()
+        }
       }),
       readOutput: (): ShellProcessRead => {
         const out = collected.stdout.readFrom(stdoutOffset)
@@ -338,8 +483,13 @@ export class PwshLocalExecutor extends ShellExecutor {
       },
       kill: (): boolean => {
         if (proc.status !== 'running') return false
+        cancelRequested = true
         proc.status = 'killed'
-        running.terminate()
+        try {
+          running.terminate()
+        } finally {
+          d[Symbol.dispose]()
+        }
         return true
       },
     }

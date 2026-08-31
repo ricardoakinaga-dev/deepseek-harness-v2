@@ -54,7 +54,9 @@
                   name: DeepSeek
                   models:
                     - id: deepseek-v4-flash
+                      contextWindow: 1000000
                     - id: deepseek-v4-pro
+                      contextWindow: 1000000
           # Authored scenarios can fence a later parent action on the real
           # child settlement edge without exposing a test-only model tool.
           - id: subagent-settlement-marker

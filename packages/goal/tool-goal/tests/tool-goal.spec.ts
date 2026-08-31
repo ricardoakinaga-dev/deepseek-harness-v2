@@ -7,6 +7,8 @@ import GoalService, { GoalId } from '@deepseek-ai/dsh-goal'
 import type { GoalRef } from '@deepseek-ai/dsh-goal'
 import { createUserMessage, CallId } from '@deepseek-ai/dsh-llm'
 import type { MessageSource } from '@deepseek-ai/dsh-llm'
+import { CAPABILITY_NAMES, createCapabilitySnapshot } from '@deepseek-ai/dsh-quality'
+import LocalQualityRuntime from '@deepseek-ai/dsh-quality-local'
 import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -69,12 +71,13 @@ function closeTurn(stub: StubAgent, turn: number): void {
   stub.session.append('turn/end', { turn, reason: { kind: 'completed' } })
 }
 
-async function harness(config: toolGoal.Config = {}) {
+async function harness(config: toolGoal.Config = {}, withQuality = false) {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(GoalService)
+  if (withQuality) await ctx.plugin(LocalQualityRuntime)
   const fiber = await ctx.plugin(toolGoal, config)
   const root = stubAgent(`goal-tool-root-${Math.random()}`)
   ctx.agents.register(root.agent)
@@ -329,6 +332,44 @@ describe('goal tool execution authority', () => {
 })
 
 describe('goal tool state transitions', () => {
+  it('blocks completion for a goal with a linked quality run until it has an attestation', async () => {
+    const { ctx, root } = await harness({}, true)
+    openTurn(root, { kind: 'user' })
+    const created = ctx.goals.create(root.agent, { objective: 'quality-gated goal' })
+    ctx.quality.createRun(root.session, {
+      goal: created.objective,
+      goalId: created.id,
+      goalRevision: created.revision,
+      workspaceRevision: 'rev-1',
+      contract: {
+        profile: 'software_library',
+        criteria: [{
+          id: 'correctness',
+          category: 'functional',
+          description: 'The goal output is correct.',
+          required: true,
+          severity: 'critical',
+          verificationMethods: ['unit'],
+          requiredEvidence: ['unit'],
+          status: 'unverified',
+          confidence: 'high',
+        }],
+      },
+      capabilities: createCapabilitySnapshot('rev-1', Object.fromEntries(CAPABILITY_NAMES.map(name => [name, {
+        available: true,
+        reason: 'test capability',
+        verifiedAt: 1,
+      }])), 1, 'quality-gate-capabilities'),
+    })
+    const result = await execute(ctx, 'update_goal', {
+      goal_id: created.id,
+      revision: created.revision,
+      action: 'complete',
+    }, root.agent)
+    expect(result.error?.info?.code).toBe('GOAL_TOOL_QUALITY_BLOCKED')
+    expect(ctx.goals.get(root.agent)?.phase).toBe('active')
+  })
+
   it('reads null, then edits, pauses, and resumes by exact revision in one human turn', async () => {
     const { ctx, root } = await harness()
     openTurn(root, { kind: 'user' })

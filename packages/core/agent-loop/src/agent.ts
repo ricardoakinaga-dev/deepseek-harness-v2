@@ -66,6 +66,8 @@ export class ReactLoopAgent implements Agent {
   readonly inbox: Inbox
   private phase: Phase
   private activityDone: Promise<void> = Promise.resolve()
+  /** True only while the driver is awaiting the final durability barrier. */
+  private finalizing = false
 
   /** The agent-scoped registration boundary; the lifecycle owner unwinds it after the driver exits. */
   readonly scope: Scope
@@ -176,7 +178,7 @@ export class ReactLoopAgent implements Agent {
       // replay at convergence. Live drivers claim queued work themselves;
       // disposal never latches, so teardown waits on no model turn.
       const reason = this.phase.abort.signal.reason as AgentCancelCause | undefined
-      if (reason?.kind !== 'disposed' && (this.phase.kind === 'maintenance' || wakeAfterAbort)) {
+      if (reason?.kind !== 'disposed' && (this.phase.kind === 'maintenance' || wakeAfterAbort || this.finalizing)) {
         this.phase.wakeRequested = true
       }
       return
@@ -216,7 +218,19 @@ export class ReactLoopAgent implements Agent {
     } finally {
       /* v8 ignore next -- kick owns a running phase until this driver boundary */
       if (this.phase.kind === 'running') {
-        const { turn, wakeRequested } = this.phase
+        const { turn } = this.phase
+        this.finalizing = true
+        try {
+          // `turn/end` is the last model-visible event of this activity. Do not
+          // publish idle until persistence has observed that complete prefix.
+          await this.loopCtx.sessions.flush(this.session)
+        } catch (error: unknown) {
+          // The activity can still converge when storage reports a failure, but
+          // the failure remains visible through the agent error channel.
+          this.dispatch.emit('agent/error', { turn, step: this.phase.step, error })
+        }
+        this.finalizing = false
+        const { wakeRequested } = this.phase
         this.setPhase({ kind: 'idle', lastTurn: turn })
         if (wakeRequested && this.inbox.hasPending) this.wakeDriver()
       }

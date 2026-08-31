@@ -20,6 +20,7 @@ import {
   runSessionFork,
   runSessionInspect,
   runSessionList,
+  runSessionQuality,
   runSessionResume,
   runSessionTimeline,
   runSessionVerify,
@@ -317,6 +318,35 @@ describe('session operational commands', () => {
       error: { category: 'notFound', code: CLI_EXIT_CODES.notFound, message: 'profile "missing" does not exist; operational commands never initialize profiles' },
     })
     expect(errors).toEqual([])
+  })
+
+  it('reports not-run when a durable session has no quality run', async () => {
+    const homeDir = home()
+    const profileDir = profile(homeDir, 'storage', JSON.stringify({
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
+    }))
+    writeFileSync(join(profileDir, 'cordis.patch.yml'), [
+      '- id: session-persistence-jsonl',
+      '  config:',
+      "    root: !!js dshHomePath('sessions')",
+      '    compression: none',
+      '',
+    ].join('\n'))
+    seedSession(homeDir, 'session-quality-empty')
+    const output: string[] = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      output.push(String(chunk))
+      return true
+    })
+
+    expect(await runSessionQuality({
+      mode: 'session-quality', profile: 'storage', session: 'session-quality-empty', json: true,
+    })).toBe(CLI_EXIT_CODES.success)
+    expect(JSON.parse(output.join(''))).toMatchObject({
+      operation: 'quality',
+      status: 'not-run',
+      runs: [],
+    })
   })
 
   it('uses the existing agent-preset registry for discovery without mounting preset rows', async () => {

@@ -70,6 +70,19 @@ describe('normalizeStdout', () => {
     })
   })
 
+  it('scrubs generated workspace basenames in relative instruction scopes', () => {
+    const raw = JSON.stringify({
+      type: 'user/message',
+      data: {
+        text: 'Instructions from: acp-snap-cwd-run123/nested/AGENTS.md',
+        scope: 'acp-snap-cwd-run123\u0000AGENTS.md',
+      },
+    })
+    const normalized = normalizeSessionLog(`${raw}\n`, { sessionIds: [], cwd: '/tmp/other-cwd' })
+    expect(normalized).toContain('Instructions from: {{cwd}}/nested/AGENTS.md')
+    expect(normalized).toContain('{{cwd}}\\u0000AGENTS.md')
+  })
+
   it('scrubs every filesystem spelling of the cwd longest-first', () => {
     const longCwd = String.raw`C:\Users\runneradmin\AppData\Local\Temp\acp-snapshot`
     const aliasedCtx: NormalizeContext = {
@@ -417,6 +430,88 @@ describe('normalizeSessionLog', () => {
     const ev = JSON.stringify({ type: 'tool/result', seq: 2, time: 5, data: { durationMs: 88 } })
     const out = normalizeSessionLog(`${header({})}\n${ev}\n`, ctx)
     expect(out).toContain('"durationMs":88')
+  })
+
+  it('zeroes structured execution timing while preserving terminal facts', () => {
+    const ev = JSON.stringify({
+      type: 'tool/result', seq: 2, time: 5,
+      data: {
+        meta: {
+          execution: {
+            executionId: 'execution-1',
+            startedAt: 101,
+            finishedAt: 149,
+            durationMs: 48,
+            executionStatus: 'completed',
+            semanticStatus: 'success',
+          },
+        },
+      },
+    })
+    const out = normalizeSessionLog(`${header({})}\n${ev}\n`, ctx)
+    expect(out).toContain('"startedAt":0')
+    expect(out).toContain('"finishedAt":0')
+    expect(out).toContain('"durationMs":0')
+    expect(out).toContain('"executionStatus":"completed"')
+    expect(out).toContain('"semanticStatus":"success"')
+    expect(out).not.toContain('101')
+    expect(out).not.toContain('149')
+    expect(out).not.toContain('48')
+  })
+
+  it('zeroes structured timing in nested dispatch and quality evidence records', () => {
+    const raw = [
+      JSON.stringify({
+        type: 'tool/code-dispatch', seq: 2, time: 5,
+        data: { execution: { startedAt: 101, finishedAt: 149, durationMs: 48, semanticStatus: 'success' } },
+      }),
+      JSON.stringify({
+        type: 'quality/evidence', seq: 3, time: 6,
+        data: {
+          evidence: {
+            generatedAt: 31337,
+            execution: { startedAt: 201, finishedAt: 249, durationMs: 48, semanticStatus: 'success' },
+          },
+        },
+      }),
+    ].join('\n')
+    const out = normalizeSessionLog(`${header({})}\n${raw}\n`, ctx)
+    expect(out).toContain('"startedAt":0')
+    expect(out).toContain('"finishedAt":0')
+    expect(out).toContain('"durationMs":0')
+    expect(out).not.toContain('31337')
+    expect(out).not.toContain('201')
+    expect(out).not.toContain('249')
+  })
+
+  it('zeroes quality operational timestamps while preserving operational facts', () => {
+    const ev = JSON.stringify({
+      type: 'quality/operational', seq: 2, time: 5,
+      data: {
+        runId: 'quality-run-1',
+        event: { id: 'operation-1', type: 'TEST', at: 31337, revision: 'rev-1', message: 'probe' },
+      },
+    })
+    const out = normalizeSessionLog(`${header({})}\n${ev}\n`, ctx)
+    expect(out).toContain('"at":0')
+    expect(out).toContain('"message":"probe"')
+    expect(out).not.toContain('31337')
+  })
+
+  it('does not scrub timestamp-looking fields inside opaque quality facts', () => {
+    const ev = JSON.stringify({
+      type: 'quality/observation', seq: 2, time: 5,
+      data: {
+        observation: {
+          id: 'observation-1', observedAt: 31337,
+          facts: { createdAt: 77, at: 88, note: 'retain these facts' },
+        },
+      },
+    })
+    const out = normalizeSessionLog(`${header({})}\n${ev}\n`, ctx)
+    expect(out).toContain('"observedAt":0')
+    expect(out).toContain('"createdAt":77')
+    expect(out).toContain('"at":88')
   })
 
   it('handles complete envelopes when optional normalized fields are absent', () => {

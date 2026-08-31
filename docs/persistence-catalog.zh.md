@@ -569,6 +569,162 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 来源：[`packages/plan/plan-mode/src/index.ts:53`](../packages/plan/plan-mode/src/index.ts)
 
+### `quality/*`
+
+<a id="qualityarbitration--log-only"></a>
+
+#### `quality/arbitration` — log-only
+
+```ts persistence-catalog
+/** Records the derived verdict before any completion attestation. */
+'quality/arbitration': QualityArbitrationEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:695`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityartifact-review--log-only"></a>
+
+#### `quality/artifact-review` — log-only
+
+```ts persistence-catalog
+/** Records holistic review of the final artifact. */
+'quality/artifact-review': QualityArtifactReviewEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:693`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityattestation--log-only"></a>
+
+#### `quality/attestation` — log-only
+
+```ts persistence-catalog
+/** Records the append-only final arbiter attestation. */
+'quality/attestation': QualityAttestationEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:699`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityclaim--log-only"></a>
+
+#### `quality/claim` — log-only
+
+```ts persistence-catalog
+/** Records an assertion that still requires verification. */
+'quality/claim': QualityClaimEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:679`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityconflict--log-only"></a>
+
+#### `quality/conflict` — log-only
+
+```ts persistence-catalog
+/** Records an explicit evidence conflict. */
+'quality/conflict': QualityConflictEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:687`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualitycriterion--log-only"></a>
+
+#### `quality/criterion` — log-only
+
+```ts persistence-catalog
+/** Declares or updates a quality criterion. */
+'quality/criterion': QualityCriterionEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:683`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualitycritic--log-only"></a>
+
+#### `quality/critic` — log-only
+
+```ts persistence-catalog
+/** Records an independent or separated critic review. */
+'quality/critic': QualityCriticEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:689`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityevidence--log-only"></a>
+
+#### `quality/evidence` — log-only
+
+```ts persistence-catalog
+/** Records structured, revision-bound evidence. */
+'quality/evidence': QualityEvidenceEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:685`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityobservation--log-only"></a>
+
+#### `quality/observation` — log-only
+
+```ts persistence-catalog
+/** Records structured facts observed before evidence or verdict derivation. */
+'quality/observation': QualityObservationEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:681`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityoperational--log-only"></a>
+
+#### `quality/operational` — log-only
+
+```ts persistence-catalog
+/** Records operational events used by recovery and audit projections. */
+'quality/operational': QualityOperationalEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:701`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityrevision--log-only"></a>
+
+#### `quality/revision` — log-only
+
+```ts persistence-catalog
+/** Changes the current workspace revision and invalidates older evidence. */
+'quality/revision': QualityRevisionEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:697`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityround--log-only"></a>
+
+#### `quality/round` — log-only
+
+```ts persistence-catalog
+/** Records metrics for one improvement round. */
+'quality/round': QualityRoundEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:691`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualityrun-start--log-only"></a>
+
+#### `quality/run-start` — log-only
+
+```ts persistence-catalog
+/** Opens a session-scoped quality run. */
+'quality/run-start': QualityRunStartEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:677`](../packages/runtime-diagnostics/quality/src/types.ts)
+
+<a id="qualitystop--log-only"></a>
+
+#### `quality/stop` — log-only
+
+```ts persistence-catalog
+/** Records why a quality loop stopped. */
+'quality/stop': QualityStopEventData
+```
+
+来源：[`packages/runtime-diagnostics/quality/src/types.ts:703`](../packages/runtime-diagnostics/quality/src/types.ts)
+
 ### `request/*`
 
 <a id="requestcontext--log-only"></a>
@@ -908,6 +1064,8 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
   step: number
   message: ToolResultMessage
   error?: { name: string; code: string }
+  /** Structured lifecycle and semantic facts for the complete tool invocation. */
+  execution?: ExecutionResult
   meta?: JsonValue
 }
 ```

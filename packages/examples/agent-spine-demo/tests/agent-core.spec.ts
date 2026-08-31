@@ -160,6 +160,7 @@ describe('dsh-agent-spine-demo bundle', () => {
     expect(ctx.get('invariants')).toBeDefined()
     expect(ctx.get('agentLoop')).toBeDefined()
     expect(ctx.get('goals')).toBeUndefined()
+    expect(ctx.get('quality')).toBeUndefined()
     await ctx.fiber.dispose()
   })
 
@@ -194,12 +195,14 @@ describe('dsh-agent-spine-demo bundle', () => {
         domain: { defaultMaxGoalRounds: 17 },
         tool: { blockedAfterConsecutiveRounds: 5 },
       },
+      quality: true,
     })
     const agent = ctx.agents.list()[0]
     if (agent === undefined) throw new Error('configured goal test has no live agent')
     expect(ctx.goals.create(agent, { objective: 'configured' })).toMatchObject({
       objective: 'configured', maxGoalRounds: 17,
     })
+    expect(ctx.get('quality')).toBeDefined()
     expect(['create_goal', 'get_goal', 'update_goal'].map(name => ctx.tools.get(name)?.name))
       .toEqual(['create_goal', 'get_goal', 'update_goal'])
     expect((await ctx.systemPrompt.assemble()).sections.find(section => section.name === 'tool:goal')?.text)

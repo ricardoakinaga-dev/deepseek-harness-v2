@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { CallId } from '@deepseek-ai/dsh-llm'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 import { ShellExecutor } from '@deepseek-ai/dsh-shell'
 import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellProcessRead, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -237,6 +238,14 @@ describe('bash tool', () => {
       stderr: { text: '', truncated: false },
     })
     expect(text(result)).toBe('hello\n')
+    expect(result.meta).toMatchObject({
+      execution: {
+        tool: 'bash',
+        executionStatus: 'completed',
+        semanticStatus: 'success',
+        failureCategory: null,
+      },
+    })
   })
 
   it('reports (no output) for silent commands', async () => {
@@ -264,6 +273,9 @@ describe('bash tool', () => {
     const result = await call(ctx, 'bash', { command: 'sleep 60', description: 'test command', timeoutMs: 100 })
     expect(result.isError).toBe(false)
     expect(text(result)).toBe('(no output)\n[timed out after 100ms]\n[killed by signal: SIGTERM]')
+    expect(result.meta).toMatchObject({
+      execution: { executionStatus: 'timed-out', semanticStatus: 'failure', failureCategory: 'TIMEOUT' },
+    })
   })
 
   it('reports a timeout even when the command traps the signal and exits 0', async () => {
@@ -303,6 +315,35 @@ describe('bash tool', () => {
     const result = await call(ctx, 'bash', { command: 'true', description: 'test command', workdir: '/nonexistent-dsh' })
     expect(result.isError).toBe(true)
     expect(text(result)).toMatch(/ENOENT/)
+    expect(result.meta).toMatchObject({
+      execution: { executionStatus: 'transport-failed', semanticStatus: 'failure', failureCategory: 'ENVIRONMENT_FAILURE' },
+    })
+  })
+
+  it('carries structured execution facts when cancellation is converted to a tool error', async () => {
+    const ctx = await setup()
+    const started = startExecution('bash', 100, ExecutionId('tool-abort-execution'))
+    const execution = finishExecution(started, {
+      finishedAt: 110,
+      cancelled: true,
+      signal: 'SIGTERM',
+    })
+    const bash = ctx.shell as LocalBashExecutor
+    vi.spyOn(bash, 'run').mockResolvedValue({
+      exitCode: null,
+      signal: 'SIGTERM',
+      timedOut: false,
+      aborted: true,
+      timeoutMs: 1000,
+      stdout: { text: '', truncated: false },
+      stderr: { text: '', truncated: false },
+      execution,
+    })
+    const result = await call(ctx, 'bash', { command: 'sleep 60', description: 'test command' })
+    expect(result.isError).toBe(true)
+    expect(result.meta).toMatchObject({
+      execution: { executionStatus: 'cancelled', semanticStatus: 'failure', failureCategory: 'CANCELLED' },
+    })
   })
 
   it('surfaces foreground aborts as the structured TOOL_ABORTED error', async () => {
@@ -785,6 +826,17 @@ describe('processOutcome', () => {
   it('maps a killed process without a recorded signal (kill raced exit / spawn failure)', () => {
     expect(processOutcome(settled({ status: 'killed', exitCode: null })))
       .toEqual({ status: 'killed', detail: 'killed before exit' })
+  })
+
+  it('maps a transport-failed process to a failed job without changing command exits', () => {
+    const execution = finishExecution(startExecution('bash', 10, ExecutionId('spawn-failure')), {
+      finishedAt: 11,
+      transportStatus: 'failed',
+      failureCategory: 'ENVIRONMENT_FAILURE',
+    })
+    expect(processOutcome(settled({ status: 'killed', execution }))).toEqual({
+      status: 'failed', detail: 'execution: ENVIRONMENT_FAILURE', execution,
+    })
   })
 
   it('maps a completed process to its exit code', () => {

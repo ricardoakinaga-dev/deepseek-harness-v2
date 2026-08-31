@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
+
+const TOOL_EXECUTION = finishExecution(startExecution('tool:fixture', 100, ExecutionId('subagent-tool')), { finishedAt: 101, exitCode: 0 })
 import { AssistantOutputFold, finalAssistantOutput } from '../src/assistant-output.ts'
 
 function message(content: ContentBlock[]): SessionEvent {
@@ -27,6 +30,7 @@ function toolResult(text: string): SessionEvent {
           isError: false,
         }],
       },
+      execution: TOOL_EXECUTION,
     },
   } as SessionEvent
 }

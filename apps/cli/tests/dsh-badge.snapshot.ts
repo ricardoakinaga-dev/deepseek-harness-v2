@@ -7,6 +7,26 @@ const defaultConfigPath = fileURLToPath(new URL('./fixtures/dsh-badge/default.co
 const tsconfigPath = fileURLToPath(new URL('../../../tsconfig.json', import.meta.url))
 const badgeAssetsPath = fileURLToPath(new URL('../../../packages/skill/skill-badge/assets/', import.meta.url))
 
+/** Keep the badge snapshot focused on execution facts rather than wall-clock volatility. */
+function normalizeExecutionSnapshot(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeExecutionSnapshot)
+  if (value === null || typeof value !== 'object') return value
+  const normalized = Object.fromEntries(
+    Object.entries(value).map(([key, child]) => [key, normalizeExecutionSnapshot(child)]),
+  ) as Record<string, unknown>
+  const execution = normalized.execution
+  if (execution !== null && typeof execution === 'object' && !Array.isArray(execution)) {
+    normalized.execution = {
+      ...(execution as Record<string, unknown>),
+      executionId: '{{executionId}}',
+      startedAt: 0,
+      finishedAt: 0,
+      durationMs: 0,
+    }
+  }
+  return normalized
+}
+
 describe('dsh badge assembled snapshot', () => {
   it('advertises and loads the opt-in bundled skill through the shipped app', async () => {
     const disabled = await runLoaderSmoke({
@@ -25,10 +45,10 @@ describe('dsh badge assembled snapshot', () => {
       configPath,
       tsconfigPath,
     })
-    const disabledSnapshot = JSON.parse(disabled.stdout) as unknown
-    const enabledSnapshot = JSON.parse(
+    const disabledSnapshot = normalizeExecutionSnapshot(JSON.parse(disabled.stdout) as unknown)
+    const enabledSnapshot = normalizeExecutionSnapshot(JSON.parse(
       enabled.stdout.replaceAll(badgeAssetsPath, '{{badgeAssetsPath}}'),
-    ) as unknown
+    ) as unknown)
 
     expect(disabled.stderr).toBe('')
     expect(enabled.stderr).toBe('')
@@ -44,6 +64,30 @@ describe('dsh badge assembled snapshot', () => {
           ],
           "error": {
             "message": "skill "dsh-badge" is unknown or no longer available",
+          },
+          "execution": {
+            "cancelled": false,
+            "durationMs": 0,
+            "executionId": "{{executionId}}",
+            "executionStatus": "completed",
+            "exitCode": null,
+            "failureCategory": "TOOL_EXECUTION_ERROR",
+            "finishedAt": 0,
+            "retryable": false,
+            "semanticStatus": "failure",
+            "signal": null,
+            "startedAt": 0,
+            "stderr": {
+              "text": "",
+              "truncated": false,
+            },
+            "stdout": {
+              "text": "",
+              "truncated": false,
+            },
+            "timedOut": false,
+            "tool": "tool:skill",
+            "transportStatus": "ok",
           },
           "isError": true,
         },
@@ -114,6 +158,30 @@ describe('dsh badge assembled snapshot', () => {
               "type": "text",
             },
           ],
+          "execution": {
+            "cancelled": false,
+            "durationMs": 0,
+            "executionId": "{{executionId}}",
+            "executionStatus": "completed",
+            "exitCode": 0,
+            "failureCategory": null,
+            "finishedAt": 0,
+            "retryable": false,
+            "semanticStatus": "success",
+            "signal": null,
+            "startedAt": 0,
+            "stderr": {
+              "text": "",
+              "truncated": false,
+            },
+            "stdout": {
+              "text": "",
+              "truncated": false,
+            },
+            "timedOut": false,
+            "tool": "tool:skill",
+            "transportStatus": "ok",
+          },
           "isError": false,
           "value": {
             "content": "# dsh Badge

@@ -1,0 +1,7 @@
+interface:
+  display_name: "Engineering Framework"
+  short_description: "Engineering OS for verifiable agentic software"
+  brand_color: "#2563EB"
+  default_prompt: "Use $engineering-framework to structure and execute this software change with proportional process and evidence."
+policy:
+  allow_implicit_invocation: true

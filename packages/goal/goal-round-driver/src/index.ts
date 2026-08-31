@@ -11,6 +11,7 @@ import type { GoalMessageSource, GoalRef, GoalView } from '@deepseek-ai/dsh-goal
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-quality'
 import { renderGoalRoundPrompt } from './prompt.ts'
 
 export { renderGoalRoundPrompt } from './prompt.ts'
@@ -84,7 +85,7 @@ export function apply(ctx: Context): void {
       agent,
       attempt: undefined,
       competingQueued: false,
-      needsCheckpoint: false,
+      needsCheckpoint: true,
       requested: false,
       run: undefined,
       stopping: false,
@@ -111,6 +112,20 @@ export function apply(ctx: Context): void {
   /** Recheck every condition that an awaited checkpoint may have changed. */
   function readyAfterCheckpoint(state: DriverState): boolean {
     return readyToDrive(state) && !state.needsCheckpoint
+  }
+
+  /** Return one current quality-run action for the exact goal revision, when linked. */
+  function qualityAction(state: DriverState, goal: GoalView): string | undefined {
+    const quality = ctx.get('quality')
+    if (quality === undefined) return undefined
+    const runs = quality.list(state.agent.session).filter(run =>
+      run.goalId === goal.id && run.goalRevision === goal.revision,
+    )
+    if (runs.length === 0) return undefined
+    if (runs.length !== 1) return 'resolve multiple quality runs linked to this goal revision'
+    const [run] = runs
+    if (run === undefined) return undefined
+    return quality.nextAction(state.agent.session, run.runId)
   }
 
   /** Remove automatic authority while preserving the durable phase. */
@@ -172,7 +187,7 @@ export function apply(ctx: Context): void {
     }
 
     const round = goal.roundsStarted + 1
-    const content = renderGoalRoundPrompt(goal, round)
+    const content = renderGoalRoundPrompt(goal, round, qualityAction(state, goal))
     const message = createUserMessage({
       content,
       source: { kind: 'goal', goalId: goal.id, revision: goal.revision, round },
@@ -254,7 +269,7 @@ export function apply(ctx: Context): void {
       const state = stateFor(agent)
       state.attempt = undefined
       state.competingQueued = false
-      state.needsCheckpoint = false
+      state.needsCheckpoint = true
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)

@@ -36,6 +36,8 @@ Any row it prints can be replaced by a patch of your own.
 
 Composition mechanics are in [app-boot](../packages/boot/app-boot/README.md#profiles); config fields are in the generated [config catalog](config-catalog.md).
 
+Runtime diagnostics are separate from the loop spine. `dsh-execution-result` records transport, lifecycle, semantic, retry, output, and failure facts; `dsh-quality` and `dsh-quality-local` record revision-bound evidence, artifact scores, convergence, arbitration, recovery state, and completion attestations through `ctx.quality` and `quality/*` session events. Consumers attach these facts to the tool or job projection that owns them, so a command's semantic failure cannot be mistaken for a dispatch failure.
+
 ## Core packages
 
 Here are some core packages that contribute to the Cordis tree.

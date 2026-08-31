@@ -12,6 +12,7 @@ import fc from 'fast-check'
 import { createUserMessage, CallId , createMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEventMap, SessionEventType, SurfaceIntent } from '@deepseek-ai/dsh-session'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 
 // Each arbitrary supplies its own surface intent; `build` must not synthesize
 // one or the property would fail to exercise malformed fixture choices.
@@ -23,6 +24,14 @@ const textContentArb = fc.array(
   fc.record({ type: fc.constant<'text'>('text'), text: fc.string() }),
   { maxLength: 3 },
 )
+
+function resultExecution(id: string, isError: boolean) {
+  return finishExecution(startExecution('tool:generated', 0, ExecutionId(`property-${id}`)), {
+    finishedAt: 0,
+    exitCode: isError ? 1 : 0,
+    ...(isError ? { failureCategory: 'COMMAND_FAILURE' as const } : {}),
+  })
+}
 
 // A message-producing event (these DO affect derived history). Each carries an
 // explicit `surfaceOp: 'append'` intent — the marker the real loop passes.
@@ -65,6 +74,7 @@ const messageEventArb: fc.Arbitrary<Appendable> = fc.oneof(
         content: r.content,
         isError: r.isError,
       }),
+      execution: resultExecution(r.id, r.isError),
     }, intent: { surfaceOp: 'append' } })),
 )
 

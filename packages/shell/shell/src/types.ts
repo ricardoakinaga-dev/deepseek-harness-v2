@@ -9,6 +9,7 @@
 
 import type { SandboxEnforcement, SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { CollectedOutput, DshEnvironment } from '@deepseek-ai/dsh-subprocess'
+import type { ExecutionResult } from '@deepseek-ai/dsh-execution-result'
 
 export { DSH_ENV_PREFIX } from '@deepseek-ai/dsh-subprocess'
 export type { CollectedOutput, DshEnvironment, DshEnvironmentKey } from '@deepseek-ai/dsh-subprocess'
@@ -80,8 +81,9 @@ export interface ShellExecRequest {
 
 /**
  * A resolved execution spec. {@link ShellExecutor.resolve} fills and caps the
- * required fields; {@link ShellExecutor.start} ignores `timeoutMs` because
- * background processes have no executor timeout.
+ * required fields; both {@link ShellExecutor.run} and {@link ShellExecutor.start}
+ * apply the resolved timeout, with background settlement recording a timeout
+ * in {@link ShellProcess.execution}.
  */
 export interface ShellExecSpec {
   command: string
@@ -135,6 +137,8 @@ export interface ShellRunResult {
   stderr: CollectedOutput
   /** Sandbox execution facts, absent for an unsandboxed executor. */
   sandbox?: ShellSandboxInfo
+  /** Structured lifecycle and semantic facts for this foreground execution. */
+  execution?: ExecutionResult
 }
 
 /** Lifecycle of a background process. */
@@ -169,6 +173,8 @@ export interface ShellProcess {
   readonly done: Promise<void>
   /** Sandbox facts, stamped once a confined process settles. */
   sandbox?: ShellSandboxInfo
+  /** Structured lifecycle and semantic facts, available after {@link done} settles. */
+  execution?: ExecutionResult
   /**
    * Read output produced since the previous read (consuming — consecutive
    * reads never re-deliver). Reads that lost data flag `lossy` and point at

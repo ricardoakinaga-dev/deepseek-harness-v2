@@ -15,6 +15,7 @@ dsh profile validate web --json
 dsh status --profile web --json
 dsh session list --profile web
 dsh session inspect <session-id> --profile web --json
+dsh session quality <session-id> --profile web --json
 dsh plugin list --profile web --json
 dsh plugin validate --profile web --json
 dsh skill list --json
@@ -31,6 +32,8 @@ dsh workflow list --profile web --json
 只读报告和可拒绝的操作接受 `--json`。其 JSON stdout 只有一个带版本的报告，不包含人类说明；失败和其他诊断信息写入 stderr。支持的 `agent run` 会把输出直接交给所选驱动。报告只包含元数据：profile 列表不会计算 `!!js`，profile 检查不会启动插件代码。
 
 `dsh session list --profile <name>` 和 `dsh session inspect <id> --profile <name>` 使用已有的 `ctx.sessionPersistence` 服务，而不是另建文件扫描器。由于持久化服务由 profile 组合选择，profile 必须已经存在，命令也必须明确指定其所有者。CLI 会创建一个临时根，并且只启动组合出的 Typert 注册表、SessionStore 和受支持的 JSONL 持久化提供方；agent、LLM、Web 服务器和其他 profile 行都不会启动，因此不需要 API key，也不会发起模型请求。命令结束后会删除临时根。
+
+`dsh session quality <id> --profile <name> [--json]` 使用相同的确定性本地 provider 规则 fold 检查到的质量事件，并根据 session 记录的 cwd 验证严格 artifact 字节。它为每个质量运行返回一个紧凑投影：没有运行时为 `not-run`，没有有效终止 attestation 时为 `incomplete`，无法认证的已停止或被篡改运行时为 `inconclusive`，只有有效 attestation 和可完成 stop 时为 `complete`。artifact 改变、arbitration 过期或 attestation 无效会产生错误或非完成状态，绝不会被规范化为绿色结果。
 
 其余 session 操作也使用同一服务：`session delete <id> --profile <name> --dry-run` 只检查存在性而不改变存储；实际 JSONL 删除会被拒绝，因为隔离的 CLI 上下文无法阻止另一个进程继续写入。`session verify` 和 `session timeline` 调用非修改 `inspect()`，不提交恢复。`session export <id> --profile <name>` 默认是安全模式，只报告元数据、事件计数并省略 payload；`--format diagnostic` 增加序号、时间戳和事件类型，但仍不包含 payload；只有 `--format raw --ack-raw` 会读取完整 JSONL artifact，JSON 模式会标明已确认，终端 raw 模式会把 artifact 写入 stdout 并在 stderr 警告。`session fork` 和 `session resume` 返回带版本的 `supported:false` 拒绝，因为 CLI 没有通用 parent-agent 驱动，也不会复制事件文件或启动不完整的 profile。
 

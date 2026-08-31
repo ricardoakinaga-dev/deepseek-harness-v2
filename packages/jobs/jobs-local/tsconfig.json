@@ -27,6 +27,9 @@
       "path": "../../util/timeout"
     },
     {
+      "path": "../../util/execution-result"
+    },
+    {
       "path": "../jobs"
     },
     {

@@ -144,6 +144,14 @@ describe('bash tool through the agent loop', () => {
     const toolResult = findEvent(log, 'tool/result')
     expect(toolResult.data.message.content[0].isError).toBe(false)
     expect(resultText(toolResult)).toBe('integration-ok\n')
+    expect(toolResult.data.meta).toMatchObject({
+      execution: {
+        tool: 'bash',
+        executionStatus: 'completed',
+        semanticStatus: 'success',
+        failureCategory: null,
+      },
+    })
 
     // The second model call saw the tool result in its derived history.
     const lastRequest = adapter.requests.at(-1)

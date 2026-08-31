@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from deepseek_harness import DeepSeekHarness, HarnessClient, HarnessConfig, Notification, SdkProtocolError
+from deepseek_harness import DeepSeekHarness, HarnessClient, HarnessConfig, Notification, SdkProtocolError, project_quality
 
 
 def test_high_level_sdk_runs_turn_and_collects_final_response(tmp_path: Path) -> None:
@@ -42,6 +42,26 @@ for line in sys.stdin:
         print(json.dumps({"jsonrpc": "2.0", "method": "session.event", "params": {"sessionId": params["sessionId"], "event": {"type": "agent/inbox/spliced", "data": {"target": "next-turn", "start": 0, "inserted": [{"id": "message-1"}]}}}}), flush=True)
         print(json.dumps({"jsonrpc": "2.0", "method": "session.status", "params": {"sessionId": params["sessionId"], "status": "running"}}), flush=True)
         print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"messageId": "message-1"}}), flush=True)
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session.event",
+            "params": {
+                "sessionId": params["sessionId"],
+                "event": {
+                    "type": "quality/operational",
+                    "data": {
+                        "runId": "quality-run-1",
+                        "event": {
+                            "id": "quality-op-1",
+                            "type": "TEST",
+                            "at": 0,
+                            "revision": "rev-1",
+                            "message": "quality event survives SDK projection",
+                        },
+                    },
+                },
+            },
+        }), flush=True)
         print(json.dumps({
             "jsonrpc": "2.0",
             "method": "session.event",
@@ -109,7 +129,14 @@ for line in sys.stdin:
 
     assert result.final_response == "hello from runtime"
     assert result.finish_reason == "max-tokens"
+    assert result.quality.status == "not-run"
+    assert result.quality.runs == []
     assert result.events[-1]["type"] == "turn/end"
+    assert any(
+        event.get("type") == "quality/operational"
+        and event.get("data", {}).get("runId") == "quality-run-1"
+        for event in result.events
+    )
     dumped_env = json.loads(env_dump.read_text())
     assert dumped_env["DEEPSEEK_API_KEY"] == "env-key"
     assert dumped_env["DEEPSEEK_BASE_URL"] == "http://127.0.0.1:4321"
@@ -122,6 +149,28 @@ for line in sys.stdin:
         "model": "deepseek-v4-flash",
         "maxTokens": 4096,
     }
+
+
+def test_quality_projection_requires_a_verifiable_completion_attestation() -> None:
+    def event(event_type: str, data: dict[str, object]) -> dict[str, object]:
+        return {"type": event_type, "data": data}
+
+    summary = project_quality([
+        event("quality/run-start", {"runId": "complete-run"}),
+        event("quality/arbitration", {
+            "runId": "complete-run",
+            "result": {"verdict": "PASS", "qualityScore": 100, "evidenceCoverage": 1, "blockers": []},
+        }),
+        event("quality/attestation", {"runId": "complete-run", "attestation": {"attestationId": "a-1"}}),
+        event("quality/stop", {"runId": "complete-run", "reason": "COMPLETED"}),
+        event("quality/run-start", {"runId": "open-run"}),
+    ])
+
+    assert summary.status == "inconclusive"
+    assert [(run.run_id, run.status, run.verdict) for run in summary.runs] == [
+        ("complete-run", "inconclusive", "PASS"),
+        ("open-run", "incomplete", None),
+    ]
 
 
 def test_session_run_invokes_notification_callback_before_returning(tmp_path: Path) -> None:

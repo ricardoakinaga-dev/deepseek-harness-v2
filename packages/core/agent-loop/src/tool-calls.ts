@@ -13,6 +13,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 import { assertNever, createToolResultMessage, type ToolCallBlock } from '@deepseek-ai/dsh-llm'
 import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
 import { TOOL_ABORTED_BEFORE_DISPATCH, TOOL_RUNTIME_SCHEDULER, type ToolExecutionInput, type ToolExecutionMode, type ToolExecutionResult, type ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -264,6 +265,10 @@ function appendSkippedToolCall(
       message: 'tool call aborted before dispatch',
       info: { name: 'AbortError', code: TOOL_ABORTED_BEFORE_DISPATCH },
     },
+    execution: finishExecution(startExecution(`tool:${block.name}`), {
+      cancelled: true,
+      failureCategory: 'CANCELLED',
+    }),
   }, callSeq)
 }
 
@@ -295,6 +300,9 @@ function appendToolResult(
   result: ToolExecutionResult,
   callSeq: number,
 ): void {
+  if (result.execution === undefined) {
+    throw new Error(`tool result for ${String(block.id)} has no complete execution facts`)
+  }
   const message = createToolResultMessage({
     callId: block.id,
     content: result.content,
@@ -304,6 +312,10 @@ function appendToolResult(
     turn, step,
     message,
     ...result.error?.info ? { error: result.error.info } : {},
+    // Every registry outcome carries structured invocation facts. Keep them
+    // beside the model-facing message so replay and evidence consumers share
+    // one durable execution record without interpreting rendered text.
+    execution: result.execution,
     // The tool's private presentation payload (e.g. a result-time diff),
     // persisted so a UI bridge reproduces the card on replay.
     ...result.meta !== undefined ? { meta: result.meta } : {},

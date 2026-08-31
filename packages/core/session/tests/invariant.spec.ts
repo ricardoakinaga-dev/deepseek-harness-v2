@@ -5,6 +5,15 @@ import { createUserMessage, CallId, createMessage, createToolResultMessage, free
 import SessionStore, { SessionId, TOOL_NOT_STARTED } from '@deepseek-ai/dsh-session'
 import * as SessionInvariant from '@deepseek-ai/dsh-session/invariant'
 import InvariantRegistry, { InvariantError } from '@deepseek-ai/dsh-invariants'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
+
+function resultExecution(id: string, tool = 'tool:echo', exitCode: number | null = 0) {
+  return finishExecution(startExecution(tool, 100, ExecutionId(`session-${id}`)), {
+    finishedAt: 101,
+    exitCode,
+    ...(exitCode === 0 ? {} : { failureCategory: 'COMMAND_FAILURE' as const }),
+  })
+}
 
 async function setup(): Promise<{ ctx: Context; fiber: Awaited<ReturnType<Context['plugin']>> }> {
   const ctx = new Context()
@@ -61,10 +70,51 @@ describe('session-log invariants', () => {
           content: [],
           isError: false,
         }),
+        execution: resultExecution('well-formed'),
       }, { surfaceOp: 'append' })
       session.append('step/end', { turn: 1, step: 1 })
       session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     }).not.toThrow()
+  })
+
+  it('rejects a model-visible tool result without complete execution facts', async () => {
+    const session = (await setup()).ctx.sessions.create()
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    session.append('tool/call', { turn: 1, step: 1, callId: CallId('missing-execution'), name: 'echo', arguments: '{}' })
+    expect(() => session.append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({
+        callId: CallId('missing-execution'),
+        content: [],
+        isError: false,
+      }),
+    } as never, { surfaceOp: 'append' })).toThrow('must include complete execution facts')
+    expect(session.events).toHaveLength(3)
+  })
+
+  it('rejects contradictory structured execution facts at the durable tool-result boundary', async () => {
+    const session = (await setup()).ctx.sessions.create()
+    const valid = finishExecution(startExecution('tool:echo', 100, ExecutionId('tool-result-execution')), {
+      finishedAt: 101,
+      exitCode: 0,
+    })
+    const invalid = { ...valid, exitCode: 1, semanticStatus: 'success' as const }
+    session.append('turn/start', { turn: 1 })
+    session.append('step/start', { turn: 1, step: 1 })
+    session.append('tool/call', { turn: 1, step: 1, callId: CallId('execution-call'), name: 'echo', arguments: '{}' })
+    expect(() => session.append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({
+        callId: CallId('execution-call'),
+        content: [],
+        isError: false,
+      }),
+      execution: invalid,
+    }, { surfaceOp: 'append' })).toThrow('invalid execution facts')
+    expect(session.events.map(event => event.type)).toEqual(['turn/start', 'step/start', 'tool/call'])
   })
 
   it('does not advance committed trace state when a later dispatch listener vetoes', async () => {
@@ -227,6 +277,7 @@ describe('session-log invariants', () => {
         content: [],
         isError: false,
       }),
+      execution: resultExecution('ghost'),
     }, { surfaceOp: 'append' })).toThrow(/no prior tool\/call/)
   })
 
@@ -242,6 +293,7 @@ describe('session-log invariants', () => {
         content: [],
         isError: false,
       }),
+      execution: resultExecution('closed'),
     }, { surfaceOp: 'append' })).toThrow(/open is turn 1\/step null/)
   })
 
@@ -265,6 +317,7 @@ describe('session-log invariants', () => {
         content: [{ type: 'text', text: 'original' }],
         isError: false,
       }),
+      execution: resultExecution('rewrite'),
     }, { surfaceOp: 'append' })
     session.append('step/end', { turn: 1, step: 1 })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
@@ -305,6 +358,7 @@ describe('session-log invariants', () => {
         content: [{ type: 'text', text: 'original' }],
         isError: false,
       }),
+      execution: resultExecution('rewrite-outside'),
     }, { surfaceOp: 'append' })
     session.append('step/end', { turn: 1, step: 1 })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
@@ -338,6 +392,7 @@ describe('session-log invariants', () => {
           isError: true,
         }),
         error: { name: 'ToolNotStartedError', code: TOOL_NOT_STARTED },
+        execution: resultExecution('crashed', 'tool:crashed', 1),
       }, { surfaceOp: 'append' })
       repaired.append('step/end', { turn: 1, step: 1 })
       repaired.append('turn/end', { turn: 1, reason: { kind: 'interrupted' } })
@@ -369,6 +424,7 @@ describe('session-log invariants', () => {
         content: [],
         isError: false,
       }),
+      execution: resultExecution('later-step'),
     }, { surfaceOp: 'append' })).toThrow(/no prior tool\/call in this step/)
   })
 

@@ -8,6 +8,7 @@ import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest'
 import { CallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-title'
 import {
@@ -19,6 +20,13 @@ const MODE = webSnapshotMode()
 const OVERLAY = fileURLToPath(new URL('./produced-files.overlay.yml', import.meta.url))
 const SEED_ID = 'produced-files-web-e2e'
 const DONE = 'PRODUCED_FILES_DONE'
+
+function fixtureExecution(id: string) {
+  return finishExecution(startExecution('web:produced-files', 1, ExecutionId(`produced-files-${id}`)), {
+    finishedAt: 2,
+    exitCode: 0,
+  })
+}
 
 /** Short leading names plus a long third name make the narrow lane deterministically show two. */
 const PRODUCED = [
@@ -77,6 +85,7 @@ function producedFixture(): string {
         content: [{ type: 'text', text: `Created ${call.path}` }],
         isError: false,
       }),
+      execution: fixtureExecution(call.path),
     }, { surfaceOp: 'append', sourceEventSeqs: [source.seq] })
   }
   session.append('step/start', { turn: 1, step: 2 })

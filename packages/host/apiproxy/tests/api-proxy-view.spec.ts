@@ -22,8 +22,13 @@ import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import type { MuxFrame, RpcRequest } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { RpcId } from '@deepseek-ai/dsh-host-apiproxy/api/rpc'
 import { createApiProxy } from '@deepseek-ai/dsh-host-apiproxy'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 
 const reply = (text: string): Promise<ContentBlock[]> => Promise.resolve([{ type: 'text', text }])
+
+function resultExecution(id: string) {
+  return finishExecution(startExecution('tool:test', 100, ExecutionId(`api-view-${id}`)), { finishedAt: 101, exitCode: 0 })
+}
 
 function tool(name: string, presenters: Pick<ToolDefinition, 'presentCall' | 'presentResult'>): ToolDefinition {
   return defineContentToolFixture({
@@ -77,7 +82,10 @@ async function harness(): Promise<{ ctx: Context }> {
   }))
   ctx.tools.register(tool('term', {
     presentCall: args => ({ card: 'terminal', title: (args as { cmd?: string }).cmd ?? '' }),
-    presentResult: () => ({ card: 'terminal', output: 'done' }),
+    presentResult: (_args, result) => ({
+      card: 'terminal',
+      output: result.execution === undefined ? 'done' : `done:${result.execution.executionId}`,
+    }),
   }))
   ctx.tools.register(tool('diffy', {
     presentCall: () => ({ card: 'diff', title: 'Write f.txt', diffs: [{ path: 'f.txt', oldText: null, newText: 'x' }] }),
@@ -108,7 +116,7 @@ describe('mux live view computation', () => {
     const api = createApiProxy(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
     const abort = new AbortController()
     const stream = api.events.mux({ rpcId: RpcId('t-mux'), payload: {} }, abort.signal)
-    const collected = collect(stream, 9, abort)
+    const collected = collect(stream, 10, abort)
     const rawResult = `RAW_RESULT:${'x'.repeat(64 * 1024)}`
 
     const session = ctx.sessions.create()
@@ -117,6 +125,22 @@ describe('mux live view computation', () => {
     session.append('tool/call', { turn: 1, step: 1, callId: CallId('c-term'), name: 'term', arguments: '{"cmd":"echo hi"}' })
     session.append('tool/call', { turn: 1, step: 1, callId: CallId('c-diff'), name: 'diffy', arguments: '{}' })
     session.append('tool/call', { turn: 1, step: 1, callId: CallId('c-call-only'), name: 'call-only', arguments: '{}' })
+    const termResult = await ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: CallId('projection-term'),
+      name: 'term',
+      arguments: { cmd: 'echo hi' },
+    })
+    if (termResult.execution === undefined) throw new Error('tool registry did not attach execution facts')
+    session.append('tool/result', {
+      turn: 1, step: 1,
+      message: createToolResultMessage({
+        callId: CallId('c-term'),
+        content: termResult.content,
+        isError: termResult.isError,
+      }),
+      execution: termResult.execution,
+    }, { surfaceOp: 'append' })
     session.append('tool/result', {
       turn: 1, step: 1,
       message: createToolResultMessage({
@@ -124,6 +148,7 @@ describe('mux live view computation', () => {
         content: [{ type: 'text', text: rawResult }],
         isError: false,
       }),
+      execution: resultExecution('call-only'),
     }, { surfaceOp: 'append' })
     session.append('tool/call', { turn: 1, step: 1, callId: CallId('c-plain'), name: 'plain', arguments: '{}' })
     session.append('tool/call', { turn: 1, step: 1, callId: CallId('c-boom'), name: 'boom', arguments: '{}' })
@@ -134,6 +159,7 @@ describe('mux live view computation', () => {
         content: [{ type: 'text', text: 'ok' }],
         isError: false,
       }),
+      execution: resultExecution('gen'),
     }, { surfaceOp: 'append' })
 
     const frames = await collected
@@ -166,6 +192,10 @@ describe('mux live view computation', () => {
     expect('view' in (byCall.get('tool/call:c-boom') ?? {})).toBe(false)
     // Result pairing through the live table: presentResult saw the call's args.
     expect(byCall.get('tool/result:c-gen')?.view).toEqual({ for: 'result', view: { card: 'generic', title: 'gen done' } })
+    expect(byCall.get('tool/result:c-term')?.view).toEqual({
+      for: 'result',
+      view: { card: 'terminal', output: `done:${termResult.execution.executionId}` },
+    })
   })
 
   it('serves history entries with call/result views, backscan pairing, and soft-falls', async () => {
@@ -185,6 +215,7 @@ describe('mux live view computation', () => {
         content: [{ type: 'text', text: 'ok' }],
         isError: false,
       }),
+      execution: resultExecution('h-term'),
       meta: { n: 1 },
     }, { surfaceOp: 'append' })
     // Unpaired result: no tool/call with this id anywhere in the page.
@@ -195,6 +226,7 @@ describe('mux live view computation', () => {
         content: [{ type: 'text', text: 'x' }],
         isError: false,
       }),
+      execution: resultExecution('h-orphan'),
     }, { surfaceOp: 'append' })
     // Paired, but the call's stored arguments do not parse: backscan soft-falls.
     session.append('tool/call', { turn: 1, step: 1, callId: CallId('h-bad'), name: 'term', arguments: '{broken' })
@@ -205,6 +237,7 @@ describe('mux live view computation', () => {
         content: [{ type: 'text', text: 'y' }],
         isError: false,
       }),
+      execution: resultExecution('h-bad'),
     }, { surfaceOp: 'append' })
     // Presenterless tool: pairing succeeds but presentResult is absent.
     session.append('tool/call', { turn: 1, step: 1, callId: CallId('h-plain'), name: 'plain', arguments: '{}' })
@@ -215,6 +248,7 @@ describe('mux live view computation', () => {
         content: [{ type: 'text', text: 'z' }],
         isError: false,
       }),
+      execution: resultExecution('h-plain'),
     }, { surfaceOp: 'append' })
 
     const response = await api.sessions.history({ rpcId: RpcId('t-hist'), payload: { sessionId: session.id } })
@@ -230,7 +264,7 @@ describe('mux live view computation', () => {
         entry,
       ]))
     expect(byKey.get('tool/call:h-term')?.view).toEqual({ for: 'call', view: { card: 'terminal', title: 'ls' } })
-    expect(byKey.get('tool/result:h-term')?.view).toEqual({ for: 'result', view: { card: 'terminal', output: 'done' } })
+    expect(byKey.get('tool/result:h-term')?.view).toEqual({ for: 'result', view: { card: 'terminal', output: 'done:api-view-h-term' } })
     expect('view' in (byKey.get('tool/result:h-orphan') ?? {})).toBe(false)
     expect('view' in (byKey.get('tool/result:h-bad') ?? {})).toBe(false)
     expect('view' in (byKey.get('tool/result:h-plain') ?? {})).toBe(false)
@@ -365,10 +399,11 @@ describe('mux live view computation', () => {
         content: [{ type: 'text', text: 'ok' }],
         isError: false,
       }),
+      execution: resultExecution('late'),
     }, { surfaceOp: 'append' })
 
     const frames = await collected
     const result = frames.find(f => f.type === 'session/event' && f.event.type === 'tool/result')
-    expect(result?.type === 'session/event' && result.view).toEqual({ for: 'result', view: { card: 'terminal', output: 'done' } })
+    expect(result?.type === 'session/event' && result.view).toEqual({ for: 'result', view: { card: 'terminal', output: 'done:api-view-late' } })
   })
 })

@@ -97,6 +97,11 @@ switch (invocation.mode) {
     process.exitCode = runReadiness(invocation)
     break
   }
+  case 'update-v2': {
+    const { runUpdateV2Command } = await import('./update-v2.ts')
+    process.exitCode = await runUpdateV2Command(invocation)
+    break
+  }
   case 'skill-list': {
     const { runSkillList } = await import('./skill-operations.ts')
     process.exitCode = await runSkillList(invocation)
@@ -140,6 +145,11 @@ switch (invocation.mode) {
   case 'session-inspect': {
     const { runSessionInspect } = await import('./operational.ts')
     process.exitCode = await runSessionInspect(invocation)
+    break
+  }
+  case 'session-quality': {
+    const { runSessionQuality } = await import('./operational.ts')
+    process.exitCode = await runSessionQuality(invocation)
     break
   }
   case 'session-delete': {

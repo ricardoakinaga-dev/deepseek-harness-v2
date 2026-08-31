@@ -2,6 +2,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { assertExecutionResult } from '@deepseek-ai/dsh-execution-result'
 import type { InvariantFailure, InvariantInstaller } from '@deepseek-ai/dsh-invariants'
 import type { JobSnapshot } from './types.ts'
 
@@ -34,6 +35,18 @@ function validateSnapshot(snapshot: JobSnapshot, owner: Agent | undefined, fail:
   if (snapshot.finishedAt !== undefined
     && (!Number.isSafeInteger(snapshot.finishedAt) || snapshot.finishedAt < snapshot.startedAt)) {
     fail(`job ${JSON.stringify(id)} finishedAt must be an epoch integer no earlier than startedAt`)
+  }
+
+  if (terminal) {
+    if (snapshot.execution === undefined) {
+      fail(`job ${JSON.stringify(id)} terminal snapshot must include execution facts`)
+    } else {
+      try {
+        assertExecutionResult(snapshot.execution)
+      } catch (error: unknown) {
+        fail(`job ${JSON.stringify(id)} execution facts are invalid: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
   }
 
   const expectedOwner = owner?.id

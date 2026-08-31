@@ -1,5 +1,7 @@
 /** Stable exit codes for the operational dsh command family. */
 
+import type { UpdateV2ErrorCode } from '@deepseek-ai/dsh-upstream-reconciliation'
+
 /**
  * Exit-code categories emitted by the CLI-owned command surfaces.
  *
@@ -30,6 +32,24 @@ export const CLI_EXIT_CODES = {
 
 /** A CLI exit-code category. */
 export type CliExitCategory = keyof typeof CLI_EXIT_CODES
+
+/** CLI-owned exit-code mapping for typed upstream reconciliation failures. */
+export const UPDATE_V2_EXIT_CODES: Readonly<Record<UpdateV2ErrorCode, number>> = {
+  UPSTREAM_CONFIG_INVALID: CLI_EXIT_CODES.configuration,
+  UPSTREAM_BASE_REQUIRED: CLI_EXIT_CODES.validation,
+  UPSTREAM_DIRTY_WORKTREE: CLI_EXIT_CODES.validation,
+  UPSTREAM_LOCK_HELD: CLI_EXIT_CODES.validation,
+  UPSTREAM_INVALID_INPUT: CLI_EXIT_CODES.validation,
+  UPSTREAM_GIT_FAILURE: CLI_EXIT_CODES.provider,
+  UPSTREAM_CRITICAL_FINDING: CLI_EXIT_CODES.security,
+  UPSTREAM_CONFLICT: CLI_EXIT_CODES.validation,
+  UPSTREAM_STALE: CLI_EXIT_CODES.validation,
+  UPSTREAM_NOT_VERIFIED: CLI_EXIT_CODES.validation,
+  UPSTREAM_NOT_FOUND: CLI_EXIT_CODES.notFound,
+  UPSTREAM_GATE_FAILED: CLI_EXIT_CODES.validation,
+  UPSTREAM_ROLLBACK_CONFLICT: CLI_EXIT_CODES.validation,
+  UPSTREAM_HISTORY_DIVERGED: CLI_EXIT_CODES.validation,
+}
 
 interface ErrorLike {
   code?: unknown

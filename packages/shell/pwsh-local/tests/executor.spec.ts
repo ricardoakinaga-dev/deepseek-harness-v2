@@ -331,6 +331,21 @@ describe.skipIf(!hasPwsh)('PwshLocalExecutor.start (background process handles)'
     expect(proc.exitCode).toBe(0)
   })
 
+  it('enforces the requested timeout on a background process', async () => {
+    const { bash } = await setup({ timeoutMs: 60_000 })
+    const proc = bash.start(bash.resolve({ command: 'Start-Sleep -Seconds 60', timeoutMs: 100 }))
+    await proc.done
+    expect(proc.status).toBe('killed')
+    expect(proc.execution).toMatchObject({
+      timedOut: true,
+      cancelled: false,
+      executionStatus: 'timed-out',
+      semanticStatus: 'failure',
+      failureCategory: 'TIMEOUT',
+    })
+    expect(proc.kill()).toBe(false)
+  })
+
   it('threads stdin and extra env into a background process', async () => {
     const { bash } = await setup()
     const proc = bash.start(bash.resolve({
@@ -406,6 +421,12 @@ describe.skipIf(!hasPwsh)('PwshLocalExecutor.start (background process handles)'
     expect(proc.kill()).toBe(true)
     await proc.done
     expect(proc.status).toBe('killed')
+    expect(proc.execution).toMatchObject({
+      timedOut: false,
+      cancelled: true,
+      executionStatus: 'cancelled',
+      failureCategory: 'CANCELLED',
+    })
     expect(proc.kill()).toBe(false)
   })
 
@@ -424,6 +445,12 @@ describe.skipIf(!hasPwsh)('PwshLocalExecutor.start (background process handles)'
     controller.abort()
     await proc.done
     expect(proc.status).toBe('killed')
+    expect(proc.execution).toMatchObject({
+      timedOut: false,
+      cancelled: true,
+      executionStatus: 'cancelled',
+      failureCategory: 'CANCELLED',
+    })
   })
 
   it.skipIf(process.platform === 'win32')('a self-signal exit settles the handle as killed, not completed (POSIX)', async () => {

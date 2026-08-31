@@ -20,6 +20,15 @@ class RetrySnapshotAdapter extends LlmAdapter {
     return this.policy
   }
 
+  resolveModel(provider, model) {
+    return Promise.resolve({
+      provider,
+      id: model,
+      name: model,
+      context: { contextWindow: 128000 },
+    })
+  }
+
   async * stream(options) {
     const messages = JSON.stringify(options.messages)
     this.requests++

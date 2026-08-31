@@ -3,6 +3,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { InvariantFailure, InvariantInstaller } from '@deepseek-ai/dsh-invariants'
+import { assertExecutionResult } from '@deepseek-ai/dsh-execution-result'
 import type { ToolExecution, ToolExecutionResult } from './index.ts'
 
 const PACKAGE_NAME = '@deepseek-ai/dsh-tools'
@@ -36,6 +37,13 @@ const install: InvariantInstaller = Object.assign((ctx: Context, fail: Invariant
   const dispatchRoots = new WeakMap<Session, Map<string, string>>()
   const validateDispatch = (session: Session, event: SessionEvent): void => {
     if (event.type !== 'tool/code-dispatch-start' && event.type !== 'tool/code-dispatch') return
+    if (event.type === 'tool/code-dispatch') {
+      try {
+        assertExecutionResult(event.data.execution)
+      } catch (error: unknown) {
+        fail(`tool/code-dispatch has invalid execution facts: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
     const root = String(event.data.rootCallId)
     const parent = String(event.data.parentCallId)
     const child = String(event.data.subCallId)

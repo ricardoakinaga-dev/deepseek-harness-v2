@@ -124,6 +124,34 @@ describe('Agent', () => {
     expect(statuses).toEqual(['running', 'idle'])
   })
 
+  it('publishes idle only after the final session flush settles', async () => {
+    const ctx = await harness(new MockAdapter([textResponse('ok')]))
+    const agent = ctx.agentLoop.create(SessionId('flush-before-idle'), { provider: 'mock', model: 'mock' })
+    const statuses: string[] = []
+    const flushStarted = Promise.withResolvers<undefined>()
+    const releaseFlush = Promise.withResolvers<undefined>()
+    let finalFlush = false
+    ctx.on('session/event', (session, event) => {
+      if (session === agent.session && event.type === 'turn/end') finalFlush = true
+    })
+    ctx.on('session/flush', async (session) => {
+      if (session !== agent.session || !finalFlush) return
+      flushStarted.resolve(undefined)
+      await releaseFlush.promise
+    })
+    ctx.on('agent/status', ({ agent: subject, status }) => {
+      if (subject === agent) statuses.push(status)
+    })
+
+    send(agent, 'flush ordering')
+    await flushStarted.promise
+    expect(statuses).toEqual(['running'])
+
+    releaseFlush.resolve(undefined)
+    await agent.whenIdle()
+    expect(statuses).toEqual(['running', 'idle'])
+  })
+
   it('whenIdle() resolves immediately without active work', async () => {
     const ctx = await harness(new MockAdapter([textResponse('ok')]))
     const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })

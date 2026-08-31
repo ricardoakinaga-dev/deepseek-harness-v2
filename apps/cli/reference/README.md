@@ -15,6 +15,7 @@ dsh profile validate web --json
 dsh status --profile web --json
 dsh session list --profile web
 dsh session inspect <session-id> --profile web --json
+dsh session quality <session-id> --profile web --json
 dsh plugin list --profile web --json
 dsh plugin validate --profile web --json
 dsh skill list --json
@@ -31,6 +32,8 @@ dsh workflow list --profile web --json
 Read-only reports and refusal-capable operations accept `--json`. Their JSON stdout is one versioned report with no human prose; failures and other diagnostics go to stderr. A supported `agent run` passes output through to its selected driver. Reports are metadata-only: profile listing does not evaluate `!!js`, and profile inspection does not boot plugin code.
 
 `dsh session list --profile <name>` and `dsh session inspect <id> --profile <name>` use the existing `ctx.sessionPersistence` service rather than a second filesystem reader. Because persistence is selected by the profile composition, the profile must already exist and the command must be told which profile owns it. The CLI builds a temporary root and boots only the composed Typert registry, SessionStore, and supported JSONL persistence provider. It excludes the agent, LLM, Web server, and all other profile rows, so it does not require an API key or issue a model request. The temporary root is removed after the command.
+
+`dsh session quality <id> --profile <name> [--json]` folds the inspected quality events with the same deterministic local provider rules and verifies strict artifact bytes relative to the session's recorded cwd. It returns one compact projection per quality run: `not-run` when no run exists, `incomplete` while the run has no valid terminal attestation, `inconclusive` for a stopped or tampered run that cannot be certified, and `complete` only for a valid attestation and completable stop. A changed artifact, stale arbitration, or invalid attestation is an error or non-complete status; it is never normalized into a green result.
 
 The remaining session operations use the same service: `session delete <id> --profile <name> --dry-run` checks existence without changing storage; an actual JSONL delete is refused because this isolated CLI context cannot fence a live writer in another process. `session verify` and `session timeline` call non-mutating `inspect()` and never commit recovery. `session export <id> --profile <name>` is safe by default: it reports metadata, event counts, and no payloads. `--format diagnostic` adds sequence, timestamp, and event-type identity without payloads. `--format raw --ack-raw` is the only mode that reads the backend's complete JSONL artifact, and JSON mode marks the output as acknowledged; the terminal raw mode writes the artifact to stdout and warns on stderr. `session fork` and `session resume` return a versioned `supported:false` refusal because the CLI has no generic parent-agent driver and never copies event files or starts a partial profile.
 

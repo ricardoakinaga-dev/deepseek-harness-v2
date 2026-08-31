@@ -18,6 +18,9 @@
       "path": "../../subprocess/subprocess"
     },
     {
+      "path": "../../util/execution-result"
+    },
+    {
       "path": "../../sandbox/sandbox"
     },
     {

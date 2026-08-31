@@ -13,8 +13,10 @@ import { boundContextSummary, createUserMessage, type ContentBlock } from '@deep
 import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
+import { executionResultValueSchema } from '@deepseek-ai/dsh-execution-result'
 import { JobId } from '@deepseek-ai/dsh-jobs'
 import type { JobSnapshot } from '@deepseek-ai/dsh-jobs'
+import type { JsonValue } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 
@@ -61,6 +63,7 @@ export interface PublicJobSnapshot {
   detail?: string
   startedAt: number
   finishedAt?: number
+  execution?: NonNullable<JobSnapshot['execution']>
 }
 
 /** Shared schema for job-control outputs. */
@@ -79,6 +82,7 @@ const PUBLIC_TASK_SCHEMA = {
     detail: { type: 'string' },
     startedAt: { type: 'integer', required: true },
     finishedAt: { type: 'integer' },
+    execution: executionResultValueSchema,
   },
 } as const
 
@@ -92,6 +96,7 @@ function publicJob(snapshot: JobSnapshot): PublicJobSnapshot {
     ...snapshot.detail !== undefined ? { detail: snapshot.detail } : {},
     startedAt: snapshot.startedAt,
     ...snapshot.finishedAt !== undefined ? { finishedAt: snapshot.finishedAt } : {},
+    ...snapshot.execution === undefined ? {} : { execution: snapshot.execution },
   }
 }
 
@@ -326,6 +331,9 @@ export function apply(ctx: Context, config: Config): void {
         const separator = body.endsWith('\n') ? '' : '\n'
         return [{ type: 'text', text: `${body}${separator}${statusLine(value.job)}` }]
       },
+      presentationMeta: (_args, value) => value.job.execution === undefined
+        ? undefined
+        : { execution: value.job.execution as unknown as JsonValue },
     },
     async execute(args, exec) {
       const id = validateJobId(args.job_id)
@@ -386,6 +394,9 @@ export function apply(ctx: Context, config: Config): void {
           ? `job ${value.job.id} had already finished ${statusLine(value.job)}`
           : `requested cancellation of job ${value.job.id}`,
       }],
+      presentationMeta: (_args, value) => value.job.execution === undefined
+        ? undefined
+        : { execution: value.job.execution as unknown as JsonValue },
     },
     execute(args, exec) {
       const id = validateJobId(args.job_id)

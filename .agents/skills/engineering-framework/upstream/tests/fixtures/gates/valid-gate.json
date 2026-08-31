@@ -1,0 +1,55 @@
+{
+  "record_id": "GATE-001",
+  "timestamp": "2026-08-21T12:00:00+00:00",
+  "gate_id": "IMPLEMENTATION_READY",
+  "scope": "isolated fixture",
+  "scope_ref": "TASK-001",
+  "version": 1,
+  "criteria": [
+    {
+      "id": "IR-001",
+      "description": "Scope, authority, and dependencies are explicit.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["references/contracts.json"],
+      "confidence": "HIGH",
+      "limitations": "No limitations observed in the isolated contract fixture."
+    },
+    {
+      "id": "IR-002",
+      "description": "The implementation plan, tasks, and risks are executable.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["references/contracts.json"],
+      "confidence": "HIGH",
+      "limitations": "No limitations observed in the isolated contract fixture."
+    },
+    {
+      "id": "IR-003",
+      "description": "Acceptance and verification are defined before implementation.",
+      "required": true,
+      "status": "PASS",
+      "evidence_refs": ["references/contracts.json"],
+      "confidence": "HIGH",
+      "limitations": "No limitations observed in the isolated contract fixture."
+    }
+  ],
+  "evidence": ["references/contracts.json"],
+  "confidence": "HIGH",
+  "gaps": [],
+  "conditions": [],
+  "authority": {
+    "required": false,
+    "state": "NOT_REQUIRED",
+    "actor": "Framework policy",
+    "scope": "isolated fixture",
+    "decision": "No separate human authority is required for fixture validation.",
+    "evidence_ref": "references/contracts.json",
+    "expires_or_revalidates": "Revalidate when the canonical contract changes."
+  },
+  "residual_risk": "LOW",
+  "decision": "PASS",
+  "next_action": "Begin the isolated implementation fixture.",
+  "revalidation_triggers": ["Canonical contract changes"],
+  "supersedes": null
+}

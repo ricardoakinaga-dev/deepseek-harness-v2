@@ -38,6 +38,10 @@ import {
   resolveProfileDir,
 } from '@deepseek-ai/dsh-app-boot'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { FileArtifactVerifier, projectQualitySnapshot } from '@deepseek-ai/dsh-quality'
+import { projectQualityEvents } from '@deepseek-ai/dsh-quality-local'
+import type { QualityProjectionStatus, QualityRunProjection } from '@deepseek-ai/dsh-quality'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { DshInvocation } from './args.ts'
 import { classifyCliError, CLI_EXIT_CODES, type CliExitCategory } from './exit-codes.ts'
 import { homePatchPath, INSTALL_ANCHOR, runProfile, SHIPPED_PRESET_ROOT } from './profile-boot.ts'
@@ -128,6 +132,24 @@ interface SessionInspectReport {
   lastSeq: number | null
   /** Event counts in first-seen log order. */
   eventTypes: readonly { type: string; count: number }[]
+}
+
+/** Stable read-only quality projection for one durable session. */
+interface SessionQualityReport {
+  /** Report format version. */
+  schemaVersion: typeof REPORT_VERSION
+  /** Operation name for consumers that combine reports. */
+  operation: 'quality'
+  /** Profile whose persistence service was used. */
+  profile: string
+  /** Persistence provider used by the storage-only tree. */
+  backend: 'jsonl'
+  /** Session metadata read from the existing logical inspection. */
+  session: SessionSummary & { version: number }
+  /** Aggregate status across all quality runs in the session. */
+  status: QualityProjectionStatus
+  /** Compact quality projections in durable run order. */
+  runs: readonly QualityRunProjection[]
 }
 
 /** One agent preset projected for local CLI output. */
@@ -1185,6 +1207,54 @@ export async function runSessionInspect(invocation: Extract<DshInvocation, { mod
     return 0
   } catch (error) {
     return operationalFailure('session inspect', error, 'runtime', invocation.json)
+  }
+}
+
+/** Project durable quality runs without mutating, repairing, or resuming a session. */
+export async function runSessionQuality(invocation: Extract<DshInvocation, { mode: 'session-quality' }>): Promise<number> {
+  try {
+    const inspected = await withPersistence(invocation.profile, persistence => persistence.inspect(invocation.session))
+    const artifactRoot = inspected.meta.cwd ?? process.cwd()
+    const verifier = new FileArtifactVerifier(artifactRoot)
+    const snapshots = projectQualityEvents(
+      inspected.events as unknown as SessionEvent[],
+      { artifactRoot },
+    )
+    const runs = snapshots.map(snapshot => projectQualitySnapshot(snapshot, verifier))
+    const status: QualityProjectionStatus = runs.length === 0
+      ? 'not-run'
+      : runs.some(run => run.status === 'inconclusive')
+        ? 'inconclusive'
+        : runs.some(run => run.status === 'incomplete') ? 'incomplete' : 'complete'
+    const report: SessionQualityReport = {
+      schemaVersion: REPORT_VERSION,
+      operation: 'quality',
+      profile: invocation.profile,
+      backend: 'jsonl',
+      session: { ...sessionSummary(inspected.meta), version: inspected.meta.version },
+      status,
+      runs,
+    }
+    if (invocation.json) {
+      process.stdout.write(`${JSON.stringify(report)}\n`)
+    } else {
+      process.stdout.write(`dsh session quality ${JSON.stringify(invocation.session)} — profile ${invocation.profile}\n`)
+      process.stdout.write(`status: ${status}\n`)
+      if (runs.length === 0) {
+        process.stdout.write('no quality runs found\n')
+      } else {
+        for (const run of runs) {
+          const score = run.qualityScore === null ? 'n/a' : String(run.qualityScore)
+          process.stdout.write(`${String(run.runId)}  ${run.status}  ${run.verdict ?? 'no verdict'}  score=${score}\n`)
+          process.stdout.write(`evidence: ${run.evidenceCoverage === null ? 'n/a' : String(run.evidenceCoverage)}; stale=${run.staleEvidenceCount}; open-conflicts=${run.openConflictCount}; attestation=${run.attestation === null ? 'missing' : 'present'}\n`)
+          if (run.blockers.length > 0) process.stdout.write(`blockers: ${run.blockers.join('; ')}\n`)
+          process.stdout.write(`next: ${run.nextAction}\n`)
+        }
+      }
+    }
+    return CLI_EXIT_CODES.success
+  } catch (error) {
+    return operationalFailure('session quality', error, 'validation', invocation.json)
   }
 }
 

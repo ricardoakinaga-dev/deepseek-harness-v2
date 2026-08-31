@@ -3,8 +3,13 @@ import { createUserMessage, CallId , createMessage, createToolResultMessage } fr
 import { toolPairingBalancedAfter, toolPairingBalancedBefore } from '@deepseek-ai/dsh-compaction'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 
 const SURFACE = { surfaceOp: 'append' as const }
+
+function resultExecution(id: string) {
+  return finishExecution(startExecution('tool:test', 100, ExecutionId(`pairing-${id}`)), { finishedAt: 101, exitCode: 0 })
+}
 
 function seqOf(session: Session, type: SessionEvent['type'], nth = 0): number {
   return session.events.filter(event => event.type === type)[nth]!.seq
@@ -50,6 +55,7 @@ function closedToolStep(): Session {
       content: [{ type: 'text', text: 'done' }],
       isError: false,
     }),
+    execution: resultExecution('closed'),
   }, SURFACE)
   return session
 }
@@ -104,6 +110,7 @@ describe('tool-pairing boundaries', () => {
         content: [],
         isError: false,
       }),
+      execution: resultExecution('multiple-1'),
     }, SURFACE)
     session.append('tool/result', {
       turn: 1, step: 1,
@@ -112,6 +119,7 @@ describe('tool-pairing boundaries', () => {
         content: [],
         isError: false,
       }),
+      execution: resultExecution('multiple-2'),
     }, SURFACE)
 
     expect(after(session, 'tool/result', 0)).toBe(false)
@@ -138,6 +146,7 @@ describe('tool-pairing boundaries', () => {
         content: [],
         isError: false,
       }),
+      execution: resultExecution('different'),
     }, SURFACE)
 
     expect(() => toolPairingBalancedAfter(session, session.surface.nodes[0]!))
@@ -169,6 +178,7 @@ describe('tool-pairing boundaries', () => {
         content: [],
         isError: false,
       }),
+      execution: resultExecution('neutral'),
     }, SURFACE)
     expect(before(midStep, 'user/message')).toBe(false)
     expect(after(midStep, 'user/message')).toBe(false)
@@ -261,6 +271,7 @@ describe('tool-pairing cache refresh', () => {
             content: [],
             isError: false,
           }),
+          execution: resultExecution('cache-first'),
         },
         surfaceOp: 'append',
       },
@@ -341,6 +352,7 @@ describe('tool-pairing cache refresh', () => {
             content: [],
             isError: false,
           }),
+          execution: resultExecution('cache-second'),
         },
         surfaceOp: 'append',
       },
@@ -400,6 +412,7 @@ describe('tool-pairing corrupt surfaces', () => {
         content: [],
         isError: false,
       }),
+      execution: resultExecution('orphan-rebuild'),
     }, SURFACE)
     expect(() => toolPairingBalancedAfter(session, session.surface.nodes[0]!)).toThrow(/no matching tool-call/)
   })
@@ -417,6 +430,7 @@ describe('tool-pairing corrupt surfaces', () => {
         content: [],
         isError: false,
       }),
+      execution: resultExecution('orphan-tail'),
     }, SURFACE)
     expect(() => toolPairingBalancedAfter(session, session.surface.nodes[1]!)).toThrow(/no matching tool-call/)
     expect(() => toolPairingBalancedAfter(session, session.surface.nodes[1]!)).toThrow(/no matching tool-call/)

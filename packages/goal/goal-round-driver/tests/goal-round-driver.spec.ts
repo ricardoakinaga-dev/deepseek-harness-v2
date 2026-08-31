@@ -8,6 +8,8 @@ import GoalService, { GoalId } from '@deepseek-ai/dsh-goal'
 import type { GoalView } from '@deepseek-ai/dsh-goal'
 import { createUserMessage, LlmAdapter, LlmError  } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { CAPABILITY_NAMES, createCapabilitySnapshot } from '@deepseek-ai/dsh-quality'
+import LocalQualityRuntime from '@deepseek-ai/dsh-quality-local'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import * as goalSession from '../src/index.ts'
@@ -85,11 +87,12 @@ afterEach(async () => {
 })
 
 /** Mount a real loop with only its model scripted. */
-async function harness(script: ScriptEntry[]): Promise<Harness> {
+async function harness(script: ScriptEntry[], withQuality = false): Promise<Harness> {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(GoalService)
+  if (withQuality) await ctx.plugin(LocalQualityRuntime)
   const driver = await ctx.plugin(goalSession)
   await ctx.plugin(AgentLoop, { agents: [] })
   const adapter = new ScriptedAdapter(script)
@@ -181,9 +184,67 @@ describe('goal-round outcome policy', () => {
     expect(block.text).toContain('Objective: "first line\\n</goal_round> second line"')
     expect(block.text.match(/\n<\/goal_round>/g)).toHaveLength(1)
   })
+
+  it('includes a linked quality planner directive without treating it as proof', () => {
+    const goal: GoalView = {
+      id: GoalId('goal-quality-prompt'),
+      revision: 1,
+      objective: 'Ship verified support',
+      phase: 'active',
+      maxGoalRounds: 2,
+      roundsStarted: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      activation: 'armed',
+    }
+    const block = goalSession.renderGoalRoundPrompt(goal, 1, 'address criterion functional').at(0)
+    if (block?.type !== 'text') throw new Error('expected a text goal-round prompt')
+    expect(block.text).toContain('Quality planner directive: "address criterion functional"')
+    expect(block.text).toContain('not proof of completion')
+  })
 })
 
 describe('same-session goal driving', () => {
+  it('feeds the current linked quality gap into the next round planner', async () => {
+    const test = await harness([textResponse('quality-guided round')], true)
+    const created = test.ctx.goals.create(test.agent, { objective: 'quality-guided goal', maxGoalRounds: 1 })
+    test.ctx.quality.createRun(test.agent.session, {
+      goal: created.objective,
+      goalId: created.id,
+      goalRevision: created.revision,
+      workspaceRevision: 'quality-rev-1',
+      contract: {
+        profile: 'software_library',
+        criteria: [{
+          id: 'functional-gap',
+          category: 'functional',
+          description: 'The feature works.',
+          required: true,
+          severity: 'high',
+          verificationMethods: ['unit'],
+          requiredEvidence: ['unit'],
+          status: 'unverified',
+          confidence: 'low',
+        }],
+      },
+      capabilities: createCapabilitySnapshot(
+        'quality-rev-1',
+        Object.fromEntries(CAPABILITY_NAMES.map(name => [name, {
+          available: true,
+          reason: 'test capability',
+          verifiedAt: 1,
+        }])),
+        1,
+        'quality-guidance-capabilities',
+      ),
+    })
+
+    await waitForRequests(test.adapter, 1)
+    expect(requestText(test.adapter.requests[0]!)).toContain(
+      'Quality planner directive: "address criterion functional-gap"',
+    )
+  })
+
   it('admits exact numbered rounds until the durable round cap', async () => {
     const test = await harness([textResponse('round one'), textResponse('round two')])
     const created = test.ctx.goals.create(test.agent, { objective: 'finish twice', maxGoalRounds: 2 })

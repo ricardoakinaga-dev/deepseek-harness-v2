@@ -46,6 +46,16 @@ function tool(name: string, reply = `ran:${name}`): ToolDefinition {
   }
 }
 
+/** Match stable execution identity/status fields while ignoring wall-clock facts. */
+function executionExpectation(toolName: string): unknown {
+  return expect.objectContaining({
+    executionId: expect.any(String) as unknown,
+    tool: `tool:${toolName}`,
+    executionStatus: 'completed',
+    semanticStatus: 'success',
+  })
+}
+
 async function run(ctx: Context, name: string, agent?: Agent): Promise<string> {
   const result = await ctx.tools.execute({
     signal: testToolSignal,
@@ -669,6 +679,7 @@ describe('scoped execution dispatch', () => {
     expect(reads).toBe(1)
     expect(result).toEqual({
       content: [{ type: 'text', text: 'ran:t' }],
+      execution: executionExpectation('t'),
       isError: false,
       value: 'ran:t',
     })

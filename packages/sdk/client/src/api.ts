@@ -9,9 +9,20 @@
 
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
+import { FileArtifactVerifier, projectQualitySnapshot } from '@deepseek-ai/dsh-quality'
+import { projectQualityEvents } from '@deepseek-ai/dsh-quality-local'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { HarnessClient, isRecord, SdkProtocolError } from './client.ts'
-import type { ContentBlock, DeepSeekHarnessOptions, HarnessClientOptions, HarnessNotification, RunResult } from './types.ts'
+import type {
+  ContentBlock,
+  DeepSeekHarnessOptions,
+  HarnessClientOptions,
+  HarnessNotification,
+  RunQualityProjection,
+  RunQualityStatus,
+  RunQualitySummary,
+  RunResult,
+} from './types.ts'
 
 /**
  * Reusable SDK for running DeepSeek Harness agent turns in a runtime
@@ -50,6 +61,14 @@ export class DeepSeekHarness implements AsyncDisposable {
    */
   get client(): HarnessClient {
     return this.clientInstance
+  }
+
+  /**
+   * Absolute working directory sent to the runtime during initialization.
+   * @returns the workspace directory used for session quality artifacts.
+   */
+  get workingDirectory(): string {
+    return this.cwd
   }
 
   /**
@@ -190,6 +209,63 @@ export class HarnessSession {
       finalResponse: finalResponse(events),
       events,
       notifications,
+      quality: projectQuality(events, this.harness.workingDirectory),
+    }
+  }
+}
+
+/**
+ * Project quality lifecycle records without trusting rendered output.
+ * @param events - session events containing the quality lifecycle.
+ * @param artifactRoot - root used to resolve and verify referenced artifacts.
+ * @returns the canonical quality summary, or an inconclusive summary when the stream cannot be verified.
+ */
+export function projectQuality(events: SessionEvent[], artifactRoot = process.cwd()): RunQualitySummary {
+  try {
+    const verifier = new FileArtifactVerifier(artifactRoot)
+    const runs: RunQualityProjection[] = projectQualityEvents(events, { artifactRoot })
+      .map((snapshot) => {
+        const projection = projectQualitySnapshot(snapshot, verifier)
+        return {
+          status: projection.status === 'not-run' ? 'inconclusive' : projection.status,
+          runId: String(projection.runId),
+          verdict: projection.verdict,
+          qualityScore: projection.qualityScore,
+          evidenceCoverage: projection.evidenceCoverage,
+          blockers: [...projection.blockers],
+          staleEvidenceCount: projection.staleEvidenceCount,
+          openConflictCount: projection.openConflictCount,
+          stopReason: projection.stopReason,
+          attestationPresent: projection.attestation !== null,
+        }
+      })
+    const status: RunQualityStatus = runs.length === 0
+      ? 'not-run'
+      : runs.some(run => run.status === 'inconclusive')
+        ? 'inconclusive'
+        : runs.some(run => run.status === 'incomplete') ? 'incomplete' : 'complete'
+    return { status, runs }
+  } catch {
+    // A malformed or tampered quality stream is not a usable completion result.
+    const runIds = [...new Set(events.flatMap((event) => {
+      if (event.type !== 'quality/run-start' || !isRecord(event.data) || typeof event.data.runId !== 'string') return []
+      return [event.data.runId]
+    }))]
+    if (runIds.length === 0) return { status: 'not-run', runs: [] }
+    return {
+      status: 'inconclusive',
+      runs: runIds.map(runId => ({
+        status: 'inconclusive' as const,
+        runId,
+        verdict: null,
+        qualityScore: null,
+        evidenceCoverage: null,
+        blockers: ['quality event stream could not be verified'],
+        staleEvidenceCount: 0,
+        openConflictCount: 0,
+        stopReason: null,
+        attestationPresent: false,
+      })),
     }
   }
 }

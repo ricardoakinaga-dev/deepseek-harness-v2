@@ -9,7 +9,7 @@
  * @module @deepseek-ai/dsh-sdk-client
  */
 
-export { DeepSeekHarness, HarnessSession } from './api.ts'
+export { DeepSeekHarness, HarnessSession, projectQuality } from './api.ts'
 export type { RunOptions } from './api.ts'
 export {
   HarnessClient,
@@ -25,5 +25,8 @@ export type {
   HarnessClientOptions,
   HarnessNotification,
   NotificationFilter,
+  RunQualityProjection,
+  RunQualityStatus,
+  RunQualitySummary,
   RunResult,
 } from './types.ts'

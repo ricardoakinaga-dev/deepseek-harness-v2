@@ -18,6 +18,7 @@ class CliMockAdapter extends LlmAdapter {
       provider,
       id: model,
       name: model,
+      context: { contextWindow: 128_000 },
       reasoning: {
         efforts: [
           { id: OFF, name: 'Off' },

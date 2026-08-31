@@ -426,7 +426,7 @@ function subscribeSession(queue: FrameQueue<RpcRequest<MuxFrame>>, session: Sess
 }
 
 /**
- * Project registry snapshots onto the wire view, dropping the three internal
+ * Project registry snapshots onto the wire view, dropping the four registry
  * fields {@link JobView} documents as absent.
  */
 function jobViews(snapshots: readonly JobSnapshot[]): JobView[] {
@@ -703,7 +703,7 @@ function viewFor(
       return view === undefined ? undefined : { for: 'call', view }
     }
     if (event.type === 'tool/result') {
-      const { message, meta } = event.data
+      const { message, meta, execution } = event.data
       const [result] = message.content
       const callId = message.source.callId
       const call = argsFor(callId) as { name: string; args: unknown } | undefined
@@ -711,6 +711,7 @@ function viewFor(
       const view = ctx.tools.get(call.name, scope)?.presentResult?.(call.args, {
         content: result.content,
         isError: result.isError === true,
+        execution,
         ...meta === undefined ? {} : { meta },
       })
       return view === undefined ? undefined : { for: 'result', view }

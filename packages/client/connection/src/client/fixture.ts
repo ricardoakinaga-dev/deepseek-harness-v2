@@ -40,6 +40,7 @@ import type { RequestPayload, ResponseValue, RpcMethodMap } from '@deepseek-ai/d
 import { AbstractApiClient, RpcId, SESSION_SEARCH_RESULT_LIMIT } from './api.ts'
 import { randomUuid } from './random-uuid.ts'
 import type { ClientConnectionRpc } from '../rpc.ts'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 
 /** The fake carrier mints like a real one (business code never mints). */
 function rpcRequest<P>(payload: P): RpcRequest<P> {
@@ -353,14 +354,31 @@ function fixtureUsage(turn: number, step: number): TokenUsage {
   }
 }
 
+/** Attach deterministic complete facts to client-only durable tool fixtures. */
+function fixtureToolExecution(seq: number, eventTime: number, data: Record<string, unknown>) {
+  const message = typeof data['message'] === 'object' && data['message'] !== null
+    ? data['message'] as Record<string, unknown>
+    : undefined
+  const blocks = Array.isArray(message?.['content']) ? message['content'] : []
+  const block: unknown = blocks[0]
+  const isError = data['isError'] === true
+    || typeof block === 'object' && block !== null && (block as Record<string, unknown>)['isError'] === true
+  return finishExecution(startExecution('tool:fixture', eventTime, ExecutionId(`fixture-tool-${seq}`)), {
+    finishedAt: eventTime,
+    exitCode: isError ? 1 : 0,
+    ...(isError ? { failureCategory: 'TOOL_EXECUTION_ERROR' as const } : {}),
+  })
+}
+
 /** fx-alpha history script: 75 turns (~150+ messages -> 4 pages at PAGE_MESSAGES=50),
  *  mixing reasoning blocks / tool call+result / context. */
 function buildAlphaLog(): SessionEvent[] {
   const events: Record<string, unknown>[] = []
-  let time = Date.now() - 3_600_000
+  let time = Math.max(Date.now() - 3_600_000, 0)
   const push = (e: Record<string, unknown>): number => {
     const seq = events.length
     const data = e['data'] as Record<string, unknown> | undefined
+    const eventTime = time += 800
     const authored = e['type'] === 'assistant/message' && data !== undefined
       ? {
         ...e,
@@ -369,8 +387,17 @@ function buildAlphaLog(): SessionEvent[] {
           usage: fixtureUsage(data['turn'] as number, data['step'] as number),
         },
       }
-      : e
-    events.push({ seq, time: (time += 800), ...authored })
+      : (e['type'] === 'tool/result' || e['type'] === 'tool/code-dispatch')
+        && data !== undefined && data['execution'] === undefined
+        ? {
+          ...e,
+          data: {
+            ...data,
+            execution: fixtureToolExecution(seq, eventTime, data),
+          },
+        }
+        : e
+    events.push({ seq, time: eventTime, ...authored })
     return seq
   }
   // This resident history represents completed model requests, so retain the

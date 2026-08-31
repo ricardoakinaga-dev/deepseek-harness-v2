@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import {
   DeepSeekHarness,
   HarnessClient,
@@ -20,7 +21,7 @@ import {
   TransportClosedError,
   type HarnessNotification,
 } from '../src/index.ts'
-import { finalResponse, normalizeInput } from '../src/api.ts'
+import { finalResponse, normalizeInput, projectQuality } from '../src/api.ts'
 
 const fakeRuntime = fileURLToPath(new URL('./fake-runtime.ts', import.meta.url))
 
@@ -124,6 +125,58 @@ describe('DeepSeekHarness', () => {
     const second = await harness.run([{ type: 'text', text: 'again' }])
     expect(second.sessionId).not.toBe(first.sessionId)
     await harness.close()
+  })
+
+  it('projects merge-extensible quality events without dropping their envelope', async () => {
+    const harness = harnessWith({ FAKE_QUALITY_EVENT: '1' })
+    const result = await harness.run('record quality evidence')
+
+    const qualityEvent = result.events.find(event => event.type === 'quality/operational')
+    expect(qualityEvent).toBeDefined()
+    if (qualityEvent?.type === 'quality/operational') {
+      expect(qualityEvent.data.runId).toBe('quality-run-1')
+      expect(qualityEvent.data.event).toMatchObject({
+        id: 'quality-op-1',
+        type: 'TEST',
+        revision: 'rev-1',
+      })
+    }
+    const qualityNotification = result.notifications.find((notification) => {
+      if (notification.method !== 'session.event') return false
+      const event = notification.params.event
+      return typeof event === 'object' && event !== null
+        && 'type' in event && event.type === 'quality/operational'
+    })
+    expect(qualityNotification).toBeDefined()
+    expect(qualityNotification?.params.event).toMatchObject({ type: 'quality/operational' })
+    expect(result.quality).toEqual({ status: 'not-run', runs: [] })
+  })
+
+  it('rejects forged quality completion records instead of trusting attestation presence', () => {
+    const event = (type: string, data: Record<string, unknown>) => ({ type, data })
+    const complete = projectQuality([
+      event('quality/run-start', { runId: 'complete-run' }),
+      event('quality/evidence', { runId: 'complete-run', evidence: { id: 'evidence-1', freshness: 'fresh' } }),
+      event('quality/arbitration', {
+        runId: 'complete-run',
+        result: { verdict: 'PASS', qualityScore: 100, evidenceCoverage: 1, blockers: [] },
+      }),
+      event('quality/attestation', { runId: 'complete-run', attestation: { attestationId: 'attestation-1' } }),
+      event('quality/stop', { runId: 'complete-run', reason: 'COMPLETED' }),
+      event('quality/run-start', { runId: 'open-run' }),
+    ] as unknown as SessionEvent[])
+
+    expect(complete.status).toBe('inconclusive')
+    expect(complete.runs).toMatchObject([
+      {
+        runId: 'complete-run', status: 'inconclusive', verdict: null, qualityScore: null,
+        evidenceCoverage: null, attestationPresent: false,
+      },
+      {
+        runId: 'open-run', status: 'inconclusive', verdict: null, qualityScore: null,
+        evidenceCoverage: null, attestationPresent: false,
+      },
+    ])
   })
 
   it('keeps events root-scoped while streaming notifications for the session tree', async () => {

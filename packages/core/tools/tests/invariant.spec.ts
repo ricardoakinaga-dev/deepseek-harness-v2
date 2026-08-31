@@ -6,8 +6,13 @@ import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolExecution, ToolExecutionResult, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import * as ToolsInvariant from '@deepseek-ai/dsh-tools/invariant'
 import InvariantRegistry from '@deepseek-ai/dsh-invariants'
+import { ExecutionId, finishExecution, startExecution } from '@deepseek-ai/dsh-execution-result'
 
 const testToolSignal = new AbortController().signal
+
+function dispatchExecution(id: string) {
+  return finishExecution(startExecution('tool:echo', 100, ExecutionId(`dispatch-${id}`)), { finishedAt: 101, exitCode: 0 })
+}
 
 async function setup(): Promise<Context> {
   const ctx = new Context()
@@ -217,6 +222,7 @@ describe('tool-pipeline invariants', () => {
       arguments: {},
       isError: false,
       content: [{ type: 'text', text: 'ok' }],
+      execution: dispatchExecution('late-registration'),
     })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     await ctx.plugin(InvariantRegistry)
