@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 1,
+  "phase": "U2.1",
+  "verdict": "BASELINE_CLOSED_WITH_SCOPED_FINDINGS",
+  "generatedAt": "2026-08-31T11:09:17-03:00",
+  "source": {
+    "customBranch": "u2/foundation",
+    "customHead": "5aa0da8cceab0548f245408a9f31806a9bf40674",
+    "customTree": "60644938320f18438befeeea0ae17ed71fbdb9bc",
+    "originalBranch": "master",
+    "originalHead": "3a7f0ca778b606b484fe2961d2a6ff764d17d201",
+    "originalTree": "d9f68b27aa7d4c53aaf5167c5a74f0e29dfc1d70",
+    "originalStatusHash": "aa1ee9d525807e6f3da255429242e50508fa8280df5afd1fdf3f32ea181d42a2",
+    "cleanStatusHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "upstreamUrl": "https://github.com/ricardoakinaga-dev/deepseek-harness.git",
+    "upstreamRef": "refs/heads/master",
+    "upstreamTarget": "0a53fb55bea101816fa226bb964ae2bed71c343b",
+    "proposedBase": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "integratedBaseBeforeU2": null
+  },
+  "policyDigests": {
+    "config": "30ec562d3f0440c5bd155d0dffe39c0c0ec0159aaebc244d5896a886e140464c",
+    "patchLedger": "772de80c0177ff874f92ad02a32d05090718a8edd3a92d98f16d0b70a516255a",
+    "customInvariants": "c982dee15075ec83954e233c3a44970bbed5356ca31f9f9e704b858818fdad7f",
+    "migrations": "c128e4ddc90982afd69d3eb7d796a3711dd9a6ecee210b91bc7108ed1753becb",
+    "protectedPaths": "93d7d073f7ec9b7ceccba9c62cfb5a1eb2178b337f52138dde2d7f59f90c09d5"
+  },
+  "isolation": {
+    "originalCheckoutPreserved": true,
+    "originalDirtyPathCount": 236,
+    "originalTrackedDirtyPathCount": 216,
+    "originalUntrackedPathCount": 20,
+    "originalStagedPathCount": 0,
+    "originalClassification": {
+      "SAT003_SCOPED": 187,
+      "GENERATED": 49,
+      "PRE_EXISTING": 0,
+      "UPSTREAM_RECONCILIATION": 0,
+      "UNKNOWN": 0
+    },
+    "isolatedCheckout": "/tmp/dsh-u2-20260831-clean",
+    "isolatedBranch": "u2/foundation",
+    "isolationDecision": "The original master checkout remains untouched; U2 evidence is produced from the clean branch."
+  },
+  "issues": [
+    {
+      "id": "UPR-PATH-PORTABILITY",
+      "command": "pnpm exec vitest run packages/runtime-diagnostics/upstream-reconciliation/tests/upstream-reconciliation.spec.ts",
+      "result": "PASS",
+      "classification": "FIX_REQUIRED",
+      "owner": "UPSTREAM_RECONCILIATION",
+      "scope": "Stale absolute state paths from another checkout are rebased only when they retain the configured integration identity.",
+      "candidateImpact": "Resolved before base initialization; the focused suite passed 11 tests.",
+      "evidence": "5aa0da8cceab0548f245408a9f31806a9bf40674"
+    },
+    {
+      "id": "UPR-CUSTOM-INVARIANTS",
+      "command": "pnpm run custom-invariants:check",
+      "result": "PASS",
+      "classification": "NON_ACTIONABLE",
+      "owner": "UPSTREAM_RECONCILIATION",
+      "scope": "All 9 configured custom invariants pass on the clean U2 source.",
+      "candidateImpact": "Admissible as clean-source control-plane evidence; candidate gates remain independently required.",
+      "evidence": "COMP-001, SESSION-001, REPLAY-001, SANDBOX-001, WORKFLOW-001, SECURITY-001, READINESS-001, DATA-001, CLI-001"
+    },
+    {
+      "id": "UPR-READINESS-CLEAN",
+      "command": "pnpm exec vitest run scripts/engineering/phase5-readiness.spec.ts",
+      "result": "PASS",
+      "classification": "NON_ACTIONABLE",
+      "owner": "UPSTREAM_RECONCILIATION",
+      "scope": "The clean U2 source passes 5 of 5 readiness tests with the repository timeout unchanged.",
+      "candidateImpact": "Admissible as a clean-source control; it does not waive the dirty SAT-003 observation.",
+      "evidence": "clean-branch focused run"
+    },
+    {
+      "id": "SAT003-READINESS-TIMEOUT",
+      "command": "pnpm exec vitest run scripts/engineering/phase5-readiness.spec.ts (original master snapshot)",
+      "result": "FAIL",
+      "classification": "SAT003_SCOPED",
+      "owner": "SAT-003",
+      "scope": "The dirty master checkout produced timeout failures in the existing 5-second readiness tests; controlled observations also recorded slow execution without a deadlock or process leak.",
+      "candidateImpact": "Not green evidence for a candidate. Re-run on the candidate after SAT-003 changes are either committed or separately classified.",
+      "evidence": "dirty observations: 2/5 passed in one run and 4/5 in a controlled rerun; clean control 5/5"
+    },
+    {
+      "id": "SAT003-BUILD-CLIENT-PURITY",
+      "command": "pnpm run build",
+      "result": "FAIL",
+      "classification": "SAT003_SCOPED",
+      "owner": "SAT-003",
+      "scope": "The client bundle purity gate rejects @deepseek-ai/dsh-execution-result as an undeclared client dependency in the SAT-003 dirty source set.",
+      "candidateImpact": "Full build verification is not green while this signature persists; no candidate can claim eligibility from this run.",
+      "evidence": "client bundle purity: @deepseek-ai/dsh-execution-result is not in the default client externals, dsh.client.external, an inline-safe wire layer, or a generated /remote contribution"
+    },
+    {
+      "id": "SAT003-HYGIENE-PUBLINT",
+      "command": "pnpm run hygiene",
+      "result": "FAIL",
+      "classification": "SAT003_SCOPED",
+      "owner": "SAT-003",
+      "scope": "After the canonical build attempt, 12 of 13 hygiene checks pass and publint reports stale ./src/* export targets and client-package export issues from the current SAT-003 source/artifact combination.",
+      "candidateImpact": "Hygiene remains required and cannot be represented as a passing candidate gate.",
+      "evidence": "12 passed, 1 failed"
+    },
+    {
+      "id": "SAT003-DOC-LINKS",
+      "command": "pnpm run doc-sync",
+      "result": "FAIL",
+      "classification": "SAT003_SCOPED",
+      "owner": "SAT-003",
+      "scope": "verify-md-links reports missing phase4 and phase5 artifact links referenced by the dirty SAT-003 documentation.",
+      "candidateImpact": "Documentation verification is not green; missing artifacts must be supplied by the owning SAT-003 work before candidate eligibility.",
+      "evidence": "phase4/baseline.json, phase4/readiness.json, phase5/baseline.json, and phase5/readiness.json references"
+    },
+    {
+      "id": "SAT003-DOC-TRANSLATION",
+      "command": "pnpm run doc-sync",
+      "result": "FAIL",
+      "classification": "SAT003_SCOPED",
+      "owner": "SAT-003",
+      "scope": "Translation pairing reports dirty session and persistent-bash documentation changes outside the clean U2 branch.",
+      "candidateImpact": "Documentation verification is not green until the owning SAT-003 pairs are synchronized.",
+      "evidence": "docs/subsystems/session.md/.zh.md and packages/shell/tool-bash-persistent/README.md/.zh.md"
+    },
+    {
+      "id": "SAT003-DOC-CATALOGS",
+      "command": "pnpm run doc-sync",
+      "result": "FAIL",
+      "classification": "SAT003_SCOPED",
+      "owner": "SAT-003",
+      "scope": "Generated config and persistence catalogs are stale relative to the dirty SAT-003 source.",
+      "candidateImpact": "Documentation verification is not green; catalogs must be regenerated from the candidate source.",
+      "evidence": "docs/config-catalog.md and docs/persistence-catalog.md"
+    },
+    {
+      "id": "SAT003-DOC-README-MODEL",
+      "command": "pnpm run doc-sync",
+      "result": "FAIL",
+      "classification": "SAT003_SCOPED",
+      "owner": "SAT-003",
+      "scope": "The package README model-experience section does not satisfy the current heading and fenced-example gate.",
+      "candidateImpact": "Documentation verification is not green; the owning README requires correction.",
+      "evidence": "packages/shell/tool-bash-persistent/README.md line 38"
+    },
+    {
+      "id": "SAT003-PHASE5-BASELINE",
+      "command": "pnpm run phase5:baseline -- --output /tmp/dsh-u2-phase5-baseline.json",
+      "result": "PASS_WITH_STALE_INPUTS",
+      "classification": "SAT003_SCOPED",
+      "owner": "SAT-003",
+      "scope": "The command binds the clean U2 commit and host facts, while its phase4 candidate and state-of-art freshness subchecks report missing artifacts.",
+      "candidateImpact": "The record is useful for environment capture only; it is not a passing phase5 qualification.",
+      "evidence": "/tmp/dsh-u2-phase5-baseline.json sha256 4332673994f7da3bde88452a28bec60dc9b5063cba648d94d46fcf9ff957a235"
+    }
+  ],
+  "admission": {
+    "baselineEvidenceUsableFor": [
+      "clean source identity",
+      "upstream target identity",
+      "policy manifest identity",
+      "custom invariant control",
+      "updater path-ownership behavior"
+    ],
+    "baselineEvidenceNotUsableFor": [
+      "full candidate verification",
+      "SAT-003 completion",
+      "provider or production qualification",
+      "promotion authorization"
+    ],
+    "unclassifiedU2Failure": false,
+    "baseInitializationCondition": "Proceed only from the clean isolated branch after the proposed base audit accepts b150a551b8d465e31e418e1b2eaf5e79bbb7d28e. SAT-003 findings remain explicit blockers for candidate eligibility."
+  }
+}
