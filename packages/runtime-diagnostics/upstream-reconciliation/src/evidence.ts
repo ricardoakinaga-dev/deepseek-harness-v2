@@ -136,13 +136,17 @@ export async function writeConflictEvidence(
   await assertUpdateLockOwner(documents)
   const directory = resolve(documents.evidenceDirectory, report.integrationId, 'conflicts')
   await mkdir(directory, { recursive: true, mode: 0o755 })
+  const simulationPaths = report.mergeSimulation?.conflictedPaths ?? []
+  const paths = [...new Set([...conflicts, ...simulationPaths])].sort()
   await writeJsonFile(join(directory, 'conflicts.json'), {
     schemaVersion: 1,
     integrationId: report.integrationId,
     generatedAt: new Date().toISOString(),
-    paths: [...conflicts].sort(),
+    paths,
+    simulationPaths: [...simulationPaths].sort(),
+    simulationOutput: report.mergeSimulation?.output ?? null,
     risk: report.risk,
-    protectedPaths: report.paths.filter(path => conflicts.includes(path.path)),
+    protectedPaths: report.paths.filter(path => paths.includes(path.path)),
     invariants: report.impact,
   })
 }

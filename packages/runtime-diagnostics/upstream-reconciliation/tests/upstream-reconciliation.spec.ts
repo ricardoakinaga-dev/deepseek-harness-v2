@@ -15,7 +15,7 @@ import {
   validateSource,
   writeDefaultDocuments,
 } from '../src/index.ts'
-import { gitText, runGit } from '../src/git.ts'
+import { gitText, parseMergeSimulationConflictPaths, runGit } from '../src/git.ts'
 import { UpdateV2Error } from '../src/errors.ts'
 import { safeGateEnvironment } from '../src/invariants.ts'
 import { writeJsonFile } from '../src/state.ts'
@@ -132,6 +132,20 @@ describe('upstream reconciliation safety contracts', () => {
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toBe(payload)
     await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('records Git and merge-driver conflict paths from simulation diagnostics', () => {
+    expect(parseMergeSimulationConflictPaths([
+      'CONFLICT (content): Merge conflict in packages/core/session/src/types.ts',
+      '      packages/core/session/src/types.ts',
+      'merge-translation-pairing: docs/guide.md has content conflicts',
+      'merge-translation-pairing: docs/manual.md and docs/manual.zh.md clean merges diverge structurally: heading count',
+    ].join('\n'))).toEqual([
+      'docs/guide.md',
+      'docs/manual.md',
+      'docs/manual.zh.md',
+      'packages/core/session/src/types.ts',
+    ])
   })
 
   it('removes credential and user-tool configuration from validation environments', () => {

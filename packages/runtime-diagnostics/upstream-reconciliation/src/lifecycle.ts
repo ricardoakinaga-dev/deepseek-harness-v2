@@ -351,7 +351,7 @@ async function runCandidate(
   })
   const evidence = await writeAnalysisEvidence(documents, report)
   if (report.risk.level === 'CRITICAL' || report.mergeSimulation?.clean === false || riskRank(report.risk.level) > riskRank(documents.config.maxAutoRisk)) {
-    const rejected = stateForReport(report, 'REJECTED', null, null, null, null, report.mergeSimulation?.conflictedPaths ?? [], 'critical or above-policy risk prevents automatic candidate creation')
+    const rejected = stateForReport(report, 'REJECTED', null, null, null, resolve(documents.evidenceDirectory, report.integrationId), report.mergeSimulation?.conflictedPaths ?? [], 'critical or above-policy risk prevents automatic candidate creation')
     await writeIntegrationState(documents, rejected)
     if (report.mergeSimulation?.clean === false) await writeConflictEvidence(documents, report, report.mergeSimulation.conflictedPaths)
     await writeHistoryRecord(documents, rejected, 'candidate creation stopped by risk or merge simulation')

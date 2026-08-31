@@ -499,6 +499,36 @@ export async function fetchTarget(cwd: string, source: { readonly url: string; r
 }
 
 /**
+ * Parse Git and configured merge-driver diagnostics into repository-relative paths.
+ * @param output - combined stdout and stderr from a merge simulation.
+ * @returns unique, sorted paths named by Git or a translation-pairing merge driver.
+ */
+export function parseMergeSimulationConflictPaths(output: string): string[] {
+  const paths: string[] = []
+  for (const rawLine of output.split('\n')) {
+    const line = rawLine.replace(/\r$/u, '')
+    const gitPath = line.match(/^CONFLICT \([^)]*\): .* in (.+)$/u)?.[1]
+      ?? line.match(/^      (.+)$/u)?.[1]
+    if (gitPath !== undefined && gitPath !== '') {
+      paths.push(gitPath)
+      continue
+    }
+    const contentPath = line.match(/^merge-translation-pairing: (.+) has content conflicts$/u)?.[1]
+    if (contentPath !== undefined && contentPath !== '') {
+      paths.push(contentPath)
+      continue
+    }
+    const structuralPaths = line.match(
+      /^merge-translation-pairing: (.+) clean merges diverge structurally:/u,
+    )?.[1]
+    if (structuralPaths !== undefined && structuralPaths !== '') {
+      paths.push(...structuralPaths.split(' and ').filter(Boolean))
+    }
+  }
+  return [...new Set(paths)].sort()
+}
+
+/**
  * Simulate a two-parent merge without changing any ref or worktree.
  * @param cwd - repository working directory.
  * @param customHead - custom commit used as the first parent.
@@ -515,14 +545,11 @@ export async function simulateMerge(
     timeoutMs: DEFAULT_GIT_TIMEOUT_MS,
   })
   const output = `${result.stdout}${result.stderr}`.trim()
-  const conflictedPaths = output
-    .split('\n')
-    .map(line => line.match(/^CONFLICT \([^)]*\): .* in (.+)$/u)?.[1] ?? line.match(/^      (.+)$/u)?.[1])
-    .filter((path): path is string => path !== undefined && path !== '')
+  const conflictedPaths = parseMergeSimulationConflictPaths(output)
   return {
     clean: result.exitCode === 0 && !result.timedOut,
     output,
-    conflictedPaths: [...new Set(conflictedPaths)].sort(),
+    conflictedPaths,
   }
 }
 

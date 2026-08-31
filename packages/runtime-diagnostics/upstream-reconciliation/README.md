@@ -18,6 +18,8 @@ Analysis emits deterministic subsystem waves for large deltas and caches identic
 
 Git commands use argv with no shell, bounded output, a timeout, a scrubbed Git environment, and exact object IDs. Custom-owned control-plane files and critical invariant tests cannot be replaced by upstream. A dirty custom worktree, missing base, protected critical path, semantic overlap, stale evidence, missing gate, or moved ref stops the operation. Rollback creates ordinary revert commits and never resets the custom branch.
 
+Conflict evidence preserves both Git conflict paths and diagnostics emitted by configured merge drivers.
+
 The repository-level command is `dsh update-v2`; the CLI owns presentation and exit-code mapping while this package owns the domain result and mutation rules.
 
 ## Model Experience

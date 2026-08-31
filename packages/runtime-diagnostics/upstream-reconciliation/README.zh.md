@@ -18,6 +18,8 @@ const result = await runUpdateV2({ operation: 'dry-run', root: '/work/deepseek-h
 
 Git 命令始终使用无 shell 的 argv、有限输出、超时、清理后的 Git 环境和精确 object ID。Custom-owned control-plane files 和 critical invariant tests 不能被 upstream 替换。custom worktree 脏、基线缺失、critical protected path、semantic overlap、evidence 过期、gate 缺失或 ref 移动都会停止操作。Rollback 创建普通 revert commit，绝不重置 custom branch。
 
+Conflict evidence 同时保留 Git conflict path 和配置的 merge driver 发出的 diagnostics。
+
 仓库级命令是 `dsh update-v2`；CLI 负责展示和退出码映射，而此包负责 domain result 和 mutation 规则。
 
 ## 模型体验
