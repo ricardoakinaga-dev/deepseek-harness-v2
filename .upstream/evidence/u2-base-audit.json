@@ -1,0 +1,303 @@
+{
+  "schemaVersion": 1,
+  "phase": "U2.2",
+  "disposition": "ACCEPT",
+  "generatedAt": "2026-08-31T11:09:17-03:00",
+  "source": {
+    "branch": "u2/foundation",
+    "head": "fbd1c4ad89c098920276e7a27a42520b694afb0c",
+    "tree": "5110568a431cb01a7ba64e00e741ab241d87dbc7",
+    "upstreamUrl": "https://github.com/ricardoakinaga-dev/deepseek-harness.git",
+    "upstreamRef": "refs/heads/master",
+    "upstreamTarget": "0a53fb55bea101816fa226bb964ae2bed71c343b"
+  },
+  "proposedBase": {
+    "commit": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "tree": "53915efe4e2126cc7779b73dfc8a3bcec5318c44",
+    "parents": [
+      "272ffffddd1efd541b7f5f5f16dfb2762dec69e5",
+      "aa6c361a972c8369148dea7380bb5c21c24e07ec"
+    ],
+    "firstParentTree": "250af22971bc6d02926eb549f3c22adb9aa2fb11",
+    "secondParentTree": "53915efe4e2126cc7779b73dfc8a3bcec5318c44",
+    "subject": "Merge pull request #2908 from deepseek-harness/release/dsh-0.1.1-rc.2",
+    "authorDate": "2026-08-21T20:03:37+08:00"
+  },
+  "ancestry": {
+    "mergeBase": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+    "baseIsAncestorOfCustom": true,
+    "baseIsAncestorOfUpstream": true,
+    "customIsShallow": false,
+    "upstreamIsShallow": false,
+    "replaceRefs": [],
+    "targetObjectType": "commit",
+    "baseObjectType": "commit"
+  },
+  "trees": {
+    "customHead": "5110568a431cb01a7ba64e00e741ab241d87dbc7",
+    "upstreamTarget": "64ccbfa8e0caa4711cd4a75717ef9e022657961b",
+    "proposedBase": "53915efe4e2126cc7779b73dfc8a3bcec5318c44"
+  },
+  "pathComparison": {
+    "comparisonMode": "raw path names, rename detection disabled",
+    "customChangedPaths": 1631,
+    "upstreamChangedPaths": 7202,
+    "sharedChangedPaths": 743
+  },
+  "commitCounts": {
+    "customCommitsAfterBase": 14,
+    "customNonMergeCommitsAfterBase": 13,
+    "upstreamCommitsAfterBase": 1313,
+    "upstreamNonMergeCommitsAfterBase": 953
+  },
+  "patchEquivalence": {
+    "comparison": "git rev-list --left-right --count --cherry-pick --no-merges HEAD...FETCH_HEAD",
+    "customNonEquivalent": 13,
+    "upstreamNonEquivalent": 953,
+    "cherryMarkedEquivalent": 0,
+    "interpretation": "No non-merge patch in the current custom source is equivalent to an upstream non-merge patch by Git patch identity. This does not prove behavioral equivalence."
+  },
+  "upstreamChronology": {
+    "directChildrenOfBase": [
+      {
+        "commit": "060070203f1686592a69a2f2e5b139793203a596",
+        "parents": [
+          "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+          "311aaed2e5736b5d3b13cfad0e1e63fc0254b803"
+        ],
+        "subject": "Merge pull request #2712 from deepseek-harness/worktree-webworker",
+        "changedFiles": 195,
+        "semanticArea": "experimental webworker, web, client, host, LLM, utility, and preview integration",
+        "risk": "HIGH"
+      },
+      {
+        "commit": "f47b1ecac271a74a82ed0b055f1e06f8cd173b6c",
+        "parents": ["b150a551b8d465e31e418e1b2eaf5e79bbb7d28e"],
+        "subject": "feat(webworker): browser worker host runtime and the vfs image packer",
+        "changedFiles": 113,
+        "semanticArea": "experimental webworker host runtime and VFS image packaging",
+        "risk": "HIGH"
+      }
+    ],
+    "firstParentCommits": [
+      "060070203f1686592a69a2f2e5b139793203a596",
+      "d04adbc73c662dde8d1cd90d398c4df5e4e01bac",
+      "51684bd6be454d3521c0ede1657fa878a518194e",
+      "de727c4a1b08a2d383a4a3264370bdcd058adf4d",
+      "72d3a80c2354cf7ae678dd89df1d81f759272ddc",
+      "43c30bf0635e04d5fa675dd2e2cdf6f91e2d01aa",
+      "7476b0495d1fb461fcf405c05bda46bfb53c2d8e",
+      "e184d26380a08d8b34b2c0ca7b8ab38830643119",
+      "ea6f61f144420ea63b6af162b45f7a3b46a13f4c",
+      "f39af7bae958f812cf4771883ea899a0f0c3ed8a",
+      "efdafb86109d1d93bae8024c5f37352b0c37b311",
+      "d16ab1ac9a7798cf038656d0ea96763f7654817b",
+      "df6e581f586e8416a1a8820d0af118f180a24e97",
+      "c6c9426efbc595317eb1405afd69fcac93e646",
+      "e73c78fc2015e9973eb1405afd69fcac93e646"
+    ]
+  },
+  "customOrigin": [
+    {
+      "commit": "6454e3270642c3a7551dcae4f7447e4032febd77",
+      "parents": ["b150a551b8d465e31e418e1b2eaf5e79bbb7d28e"],
+      "changedFiles": 486,
+      "insertions": 31135,
+      "deletions": 1066,
+      "pathGroups": ["CLI", "security", "utility", "web", "core", "session", "skill", "docs", "examples"],
+      "semanticArea": "security, CLI, and release-gate foundation",
+      "relatedInvariants": ["SANDBOX-001", "SECURITY-001", "CLI-001", "SESSION-001"],
+      "relatedEvidence": [".upstream/custom-invariants.json", ".upstream/patch-ledger.json"],
+      "risk": "CRITICAL",
+      "classification": "CUSTOM_ORIGIN"
+    },
+    {
+      "commit": "bd45b8dcb29e2cf8142be0839e10319d9dee8f5b",
+      "parents": ["b150a551b8d465e31e418e1b2eaf5e79bbb7d28e"],
+      "changedFiles": 410,
+      "insertions": 19215,
+      "deletions": 782,
+      "pathGroups": ["client", "host", "jobs", "session", "subagent", "terminal", "workflow", "docs", "vendor"],
+      "semanticArea": "state-of-the-art harness audit and runtime expansion",
+      "relatedInvariants": ["WORKFLOW-001", "DATA-001", "REPLAY-001"],
+      "relatedEvidence": [".upstream/custom-invariants.json"],
+      "risk": "HIGH",
+      "classification": "CUSTOM_ORIGIN"
+    },
+    {
+      "commit": "87eae4ba4c71bd56c9f80c3608135c5ddc454401",
+      "parents": ["bd45b8dcb29e2cf8142be0839e10319d9dee8f5b", "6454e3270642c3a7551dcae4f7447e4032febd77"],
+      "changedFiles": 462,
+      "insertions": 30248,
+      "deletions": 1676,
+      "pathGroups": ["audit integration", "security", "CLI", "runtime"],
+      "semanticArea": "merge of the security and audit branches",
+      "relatedInvariants": ["SANDBOX-001", "SECURITY-001", "CLI-001", "DATA-001"],
+      "relatedEvidence": [".upstream/patch-ledger.json"],
+      "risk": "CRITICAL",
+      "classification": "CUSTOM_ORIGIN_MERGE"
+    },
+    {
+      "commit": "cb823a23f6f22bbe2e1531bfb5f7c7833130e28d",
+      "parents": ["87eae4ba4c71bd56c9f80c3608135c5ddc454401"],
+      "changedFiles": 132,
+      "insertions": 3996,
+      "deletions": 113,
+      "pathGroups": ["CLI", "LLM", "extension", "security", "docs", "scripts"],
+      "semanticArea": "phase 3 operational safeguards",
+      "relatedInvariants": ["SECURITY-001", "CLI-001"],
+      "relatedEvidence": [".upstream/custom-invariants.json"],
+      "risk": "HIGH",
+      "classification": "CUSTOM_ORIGIN"
+    },
+    {
+      "commit": "4540567b21247f1b135e84fc05a5b2c8a2cc413c",
+      "parents": ["cb823a23f6f22bbe2e1531bfb5f7c7833130e28d"],
+      "changedFiles": 139,
+      "insertions": 13373,
+      "deletions": 533,
+      "pathGroups": ["CLI", "settings", "workflow", "extensions", "docs"],
+      "semanticArea": "phase 4 local production candidate controls",
+      "relatedInvariants": ["WORKFLOW-001", "READINESS-001"],
+      "relatedEvidence": [".upstream/custom-invariants.json", ".upstream/migrations.json"],
+      "risk": "HIGH",
+      "classification": "CUSTOM_ORIGIN"
+    },
+    {
+      "commit": "6f01b451021ac097d57c9a932df543588376ed53",
+      "parents": ["4540567b21247f1b135e84fc05a5b2c8a2cc413c"],
+      "changedFiles": 71,
+      "insertions": 10440,
+      "deletions": 77,
+      "pathGroups": ["CLI", "readiness", "workflow", "extensions", "docs", "scripts"],
+      "semanticArea": "phase 5 Linux readiness evidence",
+      "relatedInvariants": ["READINESS-001", "SANDBOX-001"],
+      "relatedEvidence": [".upstream/custom-invariants.json"],
+      "risk": "HIGH",
+      "classification": "CUSTOM_ORIGIN"
+    },
+    {
+      "commit": "8a0e3a7d6b52edb28054542d38cc99c4e69081e7",
+      "parents": ["6f01b451021ac097d57c9a932df543588376ed53"],
+      "changedFiles": 96,
+      "insertions": 3393,
+      "deletions": 111,
+      "pathGroups": ["credentials", "OAuth", "API remotes", "client", "host", "LLM"],
+      "semanticArea": "ChatGPT Codex OAuth login flow",
+      "relatedInvariants": ["SECURITY-001", "CLI-001"],
+      "relatedEvidence": [".upstream/custom-invariants.json"],
+      "risk": "CRITICAL",
+      "classification": "CUSTOM_ORIGIN"
+    },
+    {
+      "commit": "ebcb5444a958e4e3b162b46ab4f9496857752f45",
+      "parents": ["8a0e3a7d6b52edb28054542d38cc99c4e69081e7"],
+      "changedFiles": 9,
+      "insertions": 155,
+      "deletions": 12,
+      "pathGroups": ["compaction-basic"],
+      "semanticArea": "fail-closed compaction context overflow",
+      "relatedInvariants": ["COMP-001"],
+      "relatedEvidence": [".upstream/patch-ledger.json"],
+      "risk": "CRITICAL",
+      "classification": "CUSTOM_ORIGIN"
+    },
+    {
+      "commit": "c3c22163c84fb05ab44e57976e7d6016f67ab83c",
+      "parents": ["ebcb5444a958e4e3b162b46ab4f9496857752f45"],
+      "changedFiles": 58,
+      "insertions": 2701,
+      "deletions": 240,
+      "pathGroups": ["compaction", "core", "token-meter", "tests"],
+      "semanticArea": "oversized request prevention",
+      "relatedInvariants": ["COMP-001", "SESSION-001"],
+      "relatedEvidence": [".upstream/patch-ledger.json", ".upstream/migrations.json"],
+      "risk": "CRITICAL",
+      "classification": "CUSTOM_ORIGIN"
+    },
+    {
+      "commit": "0031f8902e21fa8cca8ff2b63c4aed44a7ee730a",
+      "parents": ["c3c22163c84fb05ab44e57976e7d6016f67ab83c"],
+      "changedFiles": 37,
+      "insertions": 1043,
+      "deletions": 236,
+      "pathGroups": ["compaction", "replay", "snapshots"],
+      "semanticArea": "oversized recovery and replay",
+      "relatedInvariants": ["COMP-001", "REPLAY-001"],
+      "relatedEvidence": [".upstream/patch-ledger.json", ".upstream/custom-invariants.json"],
+      "risk": "CRITICAL",
+      "classification": "CUSTOM_ORIGIN"
+    },
+    {
+      "commit": "74004fe2ddb87ae953e499cac5c4decca6a9a3af",
+      "parents": ["0031f8902e21fa8cca8ff2b63c4aed44a7ee730a"],
+      "changedFiles": 685,
+      "insertions": 56925,
+      "deletions": 753,
+      "pathGroups": ["runtime diagnostics", "upstream reconciliation", "jobs", "session", "shell", "goal", ".upstream"],
+      "semanticArea": "runtime quality and upstream-reconciliation controls",
+      "relatedInvariants": ["DATA-001", "READINESS-001", "CLI-001", "WORKFLOW-001"],
+      "relatedEvidence": [".upstream/custom-invariants.json", ".upstream/config.json", ".upstream/patch-ledger.json"],
+      "risk": "CRITICAL",
+      "classification": "CUSTOM_ORIGIN"
+    },
+    {
+      "commit": "3a7f0ca778b606b484fe2961d2a6ff764d17d201",
+      "parents": ["74004fe2ddb87ae953e499cac5c4decca6a9a3af"],
+      "changedFiles": 6,
+      "insertions": 167,
+      "deletions": 77,
+      "pathGroups": ["persistent bash"],
+      "semanticArea": "persistent bash execution facts",
+      "relatedInvariants": ["WORKFLOW-001", "DATA-001"],
+      "relatedEvidence": [".upstream/custom-invariants.json"],
+      "risk": "HIGH",
+      "classification": "CUSTOM_ORIGIN"
+    },
+    {
+      "commit": "5aa0da8cceab0548f245408a9f31806a9bf40674",
+      "parents": ["3a7f0ca778b606b484fe2961d2a6ff764d17d201"],
+      "changedFiles": 8,
+      "insertions": 157,
+      "deletions": 15,
+      "pathGroups": ["upstream reconciliation state", "tests", "package README", "Agent Note"],
+      "semanticArea": "safe relocation of owned updater state paths across worktrees",
+      "relatedInvariants": ["UPR-001 local focused relocation tests"],
+      "relatedEvidence": ["packages/runtime-diagnostics/upstream-reconciliation/tests/upstream-reconciliation.spec.ts"],
+      "risk": "HIGH",
+      "classification": "UPR_FIX"
+    },
+    {
+      "commit": "fbd1c4ad89c098920276e7a27a42520b694afb0c",
+      "parents": ["5aa0da8cceab0548f245408a9f31806a9bf40674"],
+      "changedFiles": 4,
+      "insertions": 266,
+      "deletions": 0,
+      "pathGroups": ["U2 evidence", "upstream baseline documentation"],
+      "semanticArea": "baseline closure evidence",
+      "relatedInvariants": [],
+      "relatedEvidence": [".upstream/evidence/u2-baseline-closure.json"],
+      "risk": "LOW",
+      "classification": "EVIDENCE_ONLY"
+    }
+  ],
+  "policyDigests": {
+    "config": "30ec562d3f0440c5bd155d0dffe39c0c0ec0159aaebc244d5896a886e140464c",
+    "patchLedger": "772de80c0177ff874f92ad02a32d05090718a8edd3a92d98f16d0b70a516255a",
+    "customInvariants": "c982dee15075ec83954e233c3a44970bbed5356ca31f9f9e704b858818fdad7f",
+    "migrations": "c128e4ddc90982afd69d3eb7d796a3711dd9a6ecee210b91bc7108ed1753becb",
+    "protectedPaths": "93d7d073f7ec9b7ceccba9c62cfb5a1eb2178b337f52138dde2d7f59f90c09d5"
+  },
+  "decision": {
+    "reasons": [
+      "The proposed base is the exact live common ancestor of the clean custom source and fetched upstream target.",
+      "The object is a release merge whose second-parent tree equals the base tree; the first-parent tree is distinct and recorded.",
+      "Both source objects are full commit objects and the repository has no replace refs or shallow-history condition.",
+      "The custom and upstream histories have no patch-id-equivalent non-merge commits, so the custom work is not silently treated as already upstreamed.",
+      "Custom origin is explicit across security, session, compaction, workflow, credentials, readiness, persistent-bash, updater, and evidence areas."
+    ],
+    "acceptedFor": "Explicit base initialization from the isolated clean source after custom-origin ledger refinement.",
+    "notAcceptedFor": ["candidate integration", "semantic conflict approval", "full verification", "promotion"],
+    "masterMutation": false
+  }
+}
